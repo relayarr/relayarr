@@ -1,0 +1,23 @@
+{
+ "$schema": "types.json#/$defs/Title",
+ "id": 7,
+ "kind": "movie",
+ "ids": {
+  "imdb": "tt1254207",
+  "tmdb": "10378"
+ },
+ "wanted": false,
+ "hasFile": true,
+ "addedAt": "2026-12-14T21:00:00Z",
+ "description": {
+  "name": "Big Buck Bunny",
+  "year": 2008,
+  "runtimeMinutes": 10
+ },
+ "playable": {
+  "version": "8f14e45f",
+  "lengthMs": 596474,
+  "credit": "Big Buck Bunny, (c) copyright 2008, Blender Foundation, www.bigbuckbunny.org",
+  "licence": "https://creativecommons.org/licenses/by/3.0/"
+ }
+}

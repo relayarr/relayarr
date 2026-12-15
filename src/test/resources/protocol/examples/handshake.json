@@ -1,0 +1,48 @@
+{
+ "$schema": "handshake.json",
+ "protocol": [
+  1
+ ],
+ "instance": "9f3c1e0a-4b7d-4c1e-9a55-0d2f6e8b1c34",
+ "name": "Example connector",
+ "sources": [
+  {
+   "key": "shows",
+   "kind": "show",
+   "name": "Shows",
+   "speed": "later",
+   "gives": "library_file",
+   "pieces": [
+    "downloads",
+    "searches_again",
+    "chooses_episodes",
+    "follows_tvdb"
+   ],
+   "setup": [
+    {
+     "key": "provider_host",
+     "label": "Provider address"
+    },
+    {
+     "key": "provider_password",
+     "label": "Provider password",
+     "secret": true
+    }
+   ]
+  },
+  {
+   "key": "films",
+   "kind": "movie",
+   "name": "Films",
+   "speed": "later",
+   "gives": "library_file",
+   "pieces": [
+    "downloads",
+    "replaces_copies"
+   ],
+   "setup": []
+  }
+ ],
+ "revision": 4,
+ "update": "updates_itself"
+}

@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/pairing.json",
+  "title": "POST /couchdog/pair",
+  "$defs": {
+    "Request": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$"
+        },
+        "couchdog": {
+          "type": "object",
+          "properties": {
+            "instance": {
+              "type": "string",
+              "minLength": 1
+            },
+            "address": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https?://"
+            },
+            "certificate": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 of Couchdog's certificate, when its address is HTTPS"
+            }
+          },
+          "required": [
+            "instance",
+            "address"
+          ]
+        },
+        "eventsToken": {
+          "type": "string",
+          "minLength": 32
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "sourceId": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "adopt": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key",
+              "sourceId"
+            ]
+          },
+          "minItems": 1
+        },
+        "space": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "library",
+                "media_server"
+              ]
+            },
+            "roots": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "kind",
+            "roots"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "couchdog",
+        "eventsToken",
+        "sources",
+        "space"
+      ],
+      "if": {
+        "properties": {
+          "couchdog": {
+            "properties": {
+              "address": {
+                "pattern": "^https://"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "couchdog": {
+            "required": [
+              "certificate"
+            ]
+          }
+        }
+      }
+    },
+    "Answer": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 32
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "stream": {
+                "type": "string",
+                "minLength": 1
+              },
+              "roots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "key",
+              "stream",
+              "roots"
+            ]
+          },
+          "minItems": 1
+        },
+        "pairedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        }
+      },
+      "required": [
+        "token",
+        "sources"
+      ]
+    }
+  }
+}

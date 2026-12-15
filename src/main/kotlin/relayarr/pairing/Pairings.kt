@@ -1,0 +1,278 @@
+package relayarr.pairing
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.slf4j.LoggerFactory
+import relayarr.protocol.PairAnswer
+import relayarr.protocol.PairRequest
+import relayarr.protocol.PairedStream
+import relayarr.protocol.ProtocolJson
+import relayarr.protocol.Refusal
+import relayarr.source.PathMap
+import relayarr.source.Source
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+
+/**
+ * Pairing (spec §5): the code the connector shows, the pairings it keeps ([store]), and which pairing and source a
+ * call's token is for. [adopts] are the Couchdog ids each source may take over though no pairing gave them before
+ * (`RELAYARR_ADOPTS`: this connector is pointed at the same apps those ids were, as a household moving its own Sonarr
+ * and Radarr over says).
+ */
+class Pairings(
+    private val store: StateStore,
+    /** The sources it has now (they change as the household changes its apps on Relayarr's page). */
+    private val liveSources: () -> List<Source>,
+    private val adopts: Map<String, String> = emptyMap(),
+    private val clock: Clock = Clock.systemUTC(),
+    private val random: SecureRandom = SecureRandom(),
+    /** Said beside the code where the connector is reached over https: its certificate's check. */
+    private val certificateCheck: String? = null,
+) {
+    constructor(
+        store: StateStore,
+        sources: List<Source>,
+        adopts: Map<String, String> = emptyMap(),
+        clock: Clock = Clock.systemUTC(),
+        random: SecureRandom = SecureRandom(),
+        certificateCheck: String? = null,
+    ) : this(store, { sources }, adopts, clock, random, certificateCheck)
+
+    private val sources: List<Source> get() = liveSources()
+
+    private val lock = Mutex()
+    @Volatile
+    private var state = store.load()
+
+    /** The code shown now and when it was made. */
+    private var code = newCode()
+
+    /** Codes that ran out unused, so one entered late is told it expired rather than wrong (a used one is just wrong). */
+    private val expired = ArrayDeque<String>()
+    private var wrongTries = 0
+
+    /** When each wrong code of the last hour came: the hourly limit counts only those. */
+    private val calls = ArrayDeque<Instant>()
+
+    /**
+     * The answer each used code gave, so the same request repeated after a lost answer gets it again: only the whole
+     * request ([Answered.request], the events token and all), only within the code's 10 minutes, and only while that
+     * pairing still stands.
+     */
+    private val answered = mutableMapOf<String, Answered>()
+
+    private class Answered(val codeMadeAt: Instant, val request: ByteArray, val tokenHash: String, val answer: PairAnswer)
+
+    private class Code(val value: String, val madeAt: Instant)
+
+    val instance: String get() = state.instance
+
+    /** The password Sonarr's and Radarr's webhooks sign in to Relayarr with: made once, kept. */
+    val hookSecret: String
+
+    init {
+        hookSecret = state.hookSecret ?: secret().also {
+            state = state.copy(hookSecret = it)
+            store.save(state)
+        }
+    }
+
+    /** Told the pairings each time they change (a pairing made, replaced or ended): each stream's sender follows them. */
+    @Volatile
+    var onChange: (List<Pairing>) -> Unit = {}
+
+    /** The pairings kept now. */
+    val pairings: List<Pairing> get() = state.pairings
+
+    /** The code to show now, made afresh once the last has expired. */
+    suspend fun currentCode(): Pair<String, Instant> = lock.withLock {
+        freshen()
+        code.value to code.madeAt.plus(CODE_FOR)
+    }
+
+    /**
+     * `POST /couchdog/pair`: checks the code and the request, then pairs (or pairs again), answering the token and
+     * streams. The apps are asked for their folders between the two checks, never while holding the lock, so a slow
+     * app holds up neither the page nor another pairing.
+     */
+    suspend fun pair(request: PairRequest): PairAnswer {
+        lock.withLock { admit(request)?.let { return it } }
+        val paired = sourcesFor(request)
+        return lock.withLock {
+            // Used or run out while the apps were asked.
+            freshen()
+            if (request.code != code.value) throw Refusal.wrongCode()
+            commit(request, paired)
+        }
+    }
+
+    /** The checks before anything is asked of the apps: the earlier answer to a repeated request, else null to go on. */
+    private fun admit(request: PairRequest): PairAnswer? {
+        val now = clock.instant()
+        while (calls.isNotEmpty() && calls.first().plus(HOUR) <= now) calls.removeFirst()
+        if (calls.size >= CALLS_AN_HOUR) throw Refusal.tooMany(Duration.between(now, calls.first().plus(HOUR)).seconds.coerceAtLeast(1))
+        if (!CODE.matches(request.code)) {
+            calls.addLast(now)
+            throw Refusal.wrongCode()
+        }
+        check(request)
+
+        answered[request.code]?.let { earlier ->
+            val same = MessageDigest.isEqual(earlier.request, fingerprint(request))
+            val stands = state.pairings.any { it.tokenHash == earlier.tokenHash }
+            if (same && stands && now < earlier.codeMadeAt.plus(CODE_FOR)) return earlier.answer
+        }
+        freshen()
+        if (request.code != code.value) {
+            if (request.code in expired) throw Refusal.codeExpired()
+            calls.addLast(now)
+            if (++wrongTries >= WRONG_TRIES) {
+                log.info("{} wrong codes: making a new one", wrongTries)
+                renew()
+            }
+            throw Refusal.wrongCode()
+        }
+        return null
+    }
+
+    /** Each source named, checked: the connector's (all of them before anything's asked), adoptable, its folders inside Couchdog's. */
+    private suspend fun sourcesFor(request: PairRequest): List<PairedSource> {
+        val named = request.sources.map { asked -> asked to (sources.firstOrNull { it.key == asked.key } ?: throw Refusal.unknownSource(asked.key)) }
+        return named.map { (asked, source) ->
+            if (asked.adopt && !mayAdopt(request.couchdog.instance, asked.key, asked.sourceId)) {
+                throw Refusal.cannotAdopt("${source.name} hasn't kept the titles \"${asked.sourceId}\" had, so it can't take its place.")
+            }
+            val roots = try {
+                source.roots()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                throw Refusal.notReady("${source.name} isn't answering, so its folders can't be checked: ${e.message}")
+            }
+            if (roots.isEmpty()) throw Refusal.notReady("${source.name} has no root folder yet.")
+            roots.firstOrNull { root -> request.space.roots.none { PathMap.isIn(root, it) } }?.let { outside ->
+                throw Refusal.pathMismatch(
+                    "${source.name} keeps its titles in $outside, which isn't one of Couchdog's folders " +
+                        "(${request.space.roots.joinToString()}). Map it with RELAYARR_PATHS.",
+                )
+            }
+            PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots)
+        }
+    }
+
+    private fun commit(request: PairRequest, paired: List<PairedSource>): PairAnswer {
+        val now = clock.instant()
+        val token = secret()
+        val pairing = Pairing(
+            couchdog = request.couchdog.instance,
+            address = request.couchdog.address.trimEnd('/'),
+            certificate = request.couchdog.certificate,
+            tokenHash = sha256(token),
+            eventsToken = request.eventsToken,
+            pairedAt = now.toString(),
+            space = request.space,
+            sources = paired,
+        )
+        val replaced = state.pairings.any { it.couchdog == pairing.couchdog }
+        state = state.copy(pairings = state.pairings.filter { it.couchdog != pairing.couchdog } + pairing)
+        store.save(state)
+        // Its own time at pairing: where Couchdog reads imports from when it took no event (spec §7).
+        val answer = PairAnswer(token, paired.map { PairedStream(it.key, it.stream, it.roots) }, pairedAt = pairing.pairedAt)
+        answered.entries.removeAll { now >= it.value.codeMadeAt.plus(CODE_FOR) }
+        answered[request.code] = Answered(code.madeAt, fingerprint(request), pairing.tokenHash, answer)
+        log.info(
+            "{} Couchdog {} at {}: {}", if (replaced) "Paired again with" else "Paired with", pairing.couchdog, pairing.address,
+            paired.joinToString { "${it.key} as ${it.sourceId}" },
+        )
+        renew()
+        onChange(state.pairings)
+        return answer
+    }
+
+    /** `DELETE /couchdog/pair`: forgets the pairing [token] is for. False when it's for none. */
+    suspend fun unpair(token: String): Boolean = lock.withLock {
+        val pairing = byToken(token) ?: return@withLock false
+        state = state.copy(pairings = state.pairings - pairing)
+        store.save(state)
+        log.info("Unpaired from Couchdog {} at {}", pairing.couchdog, pairing.address)
+        onChange(state.pairings)
+        true
+    }
+
+    /** The pairing [token] was given at, if any. */
+    fun byToken(token: String): Pairing? {
+        val hash = sha256(token).toByteArray()
+        return state.pairings.firstOrNull { MessageDigest.isEqual(it.tokenHash.toByteArray(), hash) }
+    }
+
+    private fun check(request: PairRequest) {
+        if (request.eventsToken.length < MIN_TOKEN) throw Refusal.badRequest("The events token must be at least $MIN_TOKEN characters.")
+        if (request.sources.isEmpty()) throw Refusal.badRequest("Name at least one source to pair.")
+        if (request.sources.map { it.key }.toSet().size != request.sources.size) throw Refusal.badRequest("A source is named twice.")
+        if (request.space.roots.isEmpty()) throw Refusal.badRequest("Name Couchdog's folders.")
+        val address = request.couchdog.address
+        if (!address.startsWith("http://") && !address.startsWith("https://")) throw Refusal.badRequest("Couchdog's address must be http or https.")
+        if (address.startsWith("https://") && request.couchdog.certificate?.let { FINGERPRINT.matches(it) } != true) {
+            throw Refusal.badRequest("An https Couchdog sends its certificate's SHA-256.")
+        }
+    }
+
+    /** Whether [key] may take over [sourceId]: it had it in this Couchdog's last pairing, or it's set to. */
+    private fun mayAdopt(couchdog: String, key: String, sourceId: String): Boolean =
+        adopts[key] == sourceId || state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == key && it.sourceId == sourceId } }
+
+    private fun freshen() {
+        if (clock.instant() >= code.madeAt.plus(CODE_FOR)) renew(ranOut = true)
+    }
+
+    /** A new code in place of the one shown, which [ranOut] unused (else it was used, or guessed at too often). */
+    private fun renew(ranOut: Boolean = false) {
+        if (ranOut) expired.addLast(code.value)
+        while (expired.size > EXPIRED_KEPT) expired.removeFirst()
+        code = newCode()
+        wrongTries = 0
+    }
+
+    private fun newCode(): Code {
+        val value = "%06d".format(random.nextInt(MILLION))
+        val made = Code(value, clock.instant())
+        val check = certificateCheck?.let { ", certificate check $it" } ?: ""
+        log.info("Pairing code: {} {} (for 10 minutes{})", value.take(3), value.drop(3), check)
+        return made
+    }
+
+    private fun newStream(key: String): String {
+        val bytes = ByteArray(STREAM_BYTES).also(random::nextBytes)
+        return "$key-" + bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun secret(): String {
+        val bytes = ByteArray(TOKEN_BYTES).also(random::nextBytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    companion object {
+        private val log = LoggerFactory.getLogger(Pairings::class.java)
+        val CODE_FOR: Duration = Duration.ofMinutes(10)
+        private val HOUR = Duration.ofHours(1)
+        private const val CALLS_AN_HOUR = 20
+        private const val WRONG_TRIES = 5
+        private const val EXPIRED_KEPT = 10
+        private const val MILLION = 1_000_000
+        private const val MIN_TOKEN = 32
+        private const val TOKEN_BYTES = 32
+        private const val STREAM_BYTES = 6
+        private val CODE = Regex("^[0-9]{6}$")
+        private val FINGERPRINT = Regex("^[0-9a-f]{64}$")
+
+        /** The whole request, as one value to compare a repeat with. */
+        private fun fingerprint(request: PairRequest): ByteArray =
+            MessageDigest.getInstance("SHA-256").digest(ProtocolJson.encodeToString(PairRequest.serializer(), request).toByteArray())
+
+        fun sha256(text: String): String =
+            MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+}

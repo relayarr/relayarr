@@ -1,0 +1,12 @@
+# What Relayarr Setup's Java runtime is: its number (relayarr-service.xml's LAUNCHER_RUNTIME, which each
+# bundle.info says as minWindowsRuntime), the Java it's made from (Eclipse Temurin, this major version), and exactly the
+# modules jlink puts in it. build-installer.ps1 makes the runtime from this; ./gradlew checkWindowsRuntime (CI and each
+# release) fails a Relayarr that needs a module not here, so a bundle never updates in place onto a runtime that can't
+# run it. Changing the modules or the Java means a new runtime: raise runtime here and in relayarr-service.xml together
+# (WindowsLauncherTest pins each runtime's modules, so changing them alone fails the tests). A runtime only adds.
+runtime=1
+java=25
+# What Relayarr's jar uses (jdeps), the launcher's (java.base, jdk.unsupported), and what jdeps can't see in the jar
+# (code looked up at run time): other charsets, other locales' formats, the zip file system, TLS's curves, and socket
+# options Netty asks for.
+modules=java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,jdk.charsets,jdk.crypto.ec,jdk.jfr,jdk.localedata,jdk.net,jdk.unsupported,jdk.zipfs

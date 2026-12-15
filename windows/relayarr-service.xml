@@ -1,0 +1,67 @@
+<!--
+  The Relayarr service on Windows: WinSW 2.12 (relayarr-service.exe, beside this file in the install
+  folder) runs the launcher (app-launcher.jar: Couchdog's Windows launcher, src/launcher) on Relayarr's own Java runtime
+  as a Windows service, from boot, before anyone signs in; the launcher runs Relayarr's newest good version, from the
+  same signed bundles Linux takes (docs/setup.md, "Updating itself"). Relayarr runs the apps chosen on its page
+  (upstream's own Windows builds, fetched and checked) as its own children, as on Linux. The installer (relayarr.iss)
+  registers it and sets the account it runs as (NT SERVICE\Relayarr).
+
+  This file is the runtime's: what Setup installed. LAUNCHER_RUNTIME below is its number, which each bundle.info says as
+  minWindowsRuntime (build.gradle.kts reads it from here): raise it when what Setup installs changes in a way Relayarr
+  needs (Java's version, a module, the launcher, a setting here), so installs on an older Setup update through the
+  newest Setup instead of in place, and windows/runtime.txt's runtime with it (its Java and exact modules; the build
+  fails a Relayarr that needs more). A runtime only adds.
+-->
+<service>
+  <id>Relayarr</id>
+  <name>Relayarr</name>
+  <description>Relayarr: Sonarr, Radarr, Prowlarr and SABnzbd for Couchdog, through the Couchdog source protocol.</description>
+
+  <executable>%BASE%\runtime\bin\java.exe</executable>
+  <!-- The launcher, small, then the command it starts each version with, in that version's folder. JNA (the Job object
+       that ends the apps with Relayarr) unpacks its native part in Relayarr's own data folder. -->
+  <arguments>-Xmx64m -XX:+UseSerialGC -jar "%BASE%\app-launcher.jar" "%BASE%\runtime\bin\java.exe" -Djna.tmpdir="%ProgramData%\Relayarr\tmp" -jar relayarr.jar</arguments>
+  <workingdirectory>%BASE%</workingdirectory>
+  <!-- Its data, and the settings Setup found (relayarr.env there): private to SYSTEM, Administrators and the service. -->
+  <env name="RELAYARR_DATA" value="%ProgramData%\Relayarr"/>
+
+  <env name="LAUNCHER_RUNTIME" value="1"/>
+  <env name="LAUNCHER_APP" value="relayarr"/>
+  <!-- The versions it updated itself to, kept as their signed bundles, and the folder each start unpacks one into,
+       afresh: in the data folder, as on Linux (/relayarr/launcher). -->
+  <env name="LAUNCHER_HOME" value="%ProgramData%\Relayarr\launcher"/>
+  <env name="LAUNCHER_RUN" value="%ProgramData%\Relayarr\launcher\run"/>
+  <!-- What Setup installed, run in place; the key bundles are checked with. Both in Program Files: Administrators' only. -->
+  <env name="LAUNCHER_BUNDLED" value="%BASE%\app"/>
+  <env name="LAUNCHER_PUBLIC_KEY" value="%BASE%\update-key.pem"/>
+  <env name="LAUNCHER_RUNTIME_KEY" value="minWindowsRuntime"/>
+  <!-- Its page's port, where relayarr.env sets another. A version on trial is healthy only once /health names its own
+       code: not another program on the port. -->
+  <env name="LAUNCHER_HEALTH_URL" value="http://${RELAYARR_HOST:-127.0.0.1}:${RELAYARR_PORT:-8789}/health"/>
+  <env name="LAUNCHER_ENV_FILE" value="%ProgramData%\Relayarr\relayarr.env"/>
+  <env name="LAUNCHER_HEALTH_CODE_FIELD" value="versionCode"/>
+  <env name="LAUNCHER_HEALTH_TIMEOUT" value="300"/>
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+  <!-- Started again after a crash (the launcher ends with Relayarr's exit code): at once, then after a minute; the count
+       starts over after a day without one. A version on trial that fails is gone back from by the launcher itself,
+       without stopping the service. -->
+  <onfailure action="restart" delay="5 sec"/>
+  <onfailure action="restart" delay="1 min"/>
+  <resetfailure>1 day</resetfailure>
+  <!-- Stopping: Ctrl+C to the launcher first, which starts nothing more, asks Relayarr to stop (closing its input), waits
+       for it (ending it, and the apps with it, after 25 s), then ends. Relayarr asks each app to shut down through its
+       own API, all at once, and gives each 20 s. Each stopped for good after the timeout. -->
+  <stopparentprocessfirst>true</stopparentprocessfirst>
+  <stoptimeout>30 sec</stoptimeout>
+
+  <!-- Relayarr's log (relayarr.out.log), the launcher's lines among it: what the Start menu's Relayarr › Show log opens,
+       the setup link included. WinSW names its logs after its own exe (relayarr-service) unless logname says otherwise. -->
+  <logpath>%ProgramData%\Relayarr\logs</logpath>
+  <logname>relayarr</logname>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>3</keepFiles>
+  </log>
+</service>

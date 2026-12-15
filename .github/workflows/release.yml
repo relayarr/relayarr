@@ -1,0 +1,75 @@
+name: release
+
+# A release of Relayarr, run by hand from main: version 0.1.<code>, where the code is the count of main's commits (it
+# only grows). It publishes the app bundle the launcher runs (build/relayarr-<version>.tar.gz: bundle.info first, then
+# relayarr.jar), signed with Relayarr's update key, and relayarr.json, the update list Relayarr reads from its latest
+# release (src/main/kotlin/relayarr/update/UpdateList.kt). The same bundle updates the image and Windows' installs, each
+# against its own runtime (minRuntime, minWindowsRuntime). The key's private half is a secret of the `release`
+# environment alone, which only main may use; its public half is launcher/update-key.pem, in the image and in Setup.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Its version
+        id: version
+        run: |
+          code=$(git rev-list --count HEAD)
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=0.1.$code" >> "$GITHUB_OUTPUT"
+      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt);
+      # it fails while the Windows runtime is raised and no job here builds the Windows Setup (#1).
+      - run: ./gradlew test bundle checkWindowsRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
+      - name: Sign the bundle and write its list entry
+        env:
+          UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}
+          CODE: ${{ steps.version.outputs.code }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          set -eu
+          bundle="build/relayarr-$VERSION.tar.gz"
+          # bundle.info must come first, so it's read without unpacking the rest.
+          [ "$(tar -tzf "$bundle" | head -n 1)" = bundle.info ]
+          tar -tzf "$bundle" | grep -qx relayarr.jar
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$UPDATE_KEY" > "$key"
+          openssl dgst -sha256 -sign "$key" -out build/bundle.sig.bin "$bundle"
+          # Signed with the key the image trusts, or not released at all.
+          openssl dgst -sha256 -verify launcher/update-key.pem -signature build/bundle.sig.bin "$bundle"
+          signature=$(base64 -w0 build/bundle.sig.bin)
+          size=$(stat -c %s "$bundle")
+          sha=$(sha256sum "$bundle" | cut -d' ' -f1)
+          min=$(sed -n 's/^minRuntime=//p' build/bundle-info/bundle.info)
+          windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle-info/bundle.info)
+          path="/${GITHUB_REPOSITORY}/releases/download/v$VERSION/relayarr-$VERSION.tar.gz"
+          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s}}\n' \
+            "$CODE" "$VERSION" "$path" "$size" "$sha" "$signature" "$min" "$windows" > build/relayarr.json
+          cat build/relayarr.json
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" build/relayarr.json \
+            --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes

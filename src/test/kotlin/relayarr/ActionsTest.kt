@@ -1,0 +1,305 @@
+package relayarr
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import relayarr.arr.ApiClient
+import relayarr.arr.RadarrActions
+import relayarr.arr.SonarrActions
+import relayarr.arr.arr
+import relayarr.arr.bool
+import relayarr.arr.get
+import relayarr.arr.int
+import relayarr.arr.str
+import relayarr.protocol.AskedSeasons
+import relayarr.protocol.GetAnswer
+import relayarr.protocol.GetRequest
+import relayarr.protocol.ProtocolJson
+import relayarr.protocol.Refusal
+import relayarr.protocol.StopRequest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** `get` and `stop` (spec §6.1, §6.4) against a Sonarr and a Radarr kept in memory. */
+class ActionsTest {
+    /** An app kept in memory: lists by path, items by `path/id`, lookups answered from [catalogue], commands kept. */
+    private class App(name: String, val catalogue: Map<String, JsonElement>, val ignoresFilters: Boolean = false) {
+        val items = mutableMapOf<String, MutableList<JsonObject>>()
+        val commands = mutableListOf<String>()
+        val client = ApiClient(HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath.removePrefix("/api/v3")
+            val parts = path.trim('/').split('/')
+            fun ok(json: JsonElement) = respond(json.toString(), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            val body = (request.body as? TextContent)?.text?.let { Json.parseToJsonElement(it) }
+            when {
+                path.contains("lookup") -> catalogue[request.url.parameters["term"] ?: request.url.parameters["tmdbId"] ?: request.url.parameters["imdbId"] ?: ""]?.let(::ok)
+                    ?: if (path.endsWith("/lookup")) ok(JsonArray(emptyList())) else respondError(HttpStatusCode.NotFound)
+                path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
+                path == "/qualityprofile" -> ok(Json.parseToJsonElement("""[{"id":1,"name":"Any"},{"id":7,"name":"Relayarr HD-1080p"}]"""))
+                path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
+                path == "/queue" -> ok(Json.parseToJsonElement("""{"records":[],"totalRecords":0}"""))
+                path == "/episode/monitor" -> {
+                    val ids = body!!.jsonObject["episodeIds"].arr().mapNotNull { it.int() }
+                    items["/episode"]?.replaceAll { e -> if (e["id"].int() in ids) JsonObject(e + ("monitored" to body.jsonObject["monitored"]!!)) else e }
+                    ok(JsonObject(emptyMap()))
+                }
+                request.method == HttpMethod.Get && parts.size > 1 && path in items -> ok(JsonArray(items.getValue(path)))
+                request.method == HttpMethod.Get && parts.size == 1 -> {
+                    var list = items[path].orEmpty()
+                    if (!ignoresFilters) request.url.parameters.names().forEach { k ->
+                        val v = request.url.parameters[k]!!
+                        if (k in setOf("tvdbId", "tmdbId", "seriesId", "seasonNumber")) list = list.filter { it[k].str() == v || it[k].int()?.toString() == v }
+                    }
+                    ok(JsonArray(list))
+                }
+                request.method == HttpMethod.Get -> items["/" + parts[0]]?.firstOrNull { it["id"].int() == parts[1].toInt() }?.let(::ok) ?: respondError(HttpStatusCode.NotFound)
+                request.method == HttpMethod.Post && parts.size > 1 -> {
+                    commands += "POST $path"
+                    ok(JsonObject(emptyMap()))
+                }
+                request.method == HttpMethod.Post -> {
+                    val list = items.getOrPut(path) { mutableListOf() }
+                    val made = JsonObject(body!!.jsonObject + ("id" to JsonPrimitive(list.size + 1)))
+                    list += made
+                    if (path == "/series") {
+                        // Sonarr reads the show's episodes: two in season 1 (aired), one in season 2 (yet to air), wanted as their season.
+                        val wanted = made["seasons"].arr().filter { it["monitored"].bool() == true }.mapNotNull { it["seasonNumber"].int() }
+                        items.getOrPut("/episode") { mutableListOf() } += listOf(1 to 1, 1 to 2, 2 to 1).mapIndexed { i, (s, n) ->
+                            Json.parseToJsonElement("""{"id":${i + 1},"seriesId":${made["id"]},"seasonNumber":$s,"episodeNumber":$n,"monitored":${s in wanted},"hasFile":false,"airDateUtc":"${if (s == 1) "2019-07-0${n}T01:00:00Z" else "2099-01-01T01:00:00Z"}"}""").jsonObject
+                        }
+                    }
+                    ok(made)
+                }
+                request.method == HttpMethod.Put -> {
+                    val list = items.getValue("/" + parts[0])
+                    list[list.indexOfFirst { it["id"].int() == parts[1].toInt() }] = body!!.jsonObject
+                    ok(body)
+                }
+                request.method == HttpMethod.Delete -> {
+                    commands += "DELETE $path"
+                    ok(JsonObject(emptyMap()))
+                }
+                else -> respondError(HttpStatusCode.MethodNotAllowed)
+            }
+        }), name, "http://app", "key")
+    }
+
+    private fun check(answer: GetAnswer) = Schemas.check("calls.json#/\$defs/GetAnswer", ProtocolJson.encodeToString(GetAnswer.serializer(), answer))
+
+    private fun radarr() = App("Radarr", mapOf(
+        "680" to Json.parseToJsonElement("""{"title":"Pulp Fiction","tmdbId":680,"imdbId":"tt0110912","year":1994}"""),
+    ))
+
+    @Test
+    fun `a film new to Radarr is added with Relayarr's profile and looked for, and asked again claims nothing`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        val first = actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        check(first)
+        assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = false), first.claim)
+        val added = app.items.getValue("/movie").single()
+        assertEquals(7, added["qualityProfileId"].int())
+        assertEquals(true, added["addOptions"]["searchForMovie"].bool())
+        val again = actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(first.title, again.title)
+        assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = true), again.claim)
+        assertEquals(1, app.items.getValue("/movie").size)
+    }
+
+    @Test
+    fun `stopping a film leaves it unwanted, and one Radarr doesn't keep, or no catalogue knows, is not_found`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))) }.status)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        actions.stop(StopRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool())
+        // Asked for again: wanted again, a claim of its own.
+        val again = actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = false), again.claim)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.get(GetRequest(ids = mapOf("tmdb" to "999999"))) }.status)
+    }
+
+    private fun sonarr() = App("Sonarr", mapOf(
+        "tvdb:305288" to Json.parseToJsonElement(
+            """[{"title":"Stranger Things","tvdbId":305288,"tmdbId":66732,"seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":true}]}]""",
+        ),
+    ))
+
+    @Test
+    fun `a show new to Sonarr wants only the seasons asked for, and later seasons never by themselves`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val answer = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        check(answer)
+        assertEquals(listOf(1), answer.claim.seasons)
+        assertEquals(listOf(1, 2), answer.episodes)
+        val added = app.items.getValue("/series").single()
+        assertEquals("none", added["monitorNewItems"].str())
+        assertEquals("skip", added["addOptions"]["monitor"].str(), "never none, which unmonitors it all")
+        assertEquals(listOf(0 to false, 1 to true, 2 to false), added["seasons"].arr().map { it["seasonNumber"].int() to (it["monitored"].bool() == true) })
+        // Again: nothing new.
+        val again = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = true), again.claim)
+        // Season 2 asked for: its own claim, looked for.
+        val second = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(2)))
+        assertEquals(listOf(2), second.claim.seasons)
+        assertTrue("SeasonSearch" in app.commands)
+    }
+
+    @Test
+    fun `stopping a season leaves it and its episodes unwanted, and the whole show unwanted when asked`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2)))
+        actions.stop(StopRequest(ids = mapOf("tvdb" to "305288"), season = 2))
+        val series = app.items.getValue("/series").single()
+        assertEquals(listOf(1), series["seasons"].arr().filter { it["monitored"].bool() == true }.mapNotNull { it["seasonNumber"].int() })
+        assertFalse(app.items.getValue("/episode").any { it["seasonNumber"].int() == 2 && it["monitored"].bool() == true })
+        actions.stop(StopRequest(ids = mapOf("tmdb" to "66732")))
+        assertEquals(false, app.items.getValue("/series").single()["monitored"].bool())
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.stop(StopRequest(ids = mapOf("tvdb" to "1"))) }.status)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.get(GetRequest(ids = mapOf("tvdb" to "1"), seasons = AskedSeasons(1))) }.status)
+    }
+
+    @Test
+    fun `what a source must have and hasn't is not_found, doing nothing`() = runTest {
+        val radarr = radarr()
+        val films = RadarrActions(radarr.client, null)
+        films.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { films.deleteSeason(1, 1) }.status, "a film has no seasons")
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { films.deleteFiles(1, relayarr.protocol.DeleteFiles(listOf(1))) }.status)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { films.search(99, relayarr.protocol.Search()) }.status)
+        val sonarr = sonarr()
+        val shows = SonarrActions(sonarr.client, null)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { shows.chooseEpisodes(relayarr.protocol.ChooseEpisodes(listOf(999), wanted = true)) }.status)
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { shows.follow(relayarr.protocol.Follow(ids = mapOf("tmdb" to "1"))) }.status)
+        assertTrue(sonarr.commands.isEmpty() && radarr.commands.count { it == "MoviesSearch" } == 0)
+    }
+
+    @Test
+    fun `a show followed by another catalogue's id is found through Sonarr's, specials and all`() = runTest {
+        val app = App("Sonarr", sonarr().catalogue + ("tmdb:66732" to sonarr().catalogue.getValue("tvdb:305288")))
+        val answer = SonarrActions(app.client, null).follow(relayarr.protocol.Follow(ids = mapOf("tmdb" to "66732"), seasons = AskedSeasons(0, 1)))
+        check(answer)
+        assertEquals(listOf(0, 1), answer.claim.seasons)
+        assertEquals(listOf(0 to true, 1 to true, 2 to false), app.items.getValue("/series").single()["seasons"].arr().map { it["seasonNumber"].int() to (it["monitored"].bool() == true) })
+    }
+
+    @Test
+    fun `a paused show switched on for what was asked wants that alone, never the seasons it still had flagged`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2)))
+        // Paused from its own page: the series off, its seasons still flagged.
+        app.items.getValue("/series").replaceAll { JsonObject(it + ("monitored" to JsonPrimitive(false)) + ("monitorNewItems" to JsonPrimitive("all"))) }
+        val answer = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(2)))
+        assertEquals(listOf(2), answer.claim.seasons)
+        val series = app.items.getValue("/series").single()
+        assertEquals(true, series["monitored"].bool())
+        assertEquals(listOf(2), series["seasons"].arr().filter { it["monitored"].bool() == true }.mapNotNull { it["seasonNumber"].int() })
+        assertFalse(app.items.getValue("/episode").any { it["seasonNumber"].int() == 1 && it["monitored"].bool() == true })
+        assertEquals("all", series["monitorNewItems"].str(), "a household's show keeps how it takes new seasons")
+    }
+
+    @Test
+    fun `seasons all wants every regular season aired now, never specials or one yet to air, and follow takes it too`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val answer = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(all = true)))
+        assertEquals(listOf(1), answer.claim.seasons, "as numbers: season 1 alone has aired")
+        assertEquals(listOf(0 to false, 1 to true, 2 to false), app.items.getValue("/series").single()["seasons"].arr().map { it["seasonNumber"].int() to (it["monitored"].bool() == true) })
+        assertEquals("none", app.items.getValue("/series").single()["monitorNewItems"].str())
+        // Again: nothing new; and by follow, the same.
+        assertEquals(emptyList(), actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(all = true))).claim.seasons)
+        assertEquals(emptyList(), actions.follow(relayarr.protocol.Follow(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(all = true))).claim.seasons)
+        // Wire: "all" read and written as the string.
+        val read = relayarr.protocol.ProtocolJson.decodeFromString(GetRequest.serializer(), """{"ids":{"tvdb":"1"},"seasons":"all","future":true}""")
+        assertEquals(AskedSeasons(all = true), read.seasons)
+        assertTrue(read.future)
+        Schemas.check("calls.json#/\$defs/GetRequest", relayarr.protocol.ProtocolJson.encodeToString(GetRequest.serializer(), read))
+        assertEquals(AskedSeasons(), relayarr.protocol.ProtocolJson.decodeFromString(GetRequest.serializer(), """{"ids":{"tvdb":"1"}}""").seasons, "absent: none")
+    }
+
+    @Test
+    fun `owning the apps, a show asked for takes no later seasons by itself, until future asks it to, and a stop ends that`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null, owns = true)
+        fun newItems() = app.items.getValue("/series").single()["monitorNewItems"].str()
+        actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals("none", newItems())
+        val following = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1), future = true))
+        assertEquals("all", newItems(), "future: the seasons to come")
+        assertEquals(emptyList(), following.claim.seasons)
+        assertFalse(following.claim.alreadyWanted, "following the seasons to come is new")
+        // Asked later for one more season without future: what it follows stays.
+        app.items.getValue("/series").replaceAll { JsonObject(it + ("monitored" to JsonPrimitive(false))) }
+        actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(2)))
+        assertEquals("all", newItems())
+        actions.stop(StopRequest(ids = mapOf("tvdb" to "305288")))
+        assertEquals("none", newItems(), "a stop without a season ends future")
+    }
+
+    @Test
+    fun `an app that ignores the filter, or a catalogue answering another title, is never taken at its word`() = runTest {
+        val app = App("Radarr", radarr().catalogue + ("13" to Json.parseToJsonElement("""{"title":"Pulp Fiction","tmdbId":680}""")), ignoresFilters = true)
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        // The library holds Pulp Fiction alone; a stop for another film must touch nothing.
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.stop(StopRequest(ids = mapOf("tmdb" to "13"))) }.status)
+        assertEquals(true, app.items.getValue("/movie").single()["monitored"].bool())
+        // Asked for 13, the catalogue answers 680: not 13, so nothing's added.
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { actions.get(GetRequest(ids = mapOf("tmdb" to "13"))) }.status)
+        assertEquals(1, app.items.getValue("/movie").size)
+        val shows = App("Sonarr", sonarr().catalogue, ignoresFilters = true)
+        val showActions = SonarrActions(shows.client, null)
+        showActions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { showActions.stop(StopRequest(ids = mapOf("tvdb" to "1"))) }.status)
+        assertEquals(true, shows.items.getValue("/series").single()["monitored"].bool())
+    }
+
+    @Test
+    fun `replacing turns down the copy that's there now, whatever order the history comes in`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.items.getValue("/movie").replaceAll { JsonObject(it + ("movieFile" to Json.parseToJsonElement("""{"id":5,"path":"/data/movies/Pulp Fiction (1994)/Pulp Fiction.mkv"}"""))) }
+        // Oldest first, and both copies imported at the same standard path.
+        app.items["/history/movie"] = Json.parseToJsonElement("""[
+            {"id":1,"date":"2026-11-01T00:00:00Z","eventType":"grabbed","downloadId":"A"},
+            {"id":2,"date":"2026-11-01T01:00:00Z","eventType":"downloadFolderImported","downloadId":"A","data":{"importedPath":"/data/movies/Pulp Fiction (1994)/Pulp Fiction.mkv"}},
+            {"id":3,"date":"2026-12-01T00:00:00Z","eventType":"grabbed","downloadId":"B"},
+            {"id":4,"date":"2026-12-01T01:00:00Z","eventType":"downloadFolderImported","downloadId":"B","data":{"importedPath":"/data/movies/Pulp Fiction (1994)/Pulp Fiction.mkv"}}]""").arr().map { it.jsonObject }.toMutableList()
+        actions.replace(1, relayarr.protocol.Replace())
+        assertTrue("POST /history/failed/3" in app.commands, "${app.commands}")
+        assertFalse("POST /history/failed/1" in app.commands)
+    }
+
+    @Test
+    fun `an episode alone is wanted by itself, its season left as it was`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val answer = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1), episode = 2))
+        check(answer)
+        assertEquals(listOf(2), answer.episodes)
+        assertEquals(emptyList(), answer.claim.seasons)
+        val episodes = app.items.getValue("/episode")
+        assertEquals(listOf(2), episodes.filter { it["monitored"].bool() == true }.mapNotNull { it["id"].int() })
+        assertTrue("EpisodeSearch" in app.commands)
+    }
+}

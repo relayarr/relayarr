@@ -1,0 +1,1 @@
+{"$schema":"pairing.json#/$defs/Request","code":"482913","couchdog":{"instance":"a","address":"https://couchdog.lan:8788"},"eventsToken":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","sources":[{"key":"shows","sourceId":"sonarr"}],"space":{"kind":"library","roots":["/data/tv"]}}

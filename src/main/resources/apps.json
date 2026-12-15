@@ -1,0 +1,181 @@
+{
+  "sonarr": {
+    "version": "4.0.20.3014",
+    "source": "https://github.com/Sonarr/Sonarr/tree/v4.0.20.3014",
+    "licence": "Sonarr/LICENSE.md",
+    "run": "Sonarr/Sonarr",
+    "builds": {
+      "linux-x64": {
+        "urls": [
+          "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz"
+        ],
+        "sha256": "1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5",
+        "size": 102149705,
+        "tree": "e0a6b962495239055a823a66faec95084b32ec2b48b4faaaa008cd5b0bff50e8"
+      },
+      "linux-arm64": {
+        "urls": [
+          "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-arm64.tar.gz"
+        ],
+        "sha256": "bd93f7f06b8cb940da0814106d1293df12bf9199af0514e95b893f0c603fc7b9",
+        "size": 96132842,
+        "tree": "9fdf0f1d91487ada258d64496e4550174b5cfff6da98371b44671025a1800e0f"
+      },
+      "windows-x64": {
+        "urls": [
+          "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.win-x64.zip"
+        ],
+        "sha256": "40ffa15710d791e71ab787e152610602e4e0d9ce4c2316e3b618c3c3d265d2af",
+        "size": 137125149,
+        "tree": "9b7ee58f9394ebdcfc08796bac5a517c0e0bf77d6af784743b97b40f16eed56a",
+        "run": "Sonarr/Sonarr.Console.exe"
+      }
+    }
+  },
+  "radarr": {
+    "version": "7.0.3.10918",
+    "source": "https://github.com/Radarr/Radarr/tree/v7.0.3.10918",
+    "licence": "Radarr/LICENSE",
+    "run": "Radarr/Radarr",
+    "builds": {
+      "linux-x64": {
+        "urls": [
+          "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz"
+        ],
+        "sha256": "1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e",
+        "size": 115993618,
+        "tree": "1b28595dce0794f7f28fbfef492feb007c8037b9fea56e8498546883764684e9"
+      },
+      "linux-arm64": {
+        "urls": [
+          "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-arm64.tar.gz"
+        ],
+        "sha256": "79c97999edd13bd34ee0f2cdb82de659f09daffda3be7548e07aedda56204538",
+        "size": 110509237,
+        "tree": "07226deea0795990eac37afb2f8377d32b38ce58a817a0cee004d68b995be405"
+      },
+      "windows-x64": {
+        "urls": [
+          "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.windows-core-x64.zip"
+        ],
+        "sha256": "a43f1775e80da6c27fea11cd94d74fcb87a655c60f30878718900b912486b6af",
+        "size": 129863635,
+        "tree": "f557fee951d77aa574cacb9811c2c88a79eeeca97f4bdc384ffe01659a89b349",
+        "run": "Radarr/Radarr.Console.exe"
+      }
+    }
+  },
+  "prowlarr": {
+    "version": "3.1.0.5799",
+    "source": "https://github.com/Prowlarr/Prowlarr/tree/v3.1.0.5799",
+    "licence": "Prowlarr/LICENSE",
+    "run": "Prowlarr/Prowlarr",
+    "builds": {
+      "linux-x64": {
+        "urls": [
+          "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-core-x64.tar.gz"
+        ],
+        "sha256": "e9c66fd3d2c5e94ca51e2495eb9e99ee16004dc396cac4e74905d1408fe31767",
+        "size": 104007938,
+        "tree": "6543eafb7358de55a7e97cfb7bdf9b5285e9d8baa4c102909b651bddbd4154df"
+      },
+      "linux-arm64": {
+        "urls": [
+          "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.linux-core-arm64.tar.gz"
+        ],
+        "sha256": "1e74262cf955ee60b8091d100a109d66402e5786ede5f3b68fa77347d562174a",
+        "size": 99305134,
+        "tree": "2f212c92b30524bbe41379a1eabfe3b350db4dd8dc7cf034b07700fd87109ce6"
+      },
+      "windows-x64": {
+        "urls": [
+          "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.windows-core-x64.zip"
+        ],
+        "sha256": "576ae07fbd8858e3b7504dc0dc083f192dbe1b8f4fb69a1d98ff90d9db712904",
+        "size": 119394556,
+        "tree": "30f293b83f721b8959fa3c0a4f8de546818afb1e7a6f0aff82676f0125f98878",
+        "run": "Prowlarr/Prowlarr.Console.exe"
+      }
+    }
+  },
+  "sabnzbd": {
+    "version": "5.1.3",
+    "source": "https://github.com/sabnzbd/sabnzbd/tree/5.1.3",
+    "licence": "SABnzbd-5.1.3/LICENSE.txt",
+    "run": "SABnzbd-5.1.3/SABnzbd.py",
+    "builds": {
+      "any": {
+        "urls": [
+          "https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-src.tar.gz"
+        ],
+        "sha256": "12a01e30ce166297a375ffc3a761f98bf7d93260e040391497f643f8a3525fed",
+        "size": 5432583,
+        "tree": "037e4cab92eeb2171b7ea484607a7ad53867e4ec7b3101478ba158c24bc2857f"
+      },
+      "windows-x64": {
+        "urls": [
+          "https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-src.tar.gz"
+        ],
+        "sha256": "12a01e30ce166297a375ffc3a761f98bf7d93260e040391497f643f8a3525fed",
+        "size": 5432583,
+        "tree": "953a7de46edc8cc06449d1b7e8e8204ab7bf9eaa37ff9b3bbc9dd9f65c5beedc",
+        "python": "python/python.exe",
+        "parts": [
+          {
+            "urls": [
+              "https://www.python.org/ftp/python/3.14.6/python-3.14.6-embed-amd64.zip"
+            ],
+            "sha256": "df901e84a896ff1ee720ad03377e0c8d8c2244fda79808aeeaff6316df1cb75c",
+            "size": 12570832,
+            "into": "python",
+            "what": "Python 3.14.6"
+          },
+          {
+            "urls": [
+              "https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-win64-bin.zip"
+            ],
+            "sha256": "62733e427534a1afec6a64b89dd06253f1a3cf51cb189d980f4e759c04f8d7eb",
+            "size": 38603450,
+            "into": "SABnzbd-5.1.3",
+            "take": "SABnzbd/win",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://files.pythonhosted.org/packages/9e/bd/3704a8c3e0942d711c1299ebf7b9091930adae6675d7c8f476a7ce48653c/sgmllib3k-1.0.0.tar.gz"
+            ],
+            "sha256": "7868fb1c8bfa764c1ac563d3cf369c381d1325d36124933a726f29fcdaa812e9",
+            "size": 5750,
+            "into": "python/Lib/site-packages",
+            "take": "sgmllib3k-1.0.0/sgmllib.py",
+            "what": "SABnzbd's libraries"
+          }
+        ],
+        "lock": {
+          "file": "sabnzbd/windows-5.1.3.lock",
+          "into": "python/Lib/site-packages",
+          "what": "SABnzbd's libraries"
+        },
+        "files": {
+          "python/python314._pth": "python314.zip\r\n.\r\nLib\\site-packages\r\n..\\SABnzbd-5.1.3\r\nimport site\r\n"
+        }
+      }
+    }
+  },
+  "unrar": {
+    "version": "7.30",
+    "source": "https://www.rarlab.com/rar_add.htm",
+    "licence": "rar/license.txt",
+    "run": "rar/unrar",
+    "builds": {
+      "linux-x64": {
+        "urls": [
+          "https://www.rarlab.com/rar/rarlinux-x64-730.tar.gz"
+        ],
+        "sha256": "34831e28e6171ec02c2c099d84062740160835db0b81c9a4935d472163bfa3da",
+        "size": 772344,
+        "tree": "e558f7cab86cbc2af8831bda32ef924a54ddb628af539ed8ec1a3bab9558b75b"
+      }
+    }
+  }
+}

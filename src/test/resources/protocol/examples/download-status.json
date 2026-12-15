@@ -1,0 +1,4 @@
+{"$schema":"calls.json#/$defs/Statuses","statuses":[
+ {"ref":{"title":12,"seasons":[3]},"name":"Example Show","state":"downloading","sizeBytes":2147483648,"leftBytes":805306368,
+  "secondsLeft":95,"progress":0.4,"retrying":false,"episodesOnDisk":2,"episodesTotal":10,"ids":{"tmdb":"1399"}},
+ {"ref":{"title":7},"name":"Example Film","state":"searching","lastSearchedAt":"2026-12-13T19:40:00Z"}]}

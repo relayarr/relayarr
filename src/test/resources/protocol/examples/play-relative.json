@@ -1,0 +1,3 @@
+{"$schema":"calls.json#/$defs/Play",
+ "url":"/media/films/7/index.m3u8","form":"hls","version":"7-a","expiresIn":600,
+ "subtitles":[{"url":"/media/films/7/en.vtt","language":"en","format":"vtt"}]}

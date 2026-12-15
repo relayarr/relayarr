@@ -1,0 +1,58 @@
+{
+ "$schema": "events.json#/$defs/EventBatch",
+ "stream": "shows-2026-12-13",
+ "events": [
+  {
+   "seq": 41,
+   "at": "2026-12-13T20:01:00Z",
+   "type": "changed",
+   "title": 12
+  },
+  {
+   "seq": 42,
+   "at": "2026-12-13T20:15:00Z",
+   "type": "imported",
+   "title": 12,
+   "episodes": [
+    {
+     "season": 3,
+     "number": 1,
+     "id": 301
+    }
+   ]
+  },
+  {
+   "seq": 43,
+   "at": "2026-12-13T20:16:00Z",
+   "type": "files_gone",
+   "paths": [
+    "/data/movies/Example Film (2001)/Example.Film.720p.mkv"
+   ]
+  },
+  {
+   "seq": 44,
+   "at": "2026-12-13T20:16:00Z",
+   "type": "files_replaced",
+   "replacements": [
+    {
+     "from": "/data/movies/Example Film (2001)/Example.Film.720p.mkv",
+     "to": "/data/movies/Example Film (2001)/Example.Film.1080p.mkv"
+    }
+   ]
+  },
+  {
+   "seq": 45,
+   "at": "2026-12-13T20:30:00Z",
+   "type": "stuck",
+   "title": 7,
+   "item": 88,
+   "problem": "No files found are eligible for import"
+  },
+  {
+   "seq": 46,
+   "at": "2026-12-13T20:31:00Z",
+   "type": "some_later_type",
+   "whatever": true
+  }
+ ]
+}

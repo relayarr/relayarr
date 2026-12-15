@@ -1,0 +1,20 @@
+[
+  {
+    "path": "/",
+    "label": "",
+    "freeSpace": 1392311427072,
+    "totalSpace": 2030382411776
+  },
+  {
+    "path": "/config",
+    "label": "",
+    "freeSpace": 1392311566336,
+    "totalSpace": 2030382411776
+  },
+  {
+    "path": "/data",
+    "label": "",
+    "freeSpace": 1392311566336,
+    "totalSpace": 2030382411776
+  }
+]

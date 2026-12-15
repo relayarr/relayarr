@@ -1,0 +1,11 @@
+{"$schema":"calls.json#/$defs/Play",
+ "url":"https://media.example.org/films/big-buck-bunny/master.m3u8","form":"hls","version":"8f14e45f",
+ "headers":{"Authorization":"Bearer 6c1f0e9a2b"},"expiresIn":21600,"lengthMs":596474,
+ "tracks":[{"kind":"video","codec":"h264","width":1920,"height":1080},
+           {"kind":"audio","codec":"aac","language":"en","channels":2,"default":true}],
+ "chapters":[{"startMs":0,"name":"Opening"},{"startMs":540000,"name":"Credits"}],
+ "markers":{"creditsStartMs":540000},
+ "subtitles":[{"url":"https://media.example.org/films/big-buck-bunny/en.vtt","language":"en","format":"vtt"}],
+ "previews":{"url":"https://media.example.org/films/big-buck-bunny/iframes.m3u8","form":"hls_iframes"},
+ "credit":"Big Buck Bunny, (c) copyright 2008, Blender Foundation, www.bigbuckbunny.org",
+ "licence":"https://creativecommons.org/licenses/by/3.0/"}

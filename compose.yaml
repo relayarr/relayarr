@@ -1,0 +1,79 @@
+# Relayarr: its adapter, which runs Sonarr, Radarr, Prowlarr and SABnzbd itself (upstream's own builds, fetched and
+# checked when it's first to run each), sets them up from outside on every start, and speaks Couchdog's source
+# protocol over them. One container. Docker and Podman both run it:
+#   docker compose up -d        (or: podman compose up -d)
+# Settings go in .env beside this file (see .env.example).
+name: relayarr
+
+services:
+  relayarr:
+    build:
+      context: .
+      args:
+        # Its version code: install.sh counts this folder's commits, as a release counts main's.
+        RELAYARR_CODE: ${RELAYARR_CODE:-}
+    image: localhost/relayarr:latest
+    restart: unless-stopped
+    # Stopping, Relayarr asks each app to stop, all at once, and gives each up to 20 s to finish writing.
+    stop_grace_period: 30s
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      # Relayarr and the apps run as this user and group (and write the library as them).
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      # Which apps Relayarr runs itself is chosen on its page ("Your apps"); this is only where it starts, as the
+      # installer leaves it: none until you choose.
+      RELAYARR_RUN: ${RELAYARR_RUN:-}
+      # Its name, as Couchdog shows it (also set on its page).
+      RELAYARR_NAME: ${RELAYARR_NAME:-}
+      RELAYARR_MDNS: ${RELAYARR_MDNS:-}
+      # The one-time code making the first account needs (install.sh makes it; otherwise Relayarr logs its own).
+      RELAYARR_SETUP_CODE: ${RELAYARR_SETUP_CODE:-}
+      # Where your own apps' containers reach Relayarr's apps, when you mix them: this service's name by default.
+      RELAYARR_ADDRESS: ${RELAYARR_ADDRESS:-}
+      RELAYARR_SETUP: ${RELAYARR_SETUP:-plan}
+      # The apps the installer found (install.sh): offered as "Use mine" on the page.
+      SONARR_URL: ${SONARR_URL:-}
+      SONARR_API_KEY: ${SONARR_API_KEY:-}
+      SONARR_FOUND: ${SONARR_FOUND:-}
+      RADARR_URL: ${RADARR_URL:-}
+      RADARR_API_KEY: ${RADARR_API_KEY:-}
+      RADARR_FOUND: ${RADARR_FOUND:-}
+      PROWLARR_URL: ${PROWLARR_URL:-}
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY:-}
+      PROWLARR_FOUND: ${PROWLARR_FOUND:-}
+      SABNZBD_URL: ${SABNZBD_URL:-}
+      SABNZBD_API_KEY: ${SABNZBD_API_KEY:-}
+      SABNZBD_FOUND: ${SABNZBD_FOUND:-}
+      USENET_HOST: ${USENET_HOST:-}
+      USENET_PORT: ${USENET_PORT:-}
+      USENET_SSL: ${USENET_SSL:-}
+      USENET_USERNAME: ${USENET_USERNAME:-}
+      USENET_PASSWORD: ${USENET_PASSWORD:-}
+      USENET_CONNECTIONS: ${USENET_CONNECTIONS:-}
+      INDEXER: ${INDEXER:-}
+      INDEXER_API_KEY: ${INDEXER_API_KEY:-}
+      INDEXER_URL: ${INDEXER_URL:-}
+      RELAYARR_AVOID_OPUS: ${RELAYARR_AVOID_OPUS:-false}
+      RELAYARR_HOOKS_URL: ${RELAYARR_HOOKS_URL:-}
+      RELAYARR_PATHS: ${RELAYARR_PATHS:-}
+      RELAYARR_ADOPTS: ${RELAYARR_ADOPTS:-}
+      # HTTPS for Couchdog: on (RELAYARR_HTTPS=off for none), on RELAYARR_HTTPS_PORT (8790), published on this machine
+      # on the same port unless RELAYARR_PUBLISH_HTTPS says otherwise: one setting names the port both sides.
+      # Where the page is published, for Relayarr to say (and to warn when it isn't its own port).
+      RELAYARR_PUBLISH: ${RELAYARR_PUBLISH:-8789:8789}
+      RELAYARR_HTTPS: ${RELAYARR_HTTPS:-on}
+      RELAYARR_HTTPS_PORT: ${RELAYARR_HTTPS_PORT:-8790}
+      RELAYARR_PUBLISH_HTTPS: ${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}
+    volumes:
+      - relayarr-data:/relayarr
+      - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data
+    ports:
+      # Relayarr's own page, over plain HTTP (8789); a Couchdog on this machine may pair here too.
+      - "${RELAYARR_PUBLISH:-8789:8789}"
+      # Couchdog on another machine pairs over HTTPS (8790), with a certificate of Relayarr's own whose check the
+      # Connect page shows. The apps' own pages are reached on its machine alone.
+      - "${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}"
+
+volumes:
+  relayarr-data:

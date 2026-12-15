@@ -1,0 +1,11 @@
+{
+ "$schema": "handshake.json",
+ "protocol": [1],
+ "revision": 3,
+ "instance": "3b8e2f61-0c4a-4f7e-b1d2-6a9c5e7f0d18",
+ "name": "Example streams",
+ "sources": [
+  {"key": "films", "kind": "movie", "name": "Films", "speed": "right_away", "gives": "stream",
+   "pieces": ["reads_ahead"], "setup": []}
+ ]
+}

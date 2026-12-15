@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/events.json",
+  "title": "Events, from a source to Couchdog",
+  "$defs": {
+    "EventBatch": {
+      "type": "object",
+      "properties": {
+        "stream": {
+          "type": "string",
+          "minLength": 1
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "stream",
+        "events"
+      ]
+    },
+    "EventAnswer": {
+      "type": "object",
+      "properties": {
+        "taken": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "taken"
+      ]
+    },
+    "Event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "imported"
+            },
+            "title": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "episodes": {
+              "type": "array",
+              "items": {
+                "$ref": "types.json#/$defs/EpisodeNumber"
+              }
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "stuck"
+            },
+            "title": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "episodes": {
+              "type": "array",
+              "items": {
+                "$ref": "types.json#/$defs/EpisodeNumber"
+              }
+            },
+            "item": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "problem": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "changed"
+            },
+            "title": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "files_gone"
+            },
+            "paths": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "paths"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "files_renamed"
+            },
+            "renames": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ]
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "renames"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "files_replaced"
+            },
+            "replacements": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "to": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ]
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "replacements"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "test"
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "const": "playable_changed"
+            },
+            "title": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "episodes": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            },
+            "type": {
+              "type": "string",
+              "pattern": "^[a-z_]+$",
+              "not": {
+                "enum": [
+                  "imported",
+                  "stuck",
+                  "changed",
+                  "files_gone",
+                  "files_renamed",
+                  "files_replaced",
+                  "test",
+                  "playable_changed"
+                ]
+              }
+            }
+          },
+          "required": [
+            "seq",
+            "at",
+            "type"
+          ],
+          "description": "A type from a later revision: taken for its number, otherwise ignored."
+        }
+      ]
+    }
+  }
+}

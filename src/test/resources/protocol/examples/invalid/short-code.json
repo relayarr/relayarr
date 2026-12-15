@@ -1,0 +1,1 @@
+{"$schema":"pairing.json#/$defs/Request","code":"12345","couchdog":{"instance":"a","address":"http://c:1"},"eventsToken":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","sources":[{"key":"a","sourceId":"a"}],"space":{"kind":"library","roots":["/a"]}}

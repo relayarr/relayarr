@@ -1,0 +1,73 @@
+package relayarr.pairing
+
+import kotlinx.serialization.Serializable
+import relayarr.protocol.PathSpace
+import relayarr.protocol.ProtocolJson
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
+
+/**
+ * What the connector keeps between starts: its [instance] (made once, kept for good: installed again, it's a new one)
+ * and its [pairings], one per Couchdog.
+ */
+@Serializable
+data class State(val instance: String, val pairings: List<Pairing> = emptyList(), val hookSecret: String? = null)
+
+/**
+ * One Couchdog paired with ([couchdog]: its instance), at [address], pinned to its [certificate] (SHA-256, hex) when
+ * https. Couchdog calls with a token whose SHA-256 is [tokenHash] (the token itself isn't kept); the connector sends
+ * events with [eventsToken]. Its paths are in [space].
+ */
+@Serializable
+data class Pairing(
+    val couchdog: String,
+    val address: String,
+    val certificate: String? = null,
+    val tokenHash: String,
+    val eventsToken: String,
+    val pairedAt: String,
+    val space: PathSpace,
+    val sources: List<PairedSource>,
+)
+
+/** A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream] and the [roots] it answered with. */
+@Serializable
+data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>)
+
+/**
+ * [State] in `state.json` in [folder]: written whole beside the old one and moved into its place, readable by its owner
+ * alone (it holds the events tokens). A file that's there but can't be read stops the connector, naming it, rather than
+ * starting afresh as a new instance.
+ */
+class StateStore(private val folder: Path) {
+    private val file = folder.resolve("state.json")
+
+    fun load(): State {
+        if (!Files.exists(file)) return State(instance = UUID.randomUUID().toString()).also(::save)
+        return try {
+            ProtocolJson.decodeFromString(State.serializer(), Files.readString(file))
+        } catch (e: Exception) {
+            throw IllegalStateException("$file can't be read (${e.message}): fix or remove it", e)
+        }
+    }
+
+    @Synchronized
+    fun save(state: State) {
+        Files.createDirectories(folder)
+        val temp = folder.resolve("state.json.new")
+        Files.deleteIfExists(temp)
+        val ownerOnly = runCatching { PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")) }.getOrNull()
+        if (ownerOnly != null && runCatching { Files.createFile(temp, ownerOnly) }.isSuccess) Unit else Files.createFile(temp)
+        Files.writeString(temp, ProtocolJson.encodeToString(State.serializer(), state), StandardOpenOption.TRUNCATE_EXISTING)
+        try {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}

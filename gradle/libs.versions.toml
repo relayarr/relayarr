@@ -1,0 +1,37 @@
+[versions]
+kotlin = "2.4.21"
+ktor = "3.6.1"
+kotlinx-serialization = "1.13.0"
+kotlinx-coroutines = "1.11.0"
+logback = "1.6.7"
+# The tests check every answer against the protocol's own JSON Schemas (src/test/resources/protocol).
+json-schema-validator = "1.5.6"
+# Advertising Relayarr on the network by mDNS/DNS-SD (spec §5, "Finding connectors").
+jmdns = "3.6.5"
+# The Windows reset-password window's look, light or dark as Windows is (FlatLaf, Apache-2.0).
+flatlaf = "3.8"
+# On Windows, a kill-on-close Job object, so the apps Relayarr runs end with it however it ends (JNA, Apache-2.0).
+jna = "5.17.0"
+
+[libraries]
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+ktor-server-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
+ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+ktor-network-tls-certificates = { module = "io.ktor:ktor-network-tls-certificates", version.ref = "ktor" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+flatlaf = { module = "com.formdev:flatlaf", version.ref = "flatlaf" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+jmdns = { module = "org.jmdns:jmdns", version.ref = "jmdns" }
+json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ktor = { id = "io.ktor.plugin", version.ref = "ktor" }

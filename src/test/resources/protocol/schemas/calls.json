@@ -1,0 +1,855 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/calls.json",
+  "title": "Bodies and answers of the calls from Couchdog to a source",
+  "$defs": {
+    "TitlePage": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Title"
+          }
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    },
+    "Titles": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Title"
+          }
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    },
+    "Episodes": {
+      "type": "object",
+      "properties": {
+        "episodes": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Episode"
+          }
+        }
+      },
+      "required": [
+        "episodes"
+      ]
+    },
+    "ShowOf": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
+    "GetRequest": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "seasons": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "uniqueItems": true
+            },
+            {
+              "const": "all"
+            }
+          ]
+        },
+        "future": {
+          "type": "boolean"
+        },
+        "episode": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "shown": {
+          "$ref": "types.json#/$defs/EpisodeDescription"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "if": {
+        "required": [
+          "episode"
+        ]
+      },
+      "then": {
+        "required": [
+          "seasons"
+        ],
+        "properties": {
+          "seasons": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1
+          }
+        }
+      }
+    },
+    "GetAnswer": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "claim": {
+          "type": "object",
+          "properties": {
+            "seasons": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "alreadyHere": {
+              "type": "boolean"
+            },
+            "alreadyWanted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seasons",
+            "alreadyHere",
+            "alreadyWanted"
+          ]
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "title",
+        "episodes",
+        "claim"
+      ]
+    },
+    "StopRequest": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "Disk": {
+      "type": "object",
+      "properties": {
+        "freeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "totalBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "freeBytes",
+        "totalBytes"
+      ]
+    },
+    "Imports": {
+      "type": "object",
+      "properties": {
+        "imports": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Import"
+          }
+        }
+      },
+      "required": [
+        "imports"
+      ]
+    },
+    "Health": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "fine",
+            "problems",
+            "cannot_tell",
+            "needs_setup"
+          ]
+        },
+        "said": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reachesCouchdog": {
+          "type": "boolean"
+        },
+        "eventsSent": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "UpcomingList": {
+      "type": "object",
+      "properties": {
+        "upcoming": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Upcoming"
+          }
+        }
+      },
+      "required": [
+        "upcoming"
+      ]
+    },
+    "Files": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/File"
+          }
+        }
+      },
+      "required": [
+        "files"
+      ]
+    },
+    "EventPage": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "events.json#/$defs/Event"
+          }
+        },
+        "next": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "events"
+      ]
+    },
+    "Refs": {
+      "type": "object",
+      "properties": {
+        "refs": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/DownloadRef"
+          }
+        }
+      },
+      "required": [
+        "refs"
+      ]
+    },
+    "Ref": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "types.json#/$defs/DownloadRef"
+        }
+      },
+      "required": [
+        "ref"
+      ]
+    },
+    "Statuses": {
+      "type": "object",
+      "properties": {
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/DownloadStatus"
+          }
+        }
+      },
+      "required": [
+        "statuses"
+      ]
+    },
+    "Card": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "poster": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "Replace": {
+      "type": "object",
+      "properties": {
+        "episodeFiles": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "required": []
+    },
+    "Search": {
+      "type": "object",
+      "properties": {
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      },
+      "required": []
+    },
+    "RecycleBin": {
+      "type": "object",
+      "properties": {
+        "keeps": {
+          "type": "boolean"
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "keeps"
+      ]
+    },
+    "DeleteFiles": {
+      "type": "object",
+      "properties": {
+        "episodeFiles": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "minItems": 1
+        },
+        "searchForReplacements": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "episodeFiles"
+      ]
+    },
+    "Qualities": {
+      "type": "object",
+      "properties": {
+        "qualities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          }
+        }
+      },
+      "required": [
+        "qualities"
+      ]
+    },
+    "SetQuality": {
+      "type": "object",
+      "properties": {
+        "quality": {
+          "type": "string",
+          "minLength": 1
+        },
+        "search": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "quality"
+      ]
+    },
+    "ChooseEpisodes": {
+      "type": "object",
+      "properties": {
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "minItems": 1
+        },
+        "wanted": {
+          "type": "boolean"
+        },
+        "search": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "episodes",
+        "wanted"
+      ]
+    },
+    "ChooseSeason": {
+      "type": "object",
+      "properties": {
+        "wanted": {
+          "type": "boolean"
+        },
+        "search": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "wanted"
+      ]
+    },
+    "FoundList": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Found"
+          }
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    },
+    "Fix": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "import",
+            "remove"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "Rename": {
+      "type": "object",
+      "properties": {
+        "apply": {
+          "type": "boolean"
+        }
+      },
+      "required": []
+    },
+    "Control": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "resume"
+          ]
+        },
+        "item": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "Follow": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "seasons": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "uniqueItems": true
+            },
+            {
+              "const": "all"
+            }
+          ]
+        },
+        "future": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
+    "Play": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri-reference",
+          "pattern": "^(https?://|/)"
+        },
+        "form": {
+          "type": "string",
+          "enum": [
+            "file",
+            "hls",
+            "dash"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "headers": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+            "not": {
+              "pattern": "^([Hh][Oo][Ss][Tt]|[Rr][Aa][Nn][Gg][Ee]|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Ll][Ee][Nn][Gg][Tt][Hh]|[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Kk][Ee][Ee][Pp]-[Aa][Ll][Ii][Vv][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]|[Pp][Rr][Oo][Xx][Yy]-[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]|[Pp][Rr][Oo][Xx][Yy]-[Cc][Oo][Nn][Nn][Ee][Cc][Tt][Ii][Oo][Nn]|[Tt][Ee]|[Tt][Rr][Aa][Ii][Ll][Ee][Rr]|[Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]-[Ee][Nn][Cc][Oo][Dd][Ii][Nn][Gg]|[Uu][Pp][Gg][Rr][Aa][Dd][Ee])$"
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "expiresIn": {
+          "type": "integer",
+          "minimum": 600
+        },
+        "lengthMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "video",
+                  "audio",
+                  "subtitle"
+                ]
+              },
+              "codec": {
+                "type": "string",
+                "minLength": 1
+              },
+              "language": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "default": {
+                "type": "boolean"
+              },
+              "forced": {
+                "type": "boolean"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "hdr": {
+                "type": "boolean"
+              },
+              "channels": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        },
+        "chapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "startMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "startMs"
+            ]
+          }
+        },
+        "markers": {
+          "type": "object",
+          "properties": {
+            "introStartMs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "introEndMs": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "creditsStartMs": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": []
+        },
+        "subtitles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri-reference",
+                "pattern": "^(https?://|/)"
+              },
+              "language": {
+                "type": "string",
+                "minLength": 1
+              },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "srt",
+                  "vtt"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "forced": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "url",
+              "language",
+              "format"
+            ]
+          }
+        },
+        "previews": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "format": "uri-reference",
+              "pattern": "^(https?://|/)"
+            },
+            "form": {
+              "type": "string",
+              "enum": [
+                "hls_iframes"
+              ]
+            }
+          },
+          "required": [
+            "url",
+            "form"
+          ]
+        },
+        "credit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "licence": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "url",
+        "form",
+        "version"
+      ]
+    },
+    "Update": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "latest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "latestCode": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "behind": {
+          "type": "boolean"
+        },
+        "download": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "waiting",
+                "downloading",
+                "ready"
+              ]
+            },
+            "done": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "retryAt": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blocked": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "version"
+      ]
+    }
+  }
+}

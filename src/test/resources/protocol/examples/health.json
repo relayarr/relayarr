@@ -1,0 +1,11 @@
+{
+ "$schema": "calls.json#/$defs/Health",
+ "state": "problems",
+ "said": [
+  "The provider refused the password"
+ ],
+ "eventsSent": {
+  "shows-2026-12-13": 46
+ },
+ "reachesCouchdog": true
+}

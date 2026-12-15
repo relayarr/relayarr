@@ -1,0 +1,5 @@
+{"$schema":"types.json#/$defs/Title","id":12,"kind":"show","ids":{"tmdb":"1399","tvdb":"121361","imdb":"tt0944947"},
+ "path":"/data/tv/Example Show","wanted":true,"hasFile":true,"files":18,"aired":20,"ended":false,
+ "seasons":[{"number":1,"wanted":true,"files":10,"aired":10,"total":10},{"number":2,"wanted":true,"files":8,"aired":10,"total":10,"airsNext":true}],
+ "addedAt":"2026-11-02T18:00:00Z","description":{"name":"Example Show","year":2024,"genres":["Drama"]},
+ "quality":{"id":4,"name":"HD-1080p"}}

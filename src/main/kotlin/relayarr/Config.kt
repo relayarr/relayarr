@@ -1,0 +1,182 @@
+package relayarr
+
+import relayarr.setup.Indexer
+import relayarr.setup.SetupMode
+import relayarr.setup.Usenet
+import relayarr.source.PathMap
+import java.net.URI
+import java.nio.file.Path
+
+/** One of the apps: where it is, and its API key. */
+data class App(val url: String, val apiKey: String) {
+    val host: String get() = URI(url).host
+    val port: Int get() = URI(url).let { if (it.port > 0) it.port else if (it.scheme == "https") HTTPS else HTTP }
+    val https: Boolean get() = url.startsWith("https://")
+
+    private companion object {
+        const val HTTP = 80
+        const val HTTPS = 443
+    }
+}
+
+/**
+ * Relayarr's settings, from its environment (the README's table has each):
+ * - `RELAYARR_DATA`, `RELAYARR_PORT`, `RELAYARR_HTTPS_PORT`, `RELAYARR_PATHS`, `RELAYARR_ADOPTS`: the adapter itself.
+ * - `SONARR_URL` and `SONARR_API_KEY`, likewise `RADARR_`, `PROWLARR_`, `SABNZBD_` (with `SABNZBD_NZB_KEY`): the apps,
+ *   each only when it's there. Their addresses are also where they reach each other, on one network.
+ * - `RELAYARR_SETUP`: how the apps are set up ([SetupMode]); `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`,
+ *   `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER`: where, in the apps.
+ * - `USENET_HOST` (and `_PORT`, `_SSL`, `_USERNAME`, `_PASSWORD`, `_CONNECTIONS`), `INDEXER`, `INDEXER_API_KEY`,
+ *   `INDEXER_URL`: the household's Usenet provider and indexer, asked of it, never signed up for.
+ * - For `prepare`: `RELAYARR_SABNZBD_CONFIG` (SABnzbd's config folder, as mounted here), `RELAYARR_MEDIA` (the media
+ *   folder, as mounted here: where the apps' `/data` is), `PUID` and `PGID`.
+ */
+class Config(env: Map<String, String>) {
+    /** Its data folder (`RELAYARR_DATA`): on Windows `C:\ProgramData\Relayarr` by default, where Setup makes it private. */
+    val data: Path = Path.of(
+        env["RELAYARR_DATA"]?.takeIf { it.isNotBlank() }
+            ?: if (relayarr.apps.Manifest.windows) "${System.getenv("ProgramData") ?: "C:\\ProgramData"}\\Relayarr" else "data",
+    )
+    val port: Int = env["RELAYARR_PORT"]?.toInt() ?: DEFAULT_PORT
+
+    /** The address it listens on (`RELAYARR_HOST`): every one by default; `127.0.0.1` for this machine alone. */
+    val host: String = env["RELAYARR_HOST"]?.takeIf { it.isNotBlank() } ?: "0.0.0.0"
+    /**
+     * Where Couchdog reaches it over HTTPS (`RELAYARR_HTTPS_PORT`): 8790 by default (spec §5), with a certificate of
+     * its own whose check pairing shows; `off` for none. Couchdog on another machine pairs only over HTTPS; its own
+     * page, and a Couchdog on the same machine or its containers' network, use plain HTTP on [port].
+     */
+    val httpsPort: Int? = if (env["RELAYARR_HTTPS"]?.trim()?.lowercase() in OFF) null else when (val given = env["RELAYARR_HTTPS_PORT"]?.trim()?.lowercase()) {
+        null, "" -> DEFAULT_HTTPS_PORT
+        in OFF -> null
+        else -> given.toIntOrNull() ?: error("RELAYARR_HTTPS_PORT: \"$given\" isn't a port (RELAYARR_HTTPS=off turns HTTPS off)")
+    }
+
+    /** Where compose publishes each port (`RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS`), as given: null when not. */
+    val publish: String? = env["RELAYARR_PUBLISH"]?.takeIf { it.isNotBlank() }
+    val publishHttps: String? = env["RELAYARR_PUBLISH_HTTPS"]?.takeIf { it.isNotBlank() }
+
+    /** The HTTPS address's port on this machine, as published (else its own): null when HTTPS is off. */
+    val httpsPublishedPort: Int? get() = httpsPort?.let { hostPortOf(publishHttps) ?: it }
+
+    /**
+     * How it listens, in words for its log at start: each port and where it's published, the address the Connect page
+     * gives Couchdog, and warnings where the published port isn't the one it listens on (pairing would fail unexplained).
+     */
+    fun portsSaid(): List<Pair<Boolean, String>> = buildList {
+        add(false to "Relayarr's page: plain HTTP on port $port${hostPortOf(publish)?.let { " (published on this machine as $it)" } ?: ""}")
+        val https = httpsPort
+        if (https == null) {
+            add(false to "HTTPS is off: only a Couchdog on this same machine (or its containers' network) can pair, over plain HTTP")
+        } else {
+            add(false to "Couchdog: HTTPS on port $https${hostPortOf(publishHttps)?.let { " (published on this machine as $it)" } ?: ""}; the Connect page gives https://<this machine>:$httpsPublishedPort")
+            containerPortOf(publishHttps)?.takeIf { it != https }?.let {
+                add(true to "RELAYARR_PUBLISH_HTTPS publishes container port $it, but HTTPS listens on $https: Couchdog on another machine can't reach it. Set RELAYARR_PUBLISH_HTTPS to <port>:$https, or leave it unset.")
+            }
+        }
+        containerPortOf(publish)?.takeIf { it != port }?.let {
+            add(true to "RELAYARR_PUBLISH publishes container port $it, but Relayarr's page listens on $port: set RELAYARR_PUBLISH to <port>:$port.")
+        }
+    }
+    val sonarr: App? = app(env, "SONARR")
+    val radarr: App? = app(env, "RADARR")
+    val prowlarr: App? = app(env, "PROWLARR")
+    val sabnzbd: App? = app(env, "SABNZBD")
+    val sabnzbdNzbKey: String? = env["SABNZBD_NZB_KEY"]?.takeIf { it.isNotBlank() }
+    val paths: PathMap = PathMap.parse(env["RELAYARR_PATHS"])
+    val adopts: Map<String, String> = pairs(env["RELAYARR_ADOPTS"], "RELAYARR_ADOPTS")
+
+    val setup: SetupMode = SetupMode.parse(env["RELAYARR_SETUP"])
+
+    /** The apps Relayarr runs itself (`RELAYARR_RUN`: sonarr, radarr, prowlarr, sabnzbd, or all). */
+    val run: Set<relayarr.apps.OwnApp> = relayarr.apps.OwnApp.parse(env["RELAYARR_RUN"])
+
+    /** The Python SABnzbd runs on, when Relayarr runs it (its image's own, with SABnzbd's requirements). */
+    val python: String = env["RELAYARR_PYTHON"]?.takeIf { it.isNotBlank() } ?: "python3"
+
+    /** Where Sonarr and Radarr reach Relayarr's webhooks (`http://relayarr:8789/hooks` in the compose file); none without. */
+    val hooksUrl: String? = env["RELAYARR_HOOKS_URL"]?.takeIf { it.isNotBlank() }?.trimEnd('/')
+
+    /** Whether Relayarr's profile turns down Opus audio, which some TV devices can't play (`RELAYARR_AVOID_OPUS`). */
+    val avoidOpus: Boolean = env["RELAYARR_AVOID_OPUS"]?.takeIf { it.isNotBlank() }?.toBooleanStrict() ?: false
+    /** Whether Relayarr runs on Windows, where the apps' paths are Windows' own (`RELAYARR_WINDOWS` says so in tests). */
+    val windows: Boolean = env["RELAYARR_WINDOWS"]?.isNotBlank() == true || relayarr.apps.Manifest.windows
+
+    /**
+     * The library's folder as the apps see it: `/data` in the container (the media folder's mount); on Windows the
+     * media folder itself, as the apps run beside Relayarr on the same disks (`RELAYARR_MEDIA`, `C:\Media` by default).
+     */
+    val appMedia: String = env["RELAYARR_APP_MEDIA"]?.takeIf { it.isNotBlank() }
+        ?: if (windows) (env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: DEFAULT_WINDOWS_MEDIA).replace('/', '\\').trimEnd('\\') else "/data"
+
+    /** [child] in the apps' folder [base], as the apps write paths (`\` on Windows). */
+    fun join(base: String, child: String): String = if (windows) base.trimEnd('\\', '/') + "\\" + child else base.trimEnd('/') + "/" + child
+
+    val tvFolder: String = env["RELAYARR_TV_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "tv")
+    val moviesFolder: String = env["RELAYARR_MOVIES_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "movies")
+    val recycleFolder: String = env["RELAYARR_RECYCLE_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "recycle")
+    val usenetFolder: String = env["RELAYARR_USENET_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "usenet")
+
+    val usenet: Usenet? = env["USENET_HOST"]?.takeIf { it.isNotBlank() }?.let { host ->
+        Usenet(
+            host = host,
+            port = env["USENET_PORT"]?.takeIf { it.isNotBlank() }?.toInt() ?: Usenet.DEFAULT_PORT,
+            ssl = env["USENET_SSL"]?.takeIf { it.isNotBlank() }?.toBooleanStrict() ?: true,
+            username = env["USENET_USERNAME"]?.takeIf { it.isNotBlank() },
+            password = env["USENET_PASSWORD"]?.takeIf { it.isNotBlank() },
+            connections = env["USENET_CONNECTIONS"]?.takeIf { it.isNotBlank() }?.toInt() ?: Usenet.DEFAULT_CONNECTIONS,
+        )
+    }
+    /** The household's indexers: those set on Relayarr's page (`RELAYARR_INDEXERS`), else `INDEXER` and its key. */
+    val indexers: List<Indexer> = env["RELAYARR_INDEXERS"]?.takeIf { it.isNotBlank() }?.let { json ->
+        relayarr.protocol.ProtocolJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(relayarr.settings.IndexerSettings.serializer()), json)
+            .map { Indexer(it.name, it.apiKey, it.url?.takeIf { u -> u.isNotBlank() }) }
+    } ?: listOfNotNull(env["INDEXER"]?.takeIf { it.isNotBlank() }?.let { name ->
+        Indexer(
+            name = name,
+            apiKey = env["INDEXER_API_KEY"]?.takeIf { it.isNotBlank() } ?: error("INDEXER is set without INDEXER_API_KEY"),
+            url = env["INDEXER_URL"]?.takeIf { it.isNotBlank() },
+        )
+    })
+
+    /** Its name, as Couchdog shows it (`RELAYARR_NAME`, at most 40 characters): "Relayarr" by default. */
+    val name: String = env["RELAYARR_NAME"]?.trim()?.takeIf { it.isNotEmpty() }?.take(relayarr.settings.Settings.NAME_MAX) ?: "Relayarr"
+
+    /** Whether it advertises itself by mDNS (`RELAYARR_MDNS`, on by default). */
+    val mdns: Boolean = env["RELAYARR_MDNS"]?.takeIf { it.isNotBlank() }?.toBooleanStrict() ?: true
+
+    val sabnzbdConfig: Path = Path.of(env["RELAYARR_SABNZBD_CONFIG"] ?: "/sabnzbd")
+    val media: Path = Path.of(env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: if (windows) DEFAULT_WINDOWS_MEDIA else "/data")
+    val puid: Int = env["PUID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
+    val pgid: Int = env["PGID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
+
+    /** The apps given by their address without a key (found, but whose key couldn't be read): not used until it's given. */
+    val keyless: List<relayarr.apps.OwnApp> = relayarr.apps.OwnApp.entries.filter { a ->
+        !env["${a.name}_URL"].isNullOrBlank() && env["${a.name}_API_KEY"].isNullOrBlank()
+    }
+
+    private fun app(env: Map<String, String>, name: String): App? {
+        val url = env["${name}_URL"]?.takeIf { it.isNotBlank() } ?: return null
+        val key = env["${name}_API_KEY"]?.takeIf { it.isNotBlank() } ?: return null
+        return App(url.trimEnd('/'), key)
+    }
+
+    private fun pairs(text: String?, name: String): Map<String, String> = text.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        .associate { pair -> pair.split('=', limit = 2).let { require(it.size == 2) { "$name: \"$pair\" isn't key=id" }; it[0] to it[1] } }
+
+    companion object {
+        const val DEFAULT_PORT = 8789
+        const val DEFAULT_HTTPS_PORT = 8790
+        const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
+        private val OFF = setOf("off", "false", "0", "none", "no")
+
+        /** A compose mapping's port on this machine: `8790:8790`, `127.0.0.1:8790:8790`, `8790:8790/tcp` → 8790. */
+        fun hostPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->
+            if (parts.size >= 2) parts[parts.size - 2].toIntOrNull() else parts.single().toIntOrNull()
+        }
+
+        /** A compose mapping's port in the container: its last part. */
+        fun containerPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.substringAfterLast(':')?.toIntOrNull()
+        private const val DEFAULT_ID = 1000
+    }
+}

@@ -1,0 +1,279 @@
+<p align="center"><img src="assets/relayarr-icon.png" alt="Relayarr" width="160"></p>
+
+# Relayarr
+
+Relayarr brings Sonarr, Radarr, Prowlarr and SABnzbd to an app that speaks the
+[Couchdog source protocol](https://github.com/couchdog-tv/couchdog-source-protocol), an open protocol for anything that
+brings films and shows to a household. It works with [Couchdog](https://couchdog.tv), as one implementation of that
+protocol.
+
+It's two things:
+
+- **Upstream's apps, unmodified.** Sonarr, Radarr, Prowlarr and SABnzbd: Relayarr fetches upstream's own release
+  builds (pinned with their sha256 in `src/main/resources/apps.json`, never rebuilt or patched) and runs them itself,
+  in its one container; or it uses the ones you already run. It reaches them only through what they already offer
+  (their environment, SABnzbd's settings file, their APIs).
+- **The adapter**, a small Kotlin program in this repository, which sets them up from outside on every start and speaks
+  the protocol over them: a show source (Sonarr) and a film source (Radarr), each offered only when its app is there.
+
+How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/setup.md).
+
+## Running it
+
+On Linux, with Docker or Podman, in a copy of this repository:
+
+```sh
+./install.sh
+```
+
+The installer only installs Relayarr. It looks for Sonarr, Radarr, Prowlarr and SABnzbd already running (in
+containers, or installed on this machine at their usual ports and folders), reads each one's API key from its own
+config where it can, records what it found in `.env`, starts Relayarr and prints the address to open. It downloads no
+apps. (By hand instead: `cp .env.example .env`, set `MEDIA_DIR`, then `docker compose up -d`.)
+
+On Windows 10 or 11, run `Relayarr-Setup-<version>.exe` (from a release; `windows/build-installer.ps1` builds it).
+It looks for Sonarr, Radarr, Prowlarr and SABnzbd already on the PC (their Windows services, their config in
+`C:\ProgramData`, their usual ports), reads each one's key from its own config, records what it found in
+`C:\ProgramData\Relayarr\relayarr.env`, and installs Relayarr as a Windows service (its own Java inside; running as
+`NT SERVICE\Relayarr`; started with Windows, before anyone signs in). Its **Library folder** page asks where films and
+shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it): a folder it makes is the
+service's to write and the PC's users' to read, while one that's already there keeps its own permissions, with the
+service's write added (on a PC several people sign in to, make sure they can't change it). A whole drive isn't
+taken (a folder on it is), nor a mapped network drive (the service can't see those: give the share's own address,
+`\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
+write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
+Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
+**Install for me** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
+its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
+frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
+another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
+them, Windows ends them with it. The Start menu has **Relayarr › Open**, **Show log** and **Reset password**.
+
+Then, in the browser:
+
+1. **Create your account**, from the link the installer prints: it carries a one-time setup code, so no one else on
+   your network can make the account first. Relayarr logs the same link at start until the account exists
+   (`docker compose logs relayarr`); opened without the code, the page asks for it.
+2. **Your apps.** For each app, **Use mine** (preset where the installer found it, with its address and key) or
+   **Install for me**. Saving takes effect at once, and can be changed any time.
+3. **Setup.** For the apps Relayarr runs: your Usenet provider and at least one indexer, each with its own Test button.
+   You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own SABnzbd or Prowlarr
+   to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or keys, so you give
+   those again).
+4. **Connect.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's in
+   the log too (`docker compose logs relayarr`).
+
+A saved key or password is never shown again, and is kept, when its box is left blank, only for the address it was
+saved with: change an app's or indexer's address (or the provider's server) and give its key again.
+
+Forgot the password? On the machine Relayarr runs on: `docker compose exec relayarr relayarr reset-password`, or on
+Windows, Start › Relayarr › Reset password. Everyone signed in is signed out.
+
+An app chosen as **Install for me** is fetched as you save (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
+5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
+checked against the sha256 it pins and the tree hash of what it unpacks, its progress shown on the page. Then Relayarr
+runs it: started and stopped with it, started again after a crash, its output kept in its data folder
+(`/relayarr/<app>/relayarr-run.log`, rotated at 10 MB with one older copy). Their pages are reached in its container
+alone.
+
+What each app runs from is read-only, and is checked against its pinned tree hash again before every start: one that
+has changed isn't started, and is fetched afresh (its sources' health says so meanwhile). When a new Relayarr pins a
+newer version, the version before goes on running while the new one is fetched, and the app is restarted into the
+new one once it's fetched and checked. Relayarr keeps the highest version run on each app's data
+(`/relayarr/<app>/relayarr-version`), and never starts an older one on it: an older Relayarr says so in its sources'
+health instead.
+
+The apps it runs get API keys it makes and keeps (`/relayarr/apps/keys.json`), given to each before its first start
+(their environment wins over their own `config.xml`), and each requires signing in to its own page, from every
+address: as `relayarr`, with a password Relayarr makes and keeps there too, owner-only and never logged.
+
+Mixing them works too: your own Sonarr with Relayarr's SABnzbd, say. An app Relayarr runs that one of yours must reach
+(SABnzbd and Prowlarr for your Sonarr or Radarr; Sonarr and Radarr for your Prowlarr) then also listens on the
+container's own network, never published, its sign-in and API key guarding it; your apps are given it at `relayarr` (the compose
+service's name; `RELAYARR_ADDRESS` to change it), so put your apps' containers on the same network. Your Sonarr and
+Radarr reach Relayarr's webhooks there too, unless `RELAYARR_HOOKS_URL` says otherwise.
+
+Relayarr and the apps run as `PUID`:`PGID` (1000 by default): the container starts as root only to give `/relayarr` to
+them, then runs as them.
+
+## Updating
+
+In its container, Relayarr updates itself, the way Couchdog's own server does (the source protocol's §9, and its
+`launcher/README.md`). The image's entrypoint is a small launcher (`launcher/app-launcher.sh`, the protocol's, copied
+unchanged), which runs the newest good version of Relayarr it has: the image's own, or one Relayarr updated itself to.
+Each release publishes a signed app bundle (Relayarr's jar and its `bundle.info`) and `relayarr.json`, which names it.
+
+Updating is two steps, and only the second restarts anything:
+
+1. **Getting it ready.** Relayarr downloads the newest release's bundle in the background, into `/relayarr/launcher`
+   (a download that stops is picked up where it left off, even after a restart; a failure of the network is tried
+   again, at most an hour later), then checks its size, sha256, signature and version and keeps it ready. A download
+   that isn't what its release says isn't tried again until there's another release.
+2. **Switching to it.** Relayarr checks the ready version once more (still the newest, and right for this image),
+   hands it to the launcher and stops; the launcher checks it again, runs it, and goes back to the version before if
+   it doesn't answer within 3 minutes. A version it went back from isn't tried again until a newer one is out.
+
+What runs is only ever what Relayarr's key signed (its public half is `launcher/update-key.pem`, in the image) or the
+image itself. While a new version hasn't yet started well, it moves no app's data to a newer build (a new Relayarr that
+pins a newer Sonarr waits until then to start it), so going back always leaves the apps running.
+
+**When**: once Relayarr is paired, Couchdog decides, through `GET` and `POST /couchdog/v1/update` with its token from
+pairing. The first time Couchdog asks (at night, or when its owner taps Update now), Relayarr starts getting the new
+version; when Couchdog asks again and it's ready, Relayarr switches to it. Until it's paired, Relayarr does both by
+itself at night, between 3 and 6 in its `TZ`, while looking for new releases is on. A release that needs more of the
+image than this one has (a newer runtime) isn't taken: Couchdog says to run `git pull` and then `./install.sh` in
+Relayarr's folder, which keeps its data and settings.
+
+The image is built from this folder with the version code of the release with the same commits (`install.sh` counts
+them, as the release workflow counts main's; building by hand, pass it: `RELAYARR_CODE=$(git rev-list --count HEAD)
+docker compose up -d --build`). So an image built from newer source than a version Relayarr updated itself to runs
+instead of it, and one built from older source doesn't take Relayarr back. A shallow clone can't be counted: its image
+runs only until Relayarr has updated itself.
+
+**On Windows**, Relayarr updates itself the same way, from the same signed bundles. Setup installs the runtime:
+Relayarr's own Java, the service (WinSW), the launcher and the key bundles are checked with, in
+`C:\Program Files\Relayarr`, with the Relayarr it came with in `app\`. The service runs the launcher
+(`app-launcher.jar`: Couchdog's own Windows launcher, its sources copied unchanged into `src/launcher`), which runs the
+newest good version, keeps the versions Relayarr updated itself to in `C:\ProgramData\Relayarr\launcher` (as their
+signed bundles, checked again and unpacked afresh at every start), and goes back from one that doesn't answer
+`/health` with its own version within 5 minutes. Stopping the service asks Relayarr to stop through its input and
+waits for it, so the apps finish what they're writing. Setup is needed again only for a release that needs a newer
+Windows runtime (`windows/runtime.txt`: its Java and exactly its modules), which Relayarr's page and Couchdog say;
+running it keeps the data, the settings and the versions kept. An install from before this updates once by running
+the new Setup over it.
+
+**Releasing** (for its maintainers): run the `release` workflow on `main`. It builds the bundle as version
+`0.1.<count of main's commits>`, signs it with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only
+`main` may use it), checks the signature against `launcher/update-key.pem`, and publishes the bundle and
+`relayarr.json` as release `v0.1.<n>`. A new launcher (its first line's number changed in Couchdog's repository) is
+copied over unchanged; so is Windows' (`src/launcher` and its `LauncherTest`, from Couchdog's `server/src/launcher`, with
+the commit and sums in `WindowsLauncherTest`). When Setup's Windows runtime gains something a release needs, raise
+`LAUNCHER_RUNTIME` in `windows/relayarr-service.xml` and `runtime` in `windows/runtime.txt` together: each bundle says
+it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr that needs a module the runtime hasn't. When the image gains something a release's bundle needs, raise `LAUNCHER_RUNTIME` in the
+`Dockerfile` and `minRuntime` in `build.gradle.kts` together; never remove from the image what an older bundle uses.
+
+## How it sets the apps up
+
+On every start, the same way each time. An app Relayarr runs itself is its own; one of yours is set up as
+`RELAYARR_SETUP` says:
+
+- **Its own** (the apps chosen as "Install for me", or all of them with `RELAYARR_SETUP=own`). Before they first start, Relayarr
+  makes the library's folders on its one disk (`tv`, `movies`, `usenet`, `recycle`), and writes SABnzbd's own settings
+  into its `sabnzbd.ini` (its keys, its folders, the `tv` and `movies` categories, the names it's reached by, and
+  nothing reachable from outside its machine without the key), changing nothing else in it. Then, through their APIs:
+  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's own
+    profile, "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
+    cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p; SABnzbd as their download client.
+  - Prowlarr: Sonarr and Radarr as its applications, so the indexer you enter once reaches both; and your indexer.
+  - SABnzbd: your Usenet provider.
+
+  Each of these is set back to the recipe's value if it's been changed; anything else you change in the apps stays.
+  A key or password changed in `.env` is set again where it's used.
+- **`plan`** (the default, for apps already running, such as your own Sonarr and Radarr): it changes nothing, and says
+  in its log what `adopt` would add and what it suggests (never as a problem in its sources' health: apps that work
+  are fine).
+- **`adopt`**, once you've seen the plan: it never edits anything of yours. It only adds what's missing, beside what's
+  there, each addition its own and named so: a root folder where there's none at all, its own "Relayarr HD-1080p"
+  profile, "Relayarr SABnzbd" where there's no download client at all, "Relayarr Sonarr" and "Relayarr Radarr" in
+  Prowlarr where it has none of that kind. What it would change of yours (hardlinks, a recycle bin) it only
+  suggests, in the log.
+- **`off`**: it doesn't touch them.
+
+**`RELAYARR_AVOID_OPUS=true`** adds the custom format "Relayarr Opus audio" (release titles with `OPUS`), scored
+-10000 in Relayarr's profile, so releases with Opus audio are turned down. Turn it on if a TV device you watch on
+can't play Opus: some streaming sticks pass it through to a TV that can't decode it, and playback stops at once.
+
+What couldn't be set up shows in each source's health, and so does what it still needs from you (your Usenet
+provider and indexer, while they're not set). You give those in `.env` (and, soon, on Relayarr's own page); Couchdog
+never asks for them.
+
+## Settings
+
+The adapter reads its settings from its environment (`compose.yaml` passes them from `.env`):
+
+| Setting | What it's for |
+|---|---|
+| `RELAYARR_RELEASE_CHECK` | `off` stops Relayarr looking for its own new releases (once a day, on GitHub, anonymously: it sends only `User-Agent: Relayarr/<version>`). A newer one shows on its page and in its sources' health, with its link. Off, Relayarr doesn't update itself at night either while unpaired; Couchdog asking it to update still reads its releases then. Its page's setting (Settings › New releases) wins. `RELAYARR_RELEASE_REPO` names another GitHub repository to look at (a fork's), `owner/name`. |
+| `RELAYARR_RUN` | Where the apps Relayarr runs itself start, before they're chosen on its page: some of `sonarr`, `radarr`, `prowlarr`, `sabnzbd`, or `all`; unset, none. Its page's choice wins. |
+| `RELAYARR_NAME` | Its name, as Couchdog shows it (at most 40 characters; "Relayarr" by default). Also set on its page, which wins. |
+| `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
+| `RELAYARR_ADDRESS` | Where your own apps' containers reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default. |
+| `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "Use mine" from these. With no Sonarr, there's no show source. |
+| `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the film source. |
+| `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |
+| `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |
+| `RELAYARR_PYTHON` | The Python SABnzbd runs on when Relayarr runs it (its image's own, with SABnzbd's requirements). |
+| `RELAYARR_SETUP` | `own`, `plan` (the default), `adopt` or `off`: see above. |
+| `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's profile (off by default): see above. |
+| `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
+| `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
+| `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
+| `RELAYARR_PORT` | Where it answers over plain HTTP inside its container (8789). |
+| `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too) and `8790:8790` (HTTPS, for Couchdog on another machine). |
+| `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it. mDNS advertises each port with its `tls=`. |
+| `RELAYARR_PATHS` | Where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's). Pairing checks every root folder is one of Couchdog's. |
+| `RELAYARR_ADOPTS` | `shows=sonarr,films=radarr`: Couchdog ids its sources may take over when pairing, for a Couchdog that already used these same apps by those ids. |
+| `RELAYARR_HOOKS_URL` | Where your own Sonarr's and Radarr's webhooks reach it (its own reach it in its container). Beside apps Relayarr runs, it's `http://<RELAYARR_ADDRESS>:8789/hooks` by default; with only your own apps and no setting, it follows only their history, a minute behind. |
+| `RELAYARR_DATA` | Where it keeps its state (`/relayarr` in its image): its instance id, its pairings, its certificate, each stream's events, and the apps it runs, each with its own data. |
+| `RELAYARR_MEDIA` | The library as it's mounted for it (`/data`, where the apps see it too). |
+
+## On Podman
+
+Relayarr fetches the apps from GitHub as it first starts, and they look up their catalogues: both need DNS. Rootless
+Podman's DNS on a compose file's own network forwards to the machine's own resolver, which on a machine
+running systemd-resolved (`127.0.0.53`) it can't reach: the apps then can't look anything up (Sonarr says SkyHook is
+"temporarily unavailable"), though they still find each other by name. Give the network an upstream resolver, in
+`compose.yaml`:
+
+```yaml
+networks:
+  default:
+    dns: [1.1.1.1]
+```
+
+Rootless Podman also starts containers at boot only with `podman-restart.service` enabled
+(`systemctl --user enable podman-restart.service`).
+
+## What it does so far
+
+- The handshake (`GET /couchdog/source`), pairing (`POST` and `DELETE /couchdog/pair`: codes in its log and on its
+  page, tokens, the certificate's check over https) and every core read: titles a page at a time, a title, titles by
+  any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
+  coming, its health.
+- Setting the apps up from outside on every start, its own or the household's (above).
+- Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
+  with progress from SABnzbd's own queue, and what's wrong when one is stuck.
+- Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds
+  to each), and from their history for whatever a webhook missed, each import told once. Each stream's events are
+  kept 7 days and sent in order until Couchdog has taken them, tried again within a minute while it can't.
+- Getting and stopping titles, as Couchdog asks (the seasons asked for, or an episode alone; later seasons never got
+  by themselves), and the pieces' actions: replacing a bad copy, searching again, deleting (to the recycle bin),
+  changing quality, choosing episodes and seasons, looking titles up, sorting out a stuck download, renaming, pausing
+  downloads, and following a show by TheTVDB's numbering. Each action is done once per key (`Idempotency-Key`), and
+  asked again with the same key gets the same answer.
+- Running Sonarr, Radarr, Prowlarr and SABnzbd itself: upstream's own builds fetched and checked, supervised as its
+  children.
+- Updating itself in its container: getting the new version ready, then switching to it when Couchdog asks (`GET` and
+  `POST /couchdog/v1/update`), or at night while unpaired (above).
+- Still to come: its page's sign-in, settings and "Your apps", and an installer that finds the apps you already run
+  ([`docs/setup.md`](docs/setup.md)).
+
+## Building and testing
+
+```sh
+./gradlew test            # every answer checked against the protocol's own JSON Schemas
+./gradlew buildFatJar     # build/libs/relayarr.jar; run it with java -jar
+./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
+windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
+windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, a % in a path)
+```
+
+`RELAYARR_LIVE_URL=http://host:8789 ./gradlew test --tests '*LiveCheckTest*'` pairs with a running connector as
+Couchdog would and reads every call (`RELAYARR_LIVE_HTTPS=https://host:8790` over https too, checking the certificate's
+check against its page).
+
+## Licence
+
+GPL-3.0 (`LICENSE`). The apps it runs are their authors', under their own licences: see `THIRD-PARTY.md`. Sonarr and
+Radarr are their projects' names; Relayarr isn't made by them, and runs their releases as they ship them. When asking
+their communities for help, say it's "an unmodified Sonarr (or Radarr), set up through its API by Relayarr".

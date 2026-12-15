@@ -1,0 +1,128 @@
+# How Relayarr is set up
+
+How Relayarr is installed and set up on Linux and Windows, how it works with apps a household already runs, and how
+Couchdog connects to it.
+
+## One model on Linux and Windows
+
+- **Relayarr runs the apps itself.** It fetches upstream's own release builds of Sonarr, Radarr, Prowlarr and SABnzbd,
+  pinned with their sha256 in a manifest that moves forward with Relayarr's releases, and runs them as child processes
+  in its data folder: started and stopped with Relayarr, restarted on a crash, their logs kept. Never rebuilt or
+  patched; their licences sit beside them and `THIRD-PARTY.md` points to their sources.
+- **On Linux, one container**: Relayarr with the apps inside it (Python for SABnzbd in the image). No Docker socket.
+- **On Windows, one service** (`Relayarr-Setup.exe`, as Couchdog's own Windows installer: Inno Setup, a service under
+  its own account, its own Java, data in `C:\ProgramData\Relayarr`, a firewall rule). No Docker. The apps are
+  upstream's own Windows builds, pinned in the same manifest.
+- The supervisor, the setup recipes, events and actions are the same code on both; only finding apps and starting
+  processes differ.
+
+## Installing
+
+- **The installer only installs Relayarr and records what's already there.** `install.sh` on Linux, the setup wizard
+  on Windows. It finds Sonarr, Radarr, Prowlarr and SABnzbd already running (Docker or Podman `inspect`, Windows
+  services, the usual folders and ports) and reads each one's API key from its own config (`config.xml`,
+  `sabnzbd.ini`). It downloads no apps.
+- Its last lines are the link to open, with a one-time setup code in it (`http://<host>:8789/welcome?code=…`):
+  everything else happens in the browser. Relayarr logs the same link at every start until the account exists.
+  `.env` is made readable by its owner alone (it holds the keys read from the apps).
+
+## First run, in the browser
+
+1. **Create an admin account.** Relayarr has no sign-in until then, so making it needs the setup code: opened from
+   the installer's link, the page is just the account form. Opened without it, it asks for "the setup code from the
+   installer's last lines or Relayarr's log", with how to see the log on that platform. The code is used once (gone
+   with the account) and has its own limit on wrong tries.
+2. **Your apps.** One row per app with what the installer found ("Found at http://sonarr:8989 · Key read from your
+   config", or "Not found") and **Use mine / Install for me**, preset from that. "Install for me" downloads that app
+   there, with its progress, retried by itself. Changeable any time in Settings › Apps; switching is instant. An app
+   found without a readable key asks for it, saying where to copy it from.
+3. **Setup.** "Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr
+   doesn't sell or recommend any." Each box explains what it is, with a neutral "Compare providers ↗" or "Compare
+   indexers ↗" link, and has its own **Test connection** or **Test indexer** button, its result shown inside the box;
+   the page's button is **Save**. Using the household's
+   own SABnzbd and Prowlarr needs nothing here. Switching to Relayarr's own apps offers to copy the provider and
+   indexers from the old ones.
+4. **Connect to Couchdog.** The pairing code (it expires and renews itself), the certificate fingerprint, Relayarr's
+   address to copy, and three steps for Couchdog's side. Behind the sign-in.
+
+**Ports**: Relayarr's own page is plain HTTP on 8789; Couchdog pairs over HTTPS on 8790, on
+by default, with a self-signed certificate whose check the Connect page shows beside the code and Couchdog shows when
+it connects (spec §5: a client offers a connector on another machine only over HTTPS). The Connect page gives the
+HTTPS address, and the plain one for a Couchdog on the same machine. mDNS advertises each port with its `tls=`. The
+installer prints the page's link and the HTTPS address. `RELAYARR_HTTPS=off` turns HTTPS off. One setting, `RELAYARR_HTTPS_PORT`, names the port HTTPS listens on and (unless `RELAYARR_PUBLISH_HTTPS` says otherwise) where compose publishes it; Relayarr logs both ports and the Connect page's address at start, and warns where they don't match.
+
+Afterwards: **Sign in**, with "Forgot password?" pointing to `relayarr reset-password` (run in the container, or on
+Windows from an Administrator's window).
+
+## Using apps a household already runs
+
+- Relayarr only adds what it needs beside theirs, each named Relayarr; it never edits their settings. What it would
+  change is shown as a suggestion.
+- Its default is to report, not change: the household applies the changes once it has seen them.
+
+## Couchdog's side
+
+- **Sources** lists each connection by the name it reports (its **Instance name**, "Relayarr" by default) with its
+  address under it, and the sources it brings (Shows, Films). States: Ready, Needs setup, Not responding, Connecting.
+- **Add a source** shows connectors found on the network and a box for an address; connecting takes the code and, over
+  HTTPS, the fingerprint check.
+- Couchdog never asks for Usenet or indexer details, and never links to or recommends a connector.
+
+## In detail
+
+How each part works, and what isn't done yet:
+
+- **The apps:** Relayarr fetches upstream's builds (`src/main/resources/apps.json`: each app's version, its source, its
+  licence and what runs, and per platform its download's addresses, sha256, size and tree hash; SABnzbd's source runs
+  anywhere its Python does; RARLAB's unrar beside it on linux-x64) into `apps/<app>-<version>/` in its data folder,
+  checked, unpacked beside their place, made read-only and moved in once whole, a failed download tried again by
+  itself; and runs them as supervised children, each with its own data in `<app>/` in the data folder (its output
+  in `relayarr-run.log` there, rotated at 10 MB; the highest version run on it in `relayarr-version`), checked against
+  its tree hash before every start, restarted after a crash with growing waits, reached in Relayarr's container alone
+  (or also on the container's network, when one of the household's apps must reach it) with a key Relayarr made and a
+  sign-in required from every address (`relayarr`, a password Relayarr made), set
+  up as its own. On Linux, one container, started under tini as root only to give its data folder to PUID:PGID:
+  Python with SABnzbd's own requirements in the image.
+- **The installer, sign-in and page:** the installer (`install.sh`: Docker or Podman containers by their image, then the usual ports and
+  folders on the machine; each key read from the app's own config, inside its container; recorded in `.env` as each
+  app's `_URL`, `_API_KEY` and `_FOUND`, which preset the page's choice), the account and sign-in (any password that isn't empty;
+  PBKDF2, sessions kept 30 days, signed out on a new password; `relayarr reset-password` on the machine it runs on), and the page's
+  Your apps, Setup, Connect and Settings, kept in `settings.json` and taking effect at once (a choice saved starts or
+  stops that app, and a download's progress shows on its card). Health speaks the household's words: the apps' own
+  checks translated where they matter, kept in full on the page and in the log.
+- **Not yet:** a found app that isn't published on the host's network is recorded by its container's name, and
+  Relayarr's container must be put on its network by hand. Discovery of apps on other machines isn't tried.
+- **On Windows** (`windows/`): `Relayarr-Setup-<version>.exe` (Inno Setup 7, light or dark as Windows is),
+  with a Java runtime of Relayarr's own (`jlink`) and WinSW running it as the service `Relayarr`, as
+  `NT SERVICE\Relayarr`, started with Windows (delayed), restarted after a failure, its log in
+  `C:\ProgramData\Relayarr\logs`. `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
+  `sabnzbd.ini` in their usual folders, their ports) and writes `relayarr.env` in the data folder, which Relayarr
+  reads at start (`EnvFile`; the process's own environment wins). The data folder is the service's and
+  Administrators' alone. The library is the one chosen on Setup's Library folder page (`C:\Media` to start with;
+  `RELAYARR_MEDIA` in `relayarr.env`), the apps' folders given as Windows paths; a library folder Setup makes gets its
+  own permissions (the service writes, users read). The firewall rules are for private and work networks only: TCP
+  on the page's and HTTPS ports, UDP 5353 for mDNS. The setup code is Relayarr's own (`setup-code` in the data
+  folder), read by Setup for its link. Relayarr's process is in a kill-on-close Job object, so the apps end with it
+  however it ends, and leftovers running from an app's own install are ended before it starts; an app whose port
+  another program has is refused with that said. The arrs Relayarr runs are their Windows builds (zip, unpacked
+  without leaving their folder). SABnzbd is its source, as on Linux, because its frozen Windows build takes any start
+  in session 0 (where a service's children are) for being started by the service manager, and exits: one build made of
+  parts (`Download.parts`, `lock`, `files` in `apps.json`), each checked by its sha256 and the whole by its tree hash.
+  The parts are python.org's embeddable Python (its `._pth` naming SABnzbd's folder), SABnzbd's requirements as binary
+  wheels from PyPI pinned in `src/main/resources/sabnzbd/windows-<version>.lock` (made by
+  `tools/lock-sabnzbd-windows.py`, which pip can check with `--require-hashes`; feedparser's sgmllib3k, which has no
+  wheel, is its one file of Python from its pinned sdist), and par2, UnRAR and 7-Zip from SABnzbd's own Windows zip,
+  where SABnzbd looks for them (`win/` beside `SABnzbd.py`). `relayarr tree-of <app> <platform>` works out a new
+  pin's tree hash. The apps are
+  stopped through their own API (SABnzbd's shutdown, the arrs' `system/shutdown`) before being ended. Start menu:
+  Open, Show log and Reset password (`relayarr reset-password --window`, elevated: a small window that sets a new
+  password, which the running service takes at once; the jar Setup installed, which keeps what a newer version has in
+  `settings.json`). It updates itself
+  as Couchdog's Windows install does: the service runs Couchdog's Windows launcher (`app-launcher.jar`, copied
+  unchanged into `src/launcher`), which runs the newest good version from Relayarr's signed bundles (the same as
+  Linux's), checks each again at every start, and goes back from one that doesn't become healthy (`/health` naming its
+  own code). It asks Relayarr to stop by closing its input (`LAUNCHER_STOP=stdin`), and Relayarr also stops when its
+  launcher is gone, as the launcher does when the service's WinSW is; one launcher per data folder; Setup and the
+  uninstaller end any Java left running from the runtime. Setup is the runtime (its number in `relayarr-service.xml`,
+  its Java and modules in `runtime.txt`), run again only for a release that needs a newer one, or once to bring the
+  launcher to an install from before it: the service is stopped, replaced and started, `relayarr.env` kept.

@@ -1,0 +1,206 @@
+#!/bin/sh
+# Relayarr's installer, for Linux with Docker or Podman. Run it in this folder (beside compose.yaml):
+#
+#   ./install.sh
+#
+# It only installs Relayarr: it downloads no apps. It looks for Sonarr, Radarr, Prowlarr and SABnzbd already running
+# (in Docker or Podman containers, or installed on this machine at their usual ports and folders), reads each one's API
+# key from its own config where it can, and records what it found in .env, so Relayarr's page offers "Use mine" for
+# each. Then it starts Relayarr and prints the address to open: everything else happens in the browser.
+#
+# Options: --dry-run (say what it found and would write, change nothing); --only <prefix> (look only at containers
+# whose names start with it).
+set -eu
+
+dry_run=0
+only=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry_run=1 ;;
+    --only) shift; only="${1:-}" ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+cd "$(dirname "$0")"
+[ -f compose.yaml ] || { echo "Run this beside Relayarr's compose.yaml." >&2; exit 1; }
+
+# -- The container engine ----------------------------------------------------------------------------------------------
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  engine=docker
+  if docker compose version >/dev/null 2>&1; then compose="docker compose"; else compose="docker-compose"; fi
+elif command -v podman >/dev/null 2>&1; then
+  engine=podman
+  if command -v podman-compose >/dev/null 2>&1; then compose="podman-compose"; else compose="podman compose"; fi
+else
+  echo "Relayarr runs in a container: install Docker (https://docs.docker.com/engine/install/) or Podman first." >&2
+  exit 1
+fi
+
+if [ "$dry_run" = 0 ] && ! $compose version >/dev/null 2>&1; then
+  echo "Relayarr starts with Compose, which isn't installed for $engine: install Docker Compose or podman-compose first." >&2
+  exit 1
+fi
+
+# This machine's address on its network, as the other machines (and Relayarr's container) reach it.
+host_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+[ -n "$host_ip" ] || host_ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") print $(i + 1)}')
+[ -n "$host_ip" ] || host_ip=localhost
+
+# -- What's already running ------------------------------------------------------------------------------------------
+# An app's port, the file its key is in (in its container's /config), and how the key is written there.
+app_port() { case "$1" in sonarr) echo 8989 ;; radarr) echo 7878 ;; prowlarr) echo 9696 ;; sabnzbd) echo 8080 ;; esac; }
+key_file() { if [ "$1" = sabnzbd ]; then echo sabnzbd.ini; else echo config.xml; fi; }
+key_from() {
+  if [ "$1" = sabnzbd ]; then sed -n 's/^api_key *= *\([0-9a-zA-Z]*\).*/\1/p' | head -n 1
+  else sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' | head -n 1; fi
+}
+
+found_url=""; found_key=""; found_how=""
+find_container() {
+  app=$1; port=$(app_port "$app")
+  for name in $($engine ps --format '{{.Names}}' 2>/dev/null); do
+    case "$name" in "$only"*) ;; *) continue ;; esac
+    image=$($engine inspect --format '{{.Config.Image}}' "$name" 2>/dev/null || true)
+    case "$image" in *relayarr*) continue ;; esac
+    case "$image" in *"$app"*) ;; *) continue ;; esac
+    published=$($engine port "$name" "$port/tcp" 2>/dev/null | head -n 1 | sed 's/.*://')
+    if [ -n "$published" ]; then found_url="http://$host_ip:$published"; else found_url="http://$name:$port"; fi
+    # Read inside its container: its config folder may belong to another user out here.
+    found_key=$($engine exec "$name" cat "/config/$(key_file "$app")" 2>/dev/null | key_from "$app" || true)
+    # Or given to it in its environment, which wins over its config (SONARR__AUTH__APIKEY).
+    if [ -z "$found_key" ] && [ "$app" != sabnzbd ]; then
+      upper=$(echo "$app" | tr '[:lower:]' '[:upper:]')
+      found_key=$($engine inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" 2>/dev/null | sed -n "s/^${upper}__AUTH__APIKEY=//p" | head -n 1)
+    fi
+    found_how="$engine container $name"
+    [ -z "$published" ] && found_how="$found_how (not published: put Relayarr on its network)"
+    return 0
+  done
+  return 1
+}
+
+find_native() {
+  app=$1; port=$(app_port "$app")
+  curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null || curl -sS -o /dev/null --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null || return 1
+  found_url="http://$host_ip:$port"; found_key=""; found_how="installed on this machine"
+  title=$(echo "$app" | sed 's/^./\U&/')
+  for dir in "/var/lib/$app" "$HOME/.config/$title" "/var/lib/$title" "$HOME/.$app" "/opt/$app"; do
+    file="$dir/$(key_file "$app")"
+    if [ -r "$file" ]; then found_key=$(key_from "$app" < "$file"); break; fi
+  done
+  return 0
+}
+
+updates=""
+note() { updates="$updates$1=$2
+"; }
+for app in sonarr radarr prowlarr sabnzbd; do
+  upper=$(echo "$app" | tr '[:lower:]' '[:upper:]')
+  found_url=""; found_key=""; found_how=""
+  if find_container "$app" || { [ -z "$only" ] && find_native "$app"; }; then
+    if [ -n "$found_key" ]; then said="key read from its config"; else said="key not readable: give it on Relayarr's page"; fi
+    echo "Found $app at $found_url ($found_how; $said)."
+    note "${upper}_URL" "$found_url"
+    note "${upper}_API_KEY" "$found_key"
+    note "${upper}_FOUND" "$found_how"
+  else
+    echo "No $app found: Relayarr can install its own."
+    note "${upper}_URL" ""
+    note "${upper}_API_KEY" ""
+    note "${upper}_FOUND" ""
+  fi
+done
+# Which apps Relayarr runs is chosen on its page: nothing is downloaded before.
+note RELAYARR_RUN ""
+
+# The one-time setup code making Relayarr's account needs, so no one else on the network can take it first: printed
+# below in the link to open, kept in .env until then (Relayarr ignores it once the account exists).
+setup_code=$( [ -f .env ] && sed -n 's/^RELAYARR_SETUP_CODE=\(.*\)/\1/p' .env | tail -n 1 )
+if [ -z "$setup_code" ]; then
+  setup_code=$(LC_ALL=C tr -dc 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' < /dev/urandom | head -c 12 | sed 's/\(....\)\(....\)\(....\)/\1-\2-\3/')
+  note RELAYARR_SETUP_CODE "$setup_code"
+fi
+
+# -- .env ------------------------------------------------------------------------------------------------------------
+if [ ! -f .env ]; then
+  [ "$dry_run" = 1 ] || { cp .env.example .env && chmod 600 .env; }
+  media="${MEDIA_DIR:-}"
+  if [ -z "$media" ] && [ -t 0 ]; then
+    printf 'The folder your library is on (its own disk, with room for downloads) [/srv/media]: '
+    read -r media
+  fi
+  note MEDIA_DIR "${media:-/srv/media}"
+  note PUID "$(id -u)"
+  note PGID "$(id -g)"
+fi
+
+set_env() {
+  # KEY=value in .env: replaced where it's set (or commented out), added where it isn't.
+  key=$1; value=$2
+  if grep -q "^#\{0,1\} *$key=" .env; then
+    tmp=$(mktemp)
+    awk -v k="$key" -v v="$value" 'BEGIN { done = 0 } $0 ~ "^#? *" k "=" { if (!done) { print k "=" v; done = 1 }; next } { print }' .env > "$tmp"
+    cat "$tmp" > .env && rm -f "$tmp"
+  else
+    printf '%s=%s\n' "$key" "$value" >> .env
+  fi
+}
+
+if [ "$dry_run" = 1 ]; then
+  echo
+  echo "Would write to .env:"
+  printf '%s' "$updates" | sed 's/\(_API_KEY=\)\(....\).*/\1\2…/'
+  exit 0
+fi
+# It holds the keys read from your apps, and your provider's password if given here: readable by you alone.
+chmod 600 .env
+# An older .env published HTTPS alone as RELAYARR_PUBLISH: that's now RELAYARR_PUBLISH_HTTPS, and RELAYARR_PUBLISH is
+# the page's plain HTTP (else compose publishes the same port twice and won't start).
+old_publish=$(sed -n 's/^RELAYARR_PUBLISH=//p' .env | tail -n 1)
+old_https=$(sed -n 's/^RELAYARR_HTTPS_PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)
+if [ -n "$old_publish" ] && [ "${old_publish##*:}" = "${old_https:-8790}" ]; then
+  echo "Moving RELAYARR_PUBLISH=$old_publish to RELAYARR_PUBLISH_HTTPS: RELAYARR_PUBLISH is now the page's plain HTTP (8789)."
+  updates="${updates}RELAYARR_PUBLISH_HTTPS=$old_publish
+RELAYARR_PUBLISH=8789:8789
+"
+fi
+printf '%s' "$updates" | while IFS= read -r line; do
+  [ -n "$line" ] && set_env "${line%%=*}" "${line#*=}"
+done
+# HTTPS turned off as RELAYARR_HTTPS_PORT=off: compose would publish it as "off:off" and not start. Off is RELAYARR_HTTPS.
+old_off=$(grep -iE '^RELAYARR_HTTPS_PORT=(off|false|no|none|0)$' .env | tail -n 1 | cut -d= -f2)
+if [ -n "$old_off" ]; then
+  echo "Changing RELAYARR_HTTPS_PORT=$old_off to RELAYARR_HTTPS=off: RELAYARR_HTTPS_PORT is only ever a port number."
+  tmp=$(mktemp)
+  grep -viE '^RELAYARR_HTTPS_PORT=(off|false|no|none|0)$' .env > "$tmp"
+  cat "$tmp" > .env && rm -f "$tmp"
+  set_env RELAYARR_HTTPS off
+fi
+
+# -- Start it ----------------------------------------------------------------------------------------------------------
+# The image is built from this folder, as the release with the same commits: its version code is the count of them (as
+# the release workflow counts main's), so a version Relayarr updated itself to never outranks a newer image built here.
+# Run again after `git pull`, this builds the newer image.
+RELAYARR_CODE=$(git rev-list --count HEAD 2>/dev/null || true)
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+  echo "This is a shallow clone, so its version can't be counted: the image is built as code 0, and runs only until Relayarr has updated itself." >&2
+  RELAYARR_CODE=
+fi
+export RELAYARR_CODE
+$compose up -d --build
+port=$(sed -n 's/^RELAYARR_PUBLISH=\([0-9]*\):.*/\1/p' .env | tail -n 1)
+echo
+# HTTPS as published: the host port of RELAYARR_PUBLISH_HTTPS (long or short form), else RELAYARR_HTTPS_PORT's.
+https_publish=$(sed -n 's/^RELAYARR_PUBLISH_HTTPS=//p' .env | tail -n 1)
+https_port=$(echo "$https_publish" | awk -F: '{ if (NF >= 2) print $(NF - 1) }')
+[ -n "$https_port" ] || https_port=$(sed -n 's/^RELAYARR_HTTPS_PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)
+echo "Relayarr is running. To finish setting it up, open:"
+echo "  http://$host_ip:${port:-8789}/welcome?code=$setup_code"
+if grep -qiE '^RELAYARR_HTTPS(_PORT)?=(off|false|no|none|0)$' .env; then
+  echo "HTTPS is off: only a Couchdog on this same machine can connect to it."
+else
+  echo "Couchdog on another machine connects to it over HTTPS, at https://$host_ip:${https_port:-8790} (its Connect page says how)."
+fi

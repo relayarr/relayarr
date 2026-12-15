@@ -1,0 +1,362 @@
+package relayarr
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import relayarr.apps.AppBuild
+import relayarr.apps.AppFetch
+import relayarr.apps.Download
+import relayarr.apps.Launch
+import relayarr.apps.Manifest
+import relayarr.apps.OwnApp
+import relayarr.apps.Supervisor
+import java.nio.file.Files
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** The apps Relayarr runs itself: the manifest, fetching a build, and keeping a process up. */
+class AppsTest {
+    @Test
+    fun `the manifest pins every app, for each platform it's had on, from upstream's own releases`() {
+        val apps = Manifest.apps
+        assertEquals(setOf("sonarr", "radarr", "prowlarr", "sabnzbd", "unrar"), apps.keys)
+        for ((name, app) in apps) {
+            // unrar is RARLAB's own build, from RARLAB.
+            val home = if (name == "unrar") "https://www.rarlab.com/" else "https://github.com/"
+            assertTrue(app.source.startsWith(home), name)
+            for ((platform, build) in app.builds) {
+                assertTrue(build.urls.all { it.startsWith(home) && (name == "unrar" || "/releases/download/" in it) }, "$name $platform")
+                assertTrue(Regex("^[0-9a-f]{64}$").matches(build.sha256), "$name $platform")
+                assertTrue(Regex("^[0-9a-f]{64}$").matches(build.tree), "$name $platform: its tree hash pinned too")
+                assertTrue(build.size > 0)
+            }
+        }
+        assertTrue(apps.getValue("sonarr").forPlatform("linux-x64") != null && apps.getValue("sonarr").forPlatform("linux-arm64") != null)
+        // SABnzbd's source runs anywhere Python does.
+        assertTrue(apps.getValue("sabnzbd").forPlatform("anything") != null)
+        assertEquals("linux-x64", Manifest.platformOf("Linux", "amd64"))
+        assertEquals("linux-arm64", Manifest.platformOf("Linux", "aarch64"))
+        assertEquals(null, Manifest.platformOf("Linux", "riscv64"))
+        assertEquals(OwnApp.entries.toSet(), OwnApp.parse("all"))
+        assertEquals(setOf(OwnApp.SONARR, OwnApp.SABNZBD), OwnApp.parse("sonarr, sabnzbd"))
+        assertFailsWith<IllegalStateException> { OwnApp.parse("lidarr") }
+    }
+
+    private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** What the fake archive unpacks to. */
+    private fun fakeApp(into: java.nio.file.Path, run: String = "run me") {
+        Files.createDirectories(into.resolve("App"))
+        Files.writeString(into.resolve("App/App"), run)
+        Files.writeString(into.resolve("App/LICENSE"), "GPL")
+    }
+
+    private fun treeOf(run: String = "run me"): String = Files.createTempDirectory("tree").let { fakeApp(it, run); relayarr.apps.TreeHash.of(it) }
+
+    @Test
+    fun `a build is fetched from the first place that has it whole, checked, and moved in once whole`() = runBlocking {
+        val archive = "the archive".toByteArray()
+        val asked = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            asked += request.url.host
+            when (request.url.host) {
+                "gone.example" -> respondError(HttpStatusCode.NotFound)
+                "wrong.example" -> respond(ByteReadChannel("not it at all".toByteArray()), HttpStatusCode.OK)
+                else -> respond(ByteReadChannel(archive), HttpStatusCode.OK)
+            }
+        })
+        val build = AppBuild("1.0", "https://github.com/x/y", "App/LICENSE", "App/App",
+            mapOf("linux-x64" to Download(listOf("https://gone.example/a", "https://wrong.example/a", "https://good.example/a"), sha(archive), archive.size.toLong(), treeOf())))
+        val folder = Files.createTempDirectory("relayarr-apps")
+        val fetch = AppFetch("app", build, "linux-x64", folder, http, unpack = { file, into ->
+            assertEquals("the archive", Files.readString(file))
+            fakeApp(into)
+        })
+        fetch.fetch()
+        assertEquals(AppFetch.State.Ready, fetch.state)
+        assertEquals("run me", Files.readString(fetch.run))
+        assertFalse(Files.isWritable(fetch.run), "the install is read-only")
+        assertEquals(null, fetch.verify())
+        assertEquals(listOf("gone.example", "wrong.example", "good.example"), asked)
+        assertEquals(listOf("app-1.0"), Files.list(folder).use { it.map { p -> p.fileName.toString() }.toList() }, "the archive gone once unpacked")
+        // A restart: there already, nothing downloaded.
+        asked.clear()
+        AppFetch("app", build, "linux-x64", folder, http).fetch()
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun `a fetch that fails says why and tries again by itself`() = runBlocking {
+        var tries = 0
+        val archive = "x".toByteArray()
+        val http = HttpClient(MockEngine {
+            if (++tries < 3) respondError(HttpStatusCode.ServiceUnavailable) else respond(ByteReadChannel(archive), HttpStatusCode.OK)
+        })
+        val build = AppBuild("1.0", "s", "App/LICENSE", "App/App", mapOf("any" to Download(listOf("https://a.example/a"), sha(archive), 1, treeOf())))
+        val fetch = AppFetch("app", build, null, Files.createTempDirectory("relayarr-apps"), http, retryAfter = { 10.milliseconds }, unpack = { _, into -> fakeApp(into) })
+        fetch.fetch()
+        assertEquals(3, tries)
+        assertEquals(AppFetch.State.Ready, fetch.state)
+    }
+
+    @Test
+    fun `an app Relayarr runs is set up as its own, whatever RELAYARR_SETUP says for the household's`() = runBlocking {
+        val done = mutableListOf<String>()
+        fun recipe(name: String, owned: Boolean): relayarr.setup.Recipe {
+            var left = true
+            val steps = { if (left) listOf(relayarr.setup.Step("set $name") { done += name; left = false }) else emptyList() }
+            return if (owned) object : relayarr.setup.Recipe, relayarr.setup.Owned {
+                override val app = name
+                override suspend fun steps() = steps()
+            } else object : relayarr.setup.Recipe {
+                override val app = name
+                override suspend fun steps() = steps()
+            }
+        }
+        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.PLAN).run()
+        assertEquals(listOf("Sonarr"), done, "its own set up; the household's only planned")
+        done.clear()
+        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.OFF).run()
+        assertEquals(listOf("Sonarr"), done, "off is for the household's")
+    }
+
+    @Test
+    fun `Prowlarr is set up once the Sonarr Relayarr runs answers, and the Radarr it doesn't run isn't waited for`() = kotlinx.coroutines.test.runTest {
+        var pings = 0
+        val http = HttpClient(MockEngine { request ->
+            assertEquals("http://127.0.0.1:8989/ping", request.url.toString(), "only its own Sonarr is asked")
+            pings++
+            if (pings < 3) respondError(HttpStatusCode.ServiceUnavailable) else respond("""{"status":"OK"}""")
+        })
+        val data = Files.createTempDirectory("own")
+        val scope = CoroutineScope(SupervisorJob())
+        val own = relayarr.apps.OwnApps(setOf(OwnApp.SONARR, OwnApp.PROWLARR), data, http, Supervisor(scope), "python3")
+        var setUp = false
+        val prowlarr = own.once(OwnApp.PROWLARR, object : relayarr.setup.Recipe {
+            override val app = "Prowlarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { setUp = true; return emptyList() }
+        }, needs = listOf(OwnApp.SONARR, OwnApp.RADARR))
+        own.started(OwnApp.SONARR)
+        own.started(OwnApp.PROWLARR)
+        prowlarr.steps()
+        assertTrue(setUp)
+        assertEquals(3, pings, "asked again until it answered")
+        scope.cancel()
+    }
+
+    @Test
+    fun `SABnzbd finds RARLAB's unrar first on its PATH, where RARLAB builds one, and does without it elsewhere`() {
+        val data = Files.createTempDirectory("own")
+        val scope = CoroutineScope(SupervisorJob())
+        val http = HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) })
+        val own = relayarr.apps.OwnApps(setOf(OwnApp.SABNZBD), data, http, Supervisor(scope), "python3", platform = "linux-x64")
+        val unrar = assertNotNull(own.unrar, "fetched beside SABnzbd on linux-x64")
+        assertEquals(emptyMap(), own.sabnzbdEnv(), "nothing to add before it's fetched")
+        Files.createDirectories(unrar.run.parent)
+        Files.write(unrar.run, byteArrayOf(1))
+        val path = own.sabnzbdEnv().getValue("PATH").split(java.io.File.pathSeparator)
+        // SABnzbd takes the first unrar on its PATH (newsunpack.find_programs): RARLAB's, ahead of any other.
+        val found = path.map { java.nio.file.Path.of(it).resolve("unrar") }.first { Files.isRegularFile(it) }
+        assertEquals(unrar.run, found)
+        assertEquals(unrar.installed.resolve("rar/license.txt"), unrar.licence, "RARLAB's licence kept as it ships")
+        assertEquals(null, relayarr.apps.OwnApps(setOf(OwnApp.SABNZBD), data, http, Supervisor(scope), "python3", platform = "linux-arm64").unrar, "RARLAB builds none for arm64")
+        assertEquals(null, relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", platform = "linux-x64").unrar, "only beside SABnzbd")
+        scope.cancel()
+    }
+
+    @Test
+    fun `an install that isn't the build pinned is caught before it runs, and fetched afresh`() = runBlocking {
+        val archive = "the archive".toByteArray()
+        var downloads = 0
+        val http = HttpClient(MockEngine { downloads++; respond(ByteReadChannel(archive), HttpStatusCode.OK) })
+        val build = AppBuild("1.0", "s", "App/LICENSE", "App/App", mapOf("any" to Download(listOf("https://a.example/a"), sha(archive), archive.size.toLong(), treeOf())))
+        val folder = Files.createTempDirectory("relayarr-apps")
+        val fetch = AppFetch("app", build, null, folder, http, unpack = { _, into -> fakeApp(into) })
+        fetch.fetch()
+        // Rewritten since: by an app, or anything running as their user.
+        fetch.run.toFile().setWritable(true)
+        Files.writeString(fetch.run, "something else")
+        assertTrue(fetch.verify()!!.contains("aren't the build pinned"))
+        fetch.fetch()
+        assertEquals(2, downloads, "fetched afresh")
+        assertEquals("run me", Files.readString(fetch.run))
+        assertEquals(null, fetch.verify())
+        // An archive whose files aren't what's pinned isn't moved in at all.
+        val wrong = AppFetch("other", build, null, folder, http, retryAfter = { 10.milliseconds }, unpack = { _, into -> fakeApp(into, "not it") })
+        val trying = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { wrong.fetch() }
+        withTimeout(10.seconds) { while (wrong.state !is AppFetch.State.Failed) delay(10) }
+        trying.cancel()
+        assertTrue((wrong.state as AppFetch.State.Failed).why.contains("aren't the build pinned"))
+        assertFalse(wrong.isReady())
+    }
+
+    @Test
+    fun `a new pin is fetched while the previous one runs, and an older build never meets newer data`() = runBlocking {
+        val archive = "new".toByteArray()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val http = HttpClient(MockEngine { release.await(); respond(ByteReadChannel(archive), HttpStatusCode.OK) })
+        val data = Files.createTempDirectory("own")
+        val old = AppBuild("4.0.1", "s", "App/LICENSE", "App/App", mapOf("linux-x64" to Download(listOf("https://a.example/old"), sha("old".toByteArray()), 3, treeOf("old"))))
+        val new = AppBuild("4.1.0", "s", "App/LICENSE", "App/App", mapOf("linux-x64" to Download(listOf("https://a.example/new"), sha(archive), archive.size.toLong(), treeOf("new"))), previous = old)
+        // The previous pin's install, there from before.
+        fakeApp(data.resolve("apps/sonarr-4.0.1"), "old")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val own = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", manifest = mapOf("sonarr" to new), platform = "linux-x64", scope = scope)
+        val first = own.readyBuild(OwnApp.SONARR)
+        assertEquals("4.0.1", first.version, "the previous pin runs while the new one is fetched")
+        assertEquals(null, own.versionCheck(OwnApp.SONARR, first))
+        assertEquals("4.0.1", own.ranOn(OwnApp.SONARR))
+        release.complete(Unit)
+        // The fetch unpacks with tar: the test's archive isn't one, so it fails and is retried; what matters is the
+        // choice, which goes to the new pin once it's there.
+        fakeApp(data.resolve("apps/sonarr-4.1.0"), "new")
+        assertEquals("4.1.0", own.readyBuild(OwnApp.SONARR).version, "the new pin, from the next start")
+        assertEquals(null, own.versionCheck(OwnApp.SONARR, own.readyBuild(OwnApp.SONARR)))
+        assertEquals("4.1.0", own.ranOn(OwnApp.SONARR))
+        // Downgraded: the older pin is refused on data 4.1 has run on.
+        val older = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", manifest = mapOf("sonarr" to old), platform = "linux-x64", scope = scope)
+        val refused = older.versionCheck(OwnApp.SONARR, older.readyBuild(OwnApp.SONARR))
+        assertEquals("its data is from Sonarr 4.1.0, and this Relayarr pins 4.0.1: a Relayarr at least as new runs it", refused)
+        assertTrue(relayarr.apps.OwnApps.compareVersions("4.0.20.3014", "4.1") < 0)
+        assertTrue(relayarr.apps.OwnApps.compareVersions("7.0.10", "7.0.9") > 0)
+        scope.cancel()
+    }
+
+    @Test
+    fun `a Relayarr on trial moves no app's data to a newer build until it has started well`() = runBlocking {
+        val http = HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) })
+        val data = Files.createTempDirectory("own")
+        val build = AppBuild("4.1.0", "s", "App/LICENSE", "App/App", mapOf("linux-x64" to Download(listOf("https://a.example/new"), sha("new".toByteArray()), 3, treeOf("new"))))
+        fakeApp(data.resolve("apps/sonarr-4.1.0"), "new")
+        Files.createDirectories(data.resolve("sonarr"))
+        Files.writeString(data.resolve("sonarr/relayarr-version"), "4.0.1\n")
+        val proved = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val waitedFor = mutableListOf<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val own = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", manifest = mapOf("sonarr" to build), platform = "linux-x64", scope = scope,
+            trusted = { what -> waitedFor += what; proved.await() })
+        val starting = scope.async { own.startingBuild(OwnApp.SONARR) }
+        delay(200)
+        assertFalse(starting.isCompleted, "Sonarr 4.1.0 waits: the launcher may still go back to a Relayarr that pins 4.0.1")
+        assertEquals(listOf("Sonarr 4.1.0"), waitedFor)
+        proved.complete(Unit)
+        assertEquals("4.1.0", withTimeout(5.seconds) { starting.await() }.version)
+        // Once its data is 4.1.0's, a start waits for nothing.
+        own.versionCheck(OwnApp.SONARR, starting.await())
+        waitedFor.clear()
+        val again = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", manifest = mapOf("sonarr" to build), platform = "linux-x64", scope = scope,
+            trusted = { what -> waitedFor += what; kotlinx.coroutines.awaitCancellation() })
+        assertEquals("4.1.0", withTimeout(5.seconds) { again.startingBuild(OwnApp.SONARR) }.version)
+        assertTrue(waitedFor.isEmpty())
+        scope.cancel()
+    }
+
+    @Test
+    fun `an app whose check refuses it isn't started, and says why`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val refusals = mutableListOf<String>()
+        val supervisor = Supervisor(scope, onRefused = { name, why -> refusals += "$name: $why" })
+        val dir = Files.createTempDirectory("relayarr-run")
+        supervisor.start("app", Launch(runsLong(), dir, emptyMap(), dir.resolve("app.log"), check = { "its data is newer" }))
+        withTimeout(10.seconds) { while (supervisor.state("app") !is Supervisor.State.Refused) delay(10) }
+        assertEquals(Supervisor.State.Refused("its data is newer"), supervisor.state("app"))
+        assertEquals(listOf("app: its data is newer"), refusals)
+        assertFalse(Files.exists(dir.resolve("app.log")), "never started")
+        scope.cancel()
+    }
+
+    @Test
+    fun `an app's log is rotated as it's written, keeping one older copy`() {
+        val dir = Files.createTempDirectory("relayarr-log")
+        val file = dir.resolve("relayarr-run.log")
+        relayarr.apps.RotatingLog(file, 100).use { log ->
+            repeat(25) { i -> "line $i\n".toByteArray().let { log.write(it, it.size) } }
+        }
+        val older = dir.resolve("relayarr-run.log.1")
+        assertTrue(Files.size(file) <= 100 && Files.size(older) <= 100, "${Files.size(file)} ${Files.size(older)}")
+        assertTrue(Files.readString(file).endsWith("line 24\n"))
+        assertEquals(listOf("relayarr-run.log", "relayarr-run.log.1"), Files.list(dir).use { it.map { p -> p.fileName.toString() }.sorted().toList() })
+    }
+
+    private val windows = System.getProperty("os.name").startsWith("Windows")
+    private fun exits(code: Int) = if (windows) listOf("cmd", "/c", "exit $code") else listOf("sh", "-c", "exit $code")
+    private fun runsLong() = if (windows) listOf("ping", "-n", "60", "127.0.0.1") else listOf("sleep", "60")
+
+    @Test
+    fun `an app that stops is started again, after a while, and said so`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val starts = mutableListOf<Int>()
+        val supervisor = Supervisor(scope, backoff = { attempt -> starts += attempt; 20.milliseconds })
+        val dir = Files.createTempDirectory("relayarr-run")
+        supervisor.start("app", Launch(exits(3), dir, emptyMap(), dir.resolve("app.log")))
+        withTimeout(10.seconds) { while (starts.size < 3) delay(10) }
+        val state = supervisor.state("app")
+        assertTrue(state is Supervisor.State.Restarting || state is Supervisor.State.Running, "$state")
+        assertEquals(listOf(0, 1, 2), starts.take(3), "waiting longer each time")
+        supervisor.stop("app")
+        assertEquals(Supervisor.State.Stopped, supervisor.state("app"))
+        scope.cancel()
+    }
+
+    @Test
+    fun `an app restarted for its new build starts again at once, from a fresh launch`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val starts = mutableListOf<Int>()
+        val supervisor = Supervisor(scope, backoff = { attempt -> starts += attempt; 1.seconds })
+        val dir = Files.createTempDirectory("relayarr-run")
+        var launches = 0
+        supervisor.start("app") { launches++; Launch(runsLong(), dir, emptyMap(), dir.resolve("app.log")) }
+        withTimeout(10.seconds) { while (supervisor.state("app") !is Supervisor.State.Running) delay(10) }
+        val first = supervisor.state("app")
+        supervisor.restart("app", grace = 2.seconds)
+        withTimeout(10.seconds) { while (launches < 2 || supervisor.state("app") == first || supervisor.state("app") !is Supervisor.State.Running) delay(10) }
+        assertEquals(emptyList(), starts, "no crash's wait")
+        supervisor.stop("app")
+        scope.cancel()
+    }
+
+    @Test
+    fun `the apps stopped with Relayarr end all at once, and their output is kept`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val supervisor = Supervisor(scope)
+        val dir = Files.createTempDirectory("relayarr-run")
+        val log = dir.resolve("app.log")
+        // On Linux these ignore being asked, so each takes its whole grace: all at once, that's one grace, not three.
+        val stubborn = if (windows) runsLong() else listOf("sh", "-c", "trap '' TERM; echo started; sleep 60")
+        supervisor.start("app", Launch(stubborn, dir, mapOf("RELAYARR_TEST" to "1"), log))
+        supervisor.start("two", Launch(stubborn, dir, emptyMap(), dir.resolve("two.log")))
+        supervisor.start("three", Launch(stubborn, dir, emptyMap(), dir.resolve("three.log")))
+        withTimeout(10.seconds) { while (listOf("app", "two", "three").any { supervisor.state(it) !is Supervisor.State.Running }) delay(10) }
+        // Running means started, not yet past its trap: each is stopped only once it has said "started" (after its trap,
+        // so it ignores being asked) and that has come through Relayarr into its log.
+        if (!windows) {
+            val logs = listOf(log, dir.resolve("two.log"), dir.resolve("three.log"))
+            withTimeout(10.seconds) { while (logs.any { !Files.exists(it) || Files.readString(it).trim() != "started" }) delay(10) }
+        }
+        val took = kotlin.time.measureTime { withTimeout(10.seconds) { supervisor.stopAll(grace = 2.seconds) } }
+        assertTrue(took < 5.seconds, "stopped together in $took")
+        assertEquals(Supervisor.State.Stopped, supervisor.state("app"))
+        if (!windows) assertEquals("started", Files.readString(log).trim(), "its output, through Relayarr")
+        assertTrue(Files.exists(log))
+        scope.cancel()
+    }
+}

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/handshake.json",
+  "title": "GET /couchdog/source",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "instance": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "kind": {
+            "$ref": "types.json#/$defs/Kind"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "speed": {
+            "$ref": "types.json#/$defs/Speed"
+          },
+          "gives": {
+            "$ref": "types.json#/$defs/Gives"
+          },
+          "pieces": {
+            "type": "array",
+            "items": {
+              "$ref": "types.json#/$defs/Piece"
+            },
+            "uniqueItems": true
+          },
+          "setup": {
+            "type": "array",
+            "items": {
+              "$ref": "types.json#/$defs/SetupField"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "name",
+          "speed",
+          "gives"
+        ]
+      },
+      "minItems": 1
+    },
+    "update": {
+      "type": "string",
+      "enum": [
+        "reports",
+        "updates_itself"
+      ]
+    }
+  },
+  "required": [
+    "protocol",
+    "revision",
+    "instance",
+    "name",
+    "sources"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+ "$schema": "calls.json#/$defs/Update",
+ "version": "1.4.0",
+ "latest": "1.5.0",
+ "behind": true,
+ "problem": "Relayarr 1.5.0 didn't start well, so it went back to 1.4.0."
+}

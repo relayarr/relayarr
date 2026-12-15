@@ -1,0 +1,10 @@
+#!/bin/sh
+# `relayarr <command>` in Relayarr's container (`docker compose exec relayarr relayarr reset-password`): run as
+# PUID:PGID, who own Relayarr's data, whoever runs it (exec runs as root). The version the launcher runs now when it's
+# one Relayarr updated itself to (unpacked in $LAUNCHER_RUN/current), else the image's own.
+jar=/app/relayarr.jar
+[ -f "${LAUNCHER_RUN:-/tmp/relayarr-run}/current/relayarr.jar" ] && jar=${LAUNCHER_RUN:-/tmp/relayarr-run}/current/relayarr.jar
+if [ "$(id -u)" = 0 ]; then
+  exec setpriv --reuid="${PUID:-1000}" --regid="${PGID:-1000}" --clear-groups env HOME=/relayarr java -jar "$jar" "$@"
+fi
+exec java -jar "$jar" "$@"

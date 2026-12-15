@@ -1,0 +1,21 @@
+{
+ "$schema": "pairing.json#/$defs/Answer",
+ "token": "Zr4mP8xL2qW6nV0bT3yK7hJ1cF5dS9gA",
+ "pairedAt": "2026-12-13T20:00:00Z",
+ "sources": [
+  {
+   "key": "shows",
+   "stream": "shows-2026-12-13",
+   "roots": [
+    "/data/tv"
+   ]
+  },
+  {
+   "key": "films",
+   "stream": "films-2026-12-13",
+   "roots": [
+    "/data/movies"
+   ]
+  }
+ ]
+}

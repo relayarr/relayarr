@@ -1,0 +1,35 @@
+[
+  {
+    "seriesId": 1,
+    "seasonNumber": 1,
+    "relativePath": "Season 1/Severance - S01E01 - Good News About Hell WEBDL-1080p.mkv",
+    "path": "/data/tv/Severance/Season 1/Severance - S01E01 - Good News About Hell WEBDL-1080p.mkv",
+    "size": 2000000,
+    "dateAdded": "2026-12-14T21:54:02Z",
+    "languages": [
+      {
+        "id": 1,
+        "name": "English"
+      }
+    ],
+    "quality": {
+      "quality": {
+        "id": 3,
+        "name": "WEBDL-1080p",
+        "source": "web",
+        "resolution": 1080
+      },
+      "revision": {
+        "version": 1,
+        "real": 0,
+        "isRepack": false
+      }
+    },
+    "customFormats": [],
+    "customFormatScore": 0,
+    "indexerFlags": 0,
+    "releaseType": "singleEpisode",
+    "qualityCutoffNotMet": false,
+    "id": 1
+  }
+]

@@ -1,0 +1,28 @@
+{
+ "$schema": "pairing.json#/$defs/Request",
+ "code": "482913",
+ "couchdog": {
+  "instance": "c0ffee00-1234-4abc-9def-001122334455",
+  "address": "http://couchdog:8787"
+ },
+ "eventsToken": "q8T1mZ0rWkX4bY7cN2vH5sJ9dL3fG6pA",
+ "sources": [
+  {
+   "key": "shows",
+   "sourceId": "sonarr",
+   "adopt": true
+  },
+  {
+   "key": "films",
+   "sourceId": "radarr",
+   "adopt": true
+  }
+ ],
+ "space": {
+  "kind": "media_server",
+  "roots": [
+   "/data/tv",
+   "/data/movies"
+  ]
+ }
+}

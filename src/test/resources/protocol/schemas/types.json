@@ -1,0 +1,703 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/types.json",
+  "title": "Types shared by every message",
+  "$defs": {
+    "Ids": {
+      "type": "object",
+      "description": "A catalogue's name to the title's id there; at least one. TMDB's is never required.",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+$"
+      },
+      "properties": {
+        "tmdb": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "tvdb": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "imdb": {
+          "type": "string",
+          "pattern": "^tt[0-9]+$"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "Kind": {
+      "type": "string",
+      "enum": [
+        "show",
+        "movie"
+      ]
+    },
+    "Speed": {
+      "type": "string",
+      "enum": [
+        "right_away",
+        "later"
+      ]
+    },
+    "Gives": {
+      "type": "string",
+      "enum": [
+        "library_file",
+        "place_to_watch",
+        "stream"
+      ]
+    },
+    "Piece": {
+      "type": "string",
+      "enum": [
+        "downloads",
+        "replaces_copies",
+        "searches_again",
+        "deletes",
+        "changes_quality",
+        "chooses_episodes",
+        "finds_titles",
+        "fixes_stuck",
+        "renames",
+        "controls_downloads",
+        "follows_tvdb",
+        "reads_ahead",
+        "follows_future"
+      ]
+    },
+    "SetupField": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "optional": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label"
+      ]
+    },
+    "Description": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "year": {
+          "type": "integer"
+        },
+        "overview": {
+          "type": "string"
+        },
+        "rating": {
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "runtimeMinutes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "released": {
+          "type": "string",
+          "format": "date"
+        },
+        "firstAired": {
+          "type": "string",
+          "format": "date"
+        },
+        "genres": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "poster": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        },
+        "backdrop": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "EpisodeDescription": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "overview": {
+          "type": "string"
+        },
+        "still": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        },
+        "airDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "runtimeMinutes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": []
+    },
+    "Playable": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lengthMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "credit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "licence": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "Season": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wanted": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "aired": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "airsNext": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "number",
+        "wanted",
+        "files",
+        "aired",
+        "total"
+      ]
+    },
+    "Title": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "kind": {
+          "$ref": "types.json#/$defs/Kind"
+        },
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fileAddedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        },
+        "wanted": {
+          "type": "boolean"
+        },
+        "hasFile": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "aired": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ended": {
+          "type": "boolean"
+        },
+        "seasons": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Season"
+          }
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        },
+        "description": {
+          "$ref": "types.json#/$defs/Description"
+        },
+        "quality": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "playable": {
+          "$ref": "types.json#/$defs/Playable"
+        },
+        "future": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "ids",
+        "wanted",
+        "hasFile",
+        "description"
+      ]
+    },
+    "Episode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wanted": {
+          "type": "boolean"
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fileId": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "fileAddedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        },
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "description": {
+          "$ref": "types.json#/$defs/EpisodeDescription"
+        },
+        "playable": {
+          "$ref": "types.json#/$defs/Playable"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "season",
+        "number",
+        "wanted",
+        "description"
+      ]
+    },
+    "EpisodeNumber": {
+      "type": "object",
+      "properties": {
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "season",
+        "number"
+      ]
+    },
+    "Import": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "name": {
+          "type": "string"
+        },
+        "year": {
+          "type": "integer"
+        },
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ]
+    },
+    "Upcoming": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ]
+    },
+    "File": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "season": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "numbers": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "sizeBytes"
+      ]
+    },
+    "Found": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        },
+        "kind": {
+          "$ref": "types.json#/$defs/Kind"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "year": {
+          "type": "integer"
+        },
+        "overview": {
+          "type": "string"
+        },
+        "poster": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        },
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "ids",
+        "kind",
+        "name"
+      ]
+    },
+    "DownloadState": {
+      "type": "string",
+      "enum": [
+        "searching",
+        "queued",
+        "downloading",
+        "importing",
+        "on_disk",
+        "gone",
+        "stopped"
+      ]
+    },
+    "DownloadRef": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "seasons": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "poster": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
+    "DownloadStatus": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "types.json#/$defs/DownloadRef"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "$ref": "types.json#/$defs/DownloadState"
+        },
+        "poster": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "leftBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "secondsLeft": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "retrying": {
+          "type": "boolean"
+        },
+        "episodesOnDisk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "episodesTotal": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lastSearchedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$"
+        },
+        "ids": {
+          "$ref": "types.json#/$defs/Ids"
+        }
+      },
+      "required": [
+        "ref",
+        "name",
+        "state"
+      ]
+    },
+    "Said": {
+      "type": "object",
+      "properties": {
+        "said": {
+          "type": "string",
+          "minLength": 1
+        },
+        "details": {}
+      },
+      "required": [
+        "said"
+      ]
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string",
+          "enum": [
+            "bad_request",
+            "unknown_source",
+            "unauthorized",
+            "wrong_code",
+            "forbidden",
+            "not_found",
+            "cannot",
+            "idempotency_conflict",
+            "in_progress",
+            "cannot_adopt",
+            "path_mismatch",
+            "unknown_stream",
+            "gone",
+            "code_expired",
+            "too_many",
+            "unsupported",
+            "not_ready",
+            "play_limit",
+            "not_in_region"
+          ]
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "error"
+      ]
+    }
+  }
+}
