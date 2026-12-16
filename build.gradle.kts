@@ -144,6 +144,9 @@ val relaunchJar by tasks.registering {
 tasks.test {
     dependsOn(relaunchJar)
     systemProperty("relaunch.jar", layout.buildDirectory.file("relaunch/relaunch.jar").get().asFile.path)
+    // What relayarr.properties says (processResources), for ReleaseCheck's test of reading it.
+    systemProperty("relayarr.version", project.version.toString())
+    systemProperty("relayarr.code", releaseCode.toString())
 }
 
 tasks.register("checkWindowsRuntime") {
