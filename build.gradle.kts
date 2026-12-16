@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -15,7 +17,7 @@ val releaseCode: Int = providers.gradleProperty("relayarr.code").orNull?.toInt()
 version = if (releaseCode > 0) "0.1.$releaseCode" else "0.1.0"
 
 // The oldest runtime (the image's LAUNCHER_RUNTIME) this build runs on: raised with the image, when it needs something
-// the image has only since (Couchdog's docs/app-updates.md, "A runtime only adds").
+// the image has only since (relaunch's README, "The runtime number": a runtime only adds).
 val minRuntime = 1
 
 // The oldest Windows runtime (what Setup installs: windows/runtime.txt) this build runs on, its own number, so a change
@@ -80,7 +82,7 @@ tasks.processResources {
     filesMatching("relayarr.properties") { expand("version" to project.version, "code" to releaseCode) }
 }
 
-// The app bundle the launcher runs (launcher/app-launcher.sh, and Windows' app-launcher.jar): bundle.info and
+// The app bundle the launcher runs (relaunch: launcher/relaunch.sh, and Windows' relaunch.jar): bundle.info and
 // relayarr.jar, in build/bundle/ (the image's /app, and Setup's app\) and as build/relayarr-<version>.tar.gz,
 // bundle.info first so it's read without unpacking the rest (the file order is by name). The release workflow signs and
 // publishes the tar. One bundle for both: each launcher reads the runtime it needs under its own key.
@@ -108,34 +110,46 @@ tasks.register<Tar>("bundle") {
     from(tasks.named("shadowJar"))
 }
 
-// The launcher Windows' service runs (windows/relayarr-service.xml): Couchdog's, its sources copied unchanged into
-// src/launcher (WindowsLauncherTest pins them to the Couchdog commit they're from). Its own small jar, part of what
-// Setup installs in Program Files, never of an app bundle, as it's what checks those; only Kotlin's standard library.
-val launcher: SourceSet = sourceSets.create("launcher")
-dependencies { "launcherImplementation"(kotlin("stdlib")) }
-val launcherJar by tasks.registering(Jar::class) {
-    archiveFileName = "app-launcher.jar"
-    destinationDirectory = layout.buildDirectory.dir("libs")
-    manifest { attributes("Main-Class" to "app.couchdog.launcher.MainKt") }
-    from(launcher.output)
-    // Kotlin's standard library in it, so it runs with java -jar and nothing beside it.
-    from(configurations.named(launcher.runtimeClasspathConfigurationName).map { files -> files.map { zipTree(it) } }) {
-        exclude("META-INF/versions/**", "META-INF/*.kotlin_module", "META-INF/MANIFEST.MF")
+// The launcher Windows' service runs (windows/relayarr-service.xml): relaunch's jar (https://github.com/couchdog-tv/relaunch),
+// the release launcher/relaunch.sh says on its second line, downloaded from that release and checked against its
+// SHA256SUMS, committed as launcher/relaunch.SHA256SUMS (WindowsLauncherTest checks both files are that release's). Part
+// of what Setup installs in Program Files, never of an app bundle, as it's what checks those.
+val relaunchJar by tasks.registering {
+    val sums = layout.projectDirectory.file("launcher/relaunch.SHA256SUMS")
+    val script = layout.projectDirectory.file("launcher/relaunch.sh")
+    val out = layout.buildDirectory.file("relaunch/relaunch.jar")
+    inputs.files(sums, script)
+    outputs.file(out)
+    doLast {
+        val release = Regex("^# relaunch ([0-9.]+) ").find(script.asFile.readLines()[1])?.groupValues?.get(1)
+            ?: error("launcher/relaunch.sh's second line says no relaunch release")
+        val sum = sums.asFile.readLines().firstNotNullOfOrNull { Regex("""^([0-9a-f]{64})  relaunch\.jar$""").find(it)?.groupValues?.get(1) }
+            ?: error("launcher/relaunch.SHA256SUMS has no relaunch.jar")
+        val url = "https://github.com/couchdog-tv/relaunch/releases/download/v$release/relaunch.jar"
+        // A download that stalls fails the build rather than hanging it.
+        val connection = URI(url).toURL().openConnection().apply { connectTimeout = 30_000; readTimeout = 60_000 }
+        val bytes = connection.getInputStream().use { it.readBytes() }
+        val got = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        check(got == sum) { "$url's sha256 is $got, not $sum as launcher/relaunch.SHA256SUMS says" }
+        val file = out.get().asFile
+        file.parentFile.mkdirs()
+        file.writeBytes(bytes)
     }
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-}
-sourceSets.named("test") {
-    compileClasspath += launcher.output
-    runtimeClasspath += launcher.output
 }
 
 // Windows' runtime (windows/runtime.txt: its number, its Java and exactly its modules, which Setup's jlink makes): the
 // modules Relayarr's jar and the launcher's use (jdeps) must all be in it, and the Java they're built for no newer. A
 // Relayarr that needs more fails here, in CI and each release, until the runtime is raised.
+// WindowsLauncherTest calls relaunch.jar's own expand and readEnvFile, loaded from the jar on a class loader of its own.
+tasks.test {
+    dependsOn(relaunchJar)
+    systemProperty("relaunch.jar", layout.buildDirectory.file("relaunch/relaunch.jar").get().asFile.path)
+}
+
 tasks.register("checkWindowsRuntime") {
-    dependsOn("shadowJar", launcherJar)
+    dependsOn("shadowJar", relaunchJar)
     val runtimeFile = layout.projectDirectory.file("windows/runtime.txt")
-    val jars = listOf(layout.buildDirectory.file("libs/relayarr.jar"), layout.buildDirectory.file("libs/app-launcher.jar"))
+    val jars = listOf(layout.buildDirectory.file("libs/relayarr.jar"), layout.buildDirectory.file("relaunch/relaunch.jar"))
     // The JDK Gradle runs on, as Relayarr is built with it.
     val jdeps = File(System.getProperty("java.home"), if (System.getProperty("os.name").startsWith("Windows")) "bin/jdeps.exe" else "bin/jdeps").path
     inputs.file(runtimeFile)

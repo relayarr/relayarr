@@ -9,8 +9,8 @@ import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What the launcher Relayarr runs under says, in its environment (`launcher/app-launcher.sh` in the image, Couchdog's
- * Windows launcher `app-launcher.jar` under Windows' service; how they work is in Couchdog's `docs/app-updates.md`): the
+ * What the launcher Relayarr runs under says, in its environment (relaunch, https://github.com/couchdog-tv/relaunch:
+ * `launcher/relaunch.sh` in the image, `relaunch.jar` under Windows' service; how they work is in relaunch's README): the
  * folder bundles are staged in ([home]), its runtime's number and which kind it is ([runtimeKey]), the key bundles are
  * checked with, and the version it runs ([appCode], [onTrial] while that version hasn't been healthy here yet). Null
  * where there's no launcher (`LAUNCHER_HOME` unset): the jar run by hand. Relayarr can't update itself there.

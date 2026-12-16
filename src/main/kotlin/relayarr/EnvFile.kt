@@ -7,7 +7,7 @@ import java.nio.file.Path
  * `relayarr.env` in Relayarr's data folder (or at `RELAYARR_ENV_FILE`): settings as `KEY=value` lines, for where there's
  * no compose file to give them (Windows' Setup writes what it found there, as `install.sh` writes `.env`). Lines that
  * are blank or start with `#` are skipped, and a byte order mark. Windows' launcher reads it too, for the port its
- * health check asks (app-launcher.jar's `LAUNCHER_ENV_FILE`), the same way. The process's own environment wins over
+ * health check asks (relaunch.jar's `LAUNCHER_ENV_FILE`), the same way. The process's own environment wins over
  * the file.
  */
 object EnvFile {

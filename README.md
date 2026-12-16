@@ -98,9 +98,10 @@ them, then runs as them.
 
 ## Updating
 
-In its container, Relayarr updates itself, the way Couchdog's own server does (the source protocol's §9, and its
-`launcher/README.md`). The image's entrypoint is a small launcher (`launcher/app-launcher.sh`, the protocol's, copied
-unchanged), which runs the newest good version of Relayarr it has: the image's own, or one Relayarr updated itself to.
+In its container, Relayarr updates itself, the way Couchdog's own server does (the source protocol's §9, and
+relaunch's README, "The app's side"). The image's entrypoint is [relaunch](https://github.com/couchdog-tv/relaunch), a small launcher
+(`launcher/relaunch.sh`, its release unchanged), which runs the newest good version of Relayarr it has: the image's
+own, or one Relayarr updated itself to.
 Each release publishes a signed app bundle (Relayarr's jar and its `bundle.info`) and `relayarr.json`, which names it.
 
 Updating is two steps, and only the second restarts anything:
@@ -133,7 +134,7 @@ runs only until Relayarr has updated itself.
 **On Windows**, Relayarr updates itself the same way, from the same signed bundles. Setup installs the runtime:
 Relayarr's own Java, the service (WinSW), the launcher and the key bundles are checked with, in
 `C:\Program Files\Relayarr`, with the Relayarr it came with in `app\`. The service runs the launcher
-(`app-launcher.jar`: Couchdog's own Windows launcher, its sources copied unchanged into `src/launcher`), which runs the
+(`relaunch.jar`: relaunch's Windows launcher, its release unchanged), which runs the
 newest good version, keeps the versions Relayarr updated itself to in `C:\ProgramData\Relayarr\launcher` (as their
 signed bundles, checked again and unpacked afresh at every start), and goes back from one that doesn't answer
 `/health` with its own version within 5 minutes. Stopping the service asks Relayarr to stop through its input and
@@ -145,9 +146,11 @@ the new Setup over it.
 **Releasing** (for its maintainers): run the `release` workflow on `main`. It builds the bundle as version
 `0.1.<count of main's commits>`, signs it with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only
 `main` may use it), checks the signature against `launcher/update-key.pem`, and publishes the bundle and
-`relayarr.json` as release `v0.1.<n>`. A new launcher (its first line's number changed in Couchdog's repository) is
-copied over unchanged; so is Windows' (`src/launcher` and its `LauncherTest`, from Couchdog's `server/src/launcher`, with
-the commit and sums in `WindowsLauncherTest`). When Setup's Windows runtime gains something a release needs, raise
+`relayarr.json` as release `v0.1.<n>`. The launchers are a relaunch release, pinned: `launcher/relaunch.sh` and
+`launcher/relaunch.SHA256SUMS` are its files unchanged (`WindowsLauncherTest` checks them against the release), and the
+build downloads its `relaunch.jar` and checks it against those sums. A newer relaunch is taken by replacing both files
+and the release and sum in `WindowsLauncherTest`; a new launcher is part of the runtime, so it reaches installs with a
+new image or Setup. When Setup's Windows runtime gains something a release needs, raise
 `LAUNCHER_RUNTIME` in `windows/relayarr-service.xml` and `runtime` in `windows/runtime.txt` together: each bundle says
 it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr that needs a module the runtime hasn't. When the image gains something a release's bundle needs, raise `LAUNCHER_RUNTIME` in the
 `Dockerfile` and `minRuntime` in `build.gradle.kts` together; never remove from the image what an older bundle uses.

@@ -1,6 +1,6 @@
 <!--
   The Relayarr service on Windows: WinSW 2.12 (relayarr-service.exe, beside this file in the install
-  folder) runs the launcher (app-launcher.jar: Couchdog's Windows launcher, src/launcher) on Relayarr's own Java runtime
+  folder) runs the launcher (relaunch.jar: relaunch's, https://github.com/couchdog-tv/relaunch) on Relayarr's own Java runtime
   as a Windows service, from boot, before anyone signs in; the launcher runs Relayarr's newest good version, from the
   same signed bundles Linux takes (docs/setup.md, "Updating itself"). Relayarr runs the apps chosen on its page
   (upstream's own Windows builds, fetched and checked) as its own children, as on Linux. The installer (relayarr.iss)
@@ -20,7 +20,7 @@
   <executable>%BASE%\runtime\bin\java.exe</executable>
   <!-- The launcher, small, then the command it starts each version with, in that version's folder. JNA (the Job object
        that ends the apps with Relayarr) unpacks its native part in Relayarr's own data folder. -->
-  <arguments>-Xmx64m -XX:+UseSerialGC -jar "%BASE%\app-launcher.jar" "%BASE%\runtime\bin\java.exe" -Djna.tmpdir="%ProgramData%\Relayarr\tmp" -jar relayarr.jar</arguments>
+  <arguments>-Xmx64m -XX:+UseSerialGC -jar "%BASE%\relaunch.jar" "%BASE%\runtime\bin\java.exe" -Djna.tmpdir="%ProgramData%\Relayarr\tmp" -jar relayarr.jar</arguments>
   <workingdirectory>%BASE%</workingdirectory>
   <!-- Its data, and the settings Setup found (relayarr.env there): private to SYSTEM, Administrators and the service. -->
   <env name="RELAYARR_DATA" value="%ProgramData%\Relayarr"/>

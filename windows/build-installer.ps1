@@ -11,7 +11,7 @@
   bundles are checked with, in Program Files; and the Relayarr it was built with, in app\, which the launcher runs
   until Relayarr updates itself to a newer bundle.
 
-    ./gradlew buildFatJar bundle launcherJar '-Prelayarr.code=<n>'
+    ./gradlew buildFatJar bundle relaunchJar '-Prelayarr.code=<n>'
     windows/build-installer.ps1 -Version 0.1.<n>
 
   A release's installer is built from that release's jar: its code (the count of main's commits, as the release
@@ -32,7 +32,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Jar = (Join-Path $PSScriptRoot '..\build\libs\relayarr.jar'),
     [string]$BundleInfo = (Join-Path $PSScriptRoot '..\build\bundle-info\bundle.info'),
-    [string]$Launcher = (Join-Path $PSScriptRoot '..\build\libs\app-launcher.jar'),
+    [string]$Launcher = (Join-Path $PSScriptRoot '..\build\relaunch\relaunch.jar'),
     [string]$Key = (Join-Path $PSScriptRoot '..\launcher\update-key.pem'),
     [string]$OutDir = (Join-Path $PSScriptRoot '..\build\windows'),
     [string]$Jdk = $env:JAVA_HOME,
@@ -69,7 +69,12 @@ $Key = Get-FullPath $Key
 $OutDir = Get-FullPath $OutDir
 
 if (-not (Test-Path $Jar)) { throw "No jar at $Jar (./gradlew buildFatJar)" }
-if (-not (Test-Path $Launcher)) { throw "No launcher at $Launcher (./gradlew launcherJar)" }
+if (-not (Test-Path $Launcher)) { throw "No launcher at $Launcher (./gradlew relaunchJar)" }
+# The launcher is relaunch's release, as launcher\relaunch.SHA256SUMS pins it: any other jar is refused.
+$sums = Join-Path $PSScriptRoot '..\launcher\relaunch.SHA256SUMS'
+$pinned = (Get-Content -LiteralPath $sums | ForEach-Object { if ($_ -match '^([0-9a-f]{64})  relaunch\.jar$') { $Matches[1] } } | Select-Object -First 1)
+$launcherSum = (Get-FileHash -LiteralPath $Launcher -Algorithm SHA256).Hash.ToLowerInvariant()
+if (-not $pinned -or $launcherSum -ne $pinned) { throw "$Launcher's sha256 is $launcherSum, not relaunch.jar's in $($sums): ./gradlew relaunchJar" }
 if (-not (Test-Path $Key)) { throw "No update key at $Key" }
 # The Relayarr it installs must run on the runtime it installs: its bundle.info names the Windows runtime it needs,
 # which relayarr-service.xml says this one is.
@@ -113,7 +118,7 @@ Copy-Item $Jar (Join-Path $app 'relayarr.jar')
 Copy-Item $BundleInfo (Join-Path $app 'bundle.info')
 
 Write-Host 'The launcher, and the key it checks bundles with'
-Copy-Item $Launcher (Join-Path $stage 'app-launcher.jar')
+Copy-Item $Launcher (Join-Path $stage 'relaunch.jar')
 Copy-Item $Key (Join-Path $stage 'update-key.pem')
 
 Write-Host 'Its Java runtime'
