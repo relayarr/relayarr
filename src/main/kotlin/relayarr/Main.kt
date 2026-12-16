@@ -121,7 +121,7 @@ fun main(args: Array<String>) {
     // Relayarr's own new releases, looked for once a day unless the page's setting or RELAYARR_RELEASE_CHECK says not.
     val releaseCheckOn = { settings.get().releaseCheck ?: (env["RELAYARR_RELEASE_CHECK"]?.trim()?.lowercase() !in setOf("off", "false", "no", "0")) }
     val releases = ReleaseCheck(http, ReleaseCheck.thisVersion, releaseCheckOn, env["RELAYARR_RELEASE_REPO"]?.trim()?.ifEmpty { null } ?: ReleaseCheck.REPO, code = ReleaseCheck.thisCode, listUrl = env["LAUNCHER_RELEASES"])
-    // The launcher it runs under (launcher/app-launcher.sh in its container, app-launcher.jar under Windows' service),
+    // The launcher it runs under (relaunch: launcher/relaunch.sh in its container, relaunch.jar under Windows' service),
     // through which it updates itself. On Windows it stops when the launcher asks (its input ends), or is gone.
     val launcher = relayarr.update.Launcher.fromEnv(env)
     relayarr.update.stopWithLauncher(env, relayarr.apps.Manifest.windows)

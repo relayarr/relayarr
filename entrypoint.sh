@@ -1,7 +1,7 @@
 #!/bin/sh
 # Relayarr's container starts as root only to give its data folder (/relayarr) to PUID:PGID, then runs as them, as
 # LinuxServer.io's images do: nothing else runs as root. Started as another user already (`user:`), it runs as that.
-# What runs as them is the launcher (app-launcher), which runs the newest good version of Relayarr it has (the image's,
+# What runs as them is the launcher (relaunch), which runs the newest good version of Relayarr it has (the image's,
 # or one Relayarr updated itself to) and lets Relayarr update itself. With arguments, the image's own Relayarr runs them.
 set -e
 PUID=${PUID:-1000}
@@ -10,7 +10,7 @@ export HOME=/relayarr
 if [ "$#" -gt 0 ]; then
   set -- java -jar /app/relayarr.jar "$@"
 else
-  set -- sh /usr/local/bin/app-launcher
+  set -- sh /usr/local/bin/relaunch
 fi
 if [ "$(id -u)" = 0 ]; then
   if [ "$(stat -c %u:%g /relayarr)" != "$PUID:$PGID" ]; then

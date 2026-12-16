@@ -3,7 +3,7 @@
 ; Relayarr itself fetches upstream's own Windows builds of the apps chosen on its page, and runs them as its children.
 ; Built by build-installer.ps1, which stages what goes in (the Java runtime, WinSW, the launcher and its key, and
 ; Relayarr: its jar and bundle.info, in app\) and passes Version and Stage.
-; What it installs is the runtime: the service runs the launcher (app-launcher.jar, Couchdog's), which runs
+; What it installs is the runtime: the service runs the launcher (relaunch.jar, relaunch's), which runs
 ; the Relayarr in app\ or a newer one it updated itself to, from Relayarr's signed bundles. So Setup is run again only for
 ; a release that needs a newer runtime (Relayarr says so on its page and to Couchdog), or to bring the launcher to an
 ; install from before it.
@@ -96,11 +96,12 @@ FinishedHeadingLabel=Relayarr is running.
 ClickFinish=
 
 [InstallDelete]
-; The last version's Relayarr and runtime, so nothing stale is left among them; and where an install from before the
-; launcher kept its jar, beside the service.
+; The last version's Relayarr and runtime, so nothing stale is left among them; where an install from before the
+; launcher kept its jar, beside the service; and the launcher from before relaunch, app-launcher.jar.
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
 Type: files; Name: "{app}\relayarr.jar"
+Type: files; Name: "{app}\app-launcher.jar"
 
 [Files]
 ; Setup's own scripts first: the archive is one solid stream, so a file is only reached by unpacking all before it, and

@@ -118,8 +118,8 @@ How each part works, and what isn't done yet:
   Open, Show log and Reset password (`relayarr reset-password --window`, elevated: a small window that sets a new
   password, which the running service takes at once; the jar Setup installed, which keeps what a newer version has in
   `settings.json`). It updates itself
-  as Couchdog's Windows install does: the service runs Couchdog's Windows launcher (`app-launcher.jar`, copied
-  unchanged into `src/launcher`), which runs the newest good version from Relayarr's signed bundles (the same as
+  as Couchdog's Windows install does: the service runs relaunch's Windows launcher (`relaunch.jar`,
+  https://github.com/couchdog-tv/relaunch, its release unchanged), which runs the newest good version from Relayarr's signed bundles (the same as
   Linux's), checks each again at every start, and goes back from one that doesn't become healthy (`/health` naming its
   own code). It asks Relayarr to stop by closing its input (`LAUNCHER_STOP=stdin`), and Relayarr also stops when its
   launcher is gone, as the launcher does when the service's WinSW is; one launcher per data folder; Setup and the

@@ -6,6 +6,8 @@ FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe5
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
+# build.gradle.kts reads the Windows runtime's number from here, for each bundle's bundle.info.
+COPY windows/relayarr-service.xml windows/
 RUN ./gradlew --no-daemon --quiet help
 COPY src src
 # A release's version code (the release workflow's); built without one, it's code 0, which any release is newer than.
@@ -33,9 +35,11 @@ RUN python3 -m venv /opt/sabnzbd \
  && /opt/sabnzbd/bin/pip install --no-cache-dir -r /tmp/sabnzbd-requirements.txt \
  && rm /tmp/apps.json /tmp/sabnzbd-requirements.txt
 # The version it's installed with: an app bundle (bundle.info and relayarr.jar), run by the launcher, which runs a newer
-# one Relayarr updated itself to instead, checked with the key beside it (launcher/: Couchdog's app launcher, copied).
+# one Relayarr updated itself to instead, checked with the key beside it (launcher/relaunch.sh: relaunch's, pinned to
+# its release, https://github.com/couchdog-tv/relaunch).
 COPY --from=build /src/build/bundle/ /app/
-COPY --chmod=755 launcher/app-launcher.sh /usr/local/bin/app-launcher
+COPY --chmod=755 launcher/relaunch.sh /usr/local/bin/relaunch
+COPY windows/licenses/relaunch.txt /usr/share/doc/relaunch/LICENSE
 COPY launcher/update-key.pem /etc/relayarr/update-key.pem
 COPY --chmod=755 entrypoint.sh /usr/local/bin/relayarr-entrypoint
 # `relayarr reset-password` and the rest, run with exec: as PUID:PGID, never root.

@@ -1,9 +1,10 @@
 #!/bin/sh
-# app-launcher 1: runs the newest good version of an app, and lets the app update itself.
+# relaunch 1.0.0 (https://github.com/couchdog-tv/relaunch, MIT): runs the newest good version of an app, and lets the
+# app update itself. Its contract with the app (LAUNCHER_VERSION, below) is 1.
 #
-# Nothing in it is Couchdog's: the app is named by its settings, below, and any app that follows launcher/README.md in
-# couchdog-source-protocol (Couchdog's server, its connectors) can be run by it, in a container (as its entrypoint, behind tini) or under systemd.
-# A copy of this file is all another project needs: keep its first line's number, which says which version it is.
+# Nothing in it is any one app's: the app is named by its settings, below, and any app that follows the README can be
+# run by it, in a container (as its entrypoint, behind an init such as tini) or under systemd. Take it from a release,
+# checked against the release's SHA256SUMS, and keep it unchanged: its second line says which release it is.
 #
 # What runs is only ever what a signed bundle holds (or what it was installed with): each version is kept as its signed
 # bundle, and at every start the one to run is copied off the data folder once, its signature checked on that copy, and
@@ -39,22 +40,23 @@
 #   LAUNCHER_PUBLIC_KEY    the PEM file of the RSA key its bundles are signed with (PKCS #1 v1.5 over SHA-256)
 #   LAUNCHER_RUNTIME       this runtime's number: a bundle whose minRuntime is above it is never run here (default 0)
 #   LAUNCHER_RELEASES      the app's update list, passed on to the app; the launcher itself never reads it
-# The app gets them all, and LAUNCHER_VERSION (this file's), LAUNCHER_APP_DIR and LAUNCHER_APP_CODE (what runs), and
-# LAUNCHER_ON_TRIAL (true while it hasn't been healthy here yet: an app makes no change it can't undo until healthy).
-# Once it's healthy, the launcher writes $LAUNCHER_HOME/versions/$LAUNCHER_APP_CODE/.good, which an app on trial may
-# watch for to know its trial is over: that name and place are part of this contract (launcher/README.md).
+# The app gets them all, and LAUNCHER_VERSION (the contract's number), LAUNCHER_APP_DIR and LAUNCHER_APP_CODE (what
+# runs), and LAUNCHER_ON_TRIAL (true while it hasn't been healthy here yet: an app makes no change it can't undo until
+# healthy). Once it's healthy, the launcher writes $LAUNCHER_HOME/versions/$LAUNCHER_APP_CODE/.good, which an app on
+# trial may watch for to know its trial is over: that name and place are part of the contract (README.md).
 #
-# Needs: a POSIX sh, openssl, tar and gzip, sed, sort, cp, date. Its own line endings must be LF.
+# Needs: a POSIX sh, openssl, tar and gzip, sed, grep, head, sort, cp, date. Its own line endings must be LF.
 set -u
 
+RELAUNCH_RELEASE=1.0.0
 LAUNCHER_VERSION=1
-: "${LAUNCHER_APP:?app-launcher: LAUNCHER_APP isn't set}"
-: "${LAUNCHER_HOME:?app-launcher: LAUNCHER_HOME isn't set}"
-: "${LAUNCHER_BUNDLED:?app-launcher: LAUNCHER_BUNDLED isn't set}"
-: "${LAUNCHER_COMMAND:?app-launcher: LAUNCHER_COMMAND isn't set}"
-: "${LAUNCHER_HEALTH_CHECK:?app-launcher: LAUNCHER_HEALTH_CHECK isn't set}"
-: "${LAUNCHER_PUBLIC_KEY:?app-launcher: LAUNCHER_PUBLIC_KEY isn't set}"
-LAUNCHER_RUN=${LAUNCHER_RUN:-${TMPDIR:-/tmp}/app-launcher-$LAUNCHER_APP}
+: "${LAUNCHER_APP:?relaunch: LAUNCHER_APP isn't set}"
+: "${LAUNCHER_HOME:?relaunch: LAUNCHER_HOME isn't set}"
+: "${LAUNCHER_BUNDLED:?relaunch: LAUNCHER_BUNDLED isn't set}"
+: "${LAUNCHER_COMMAND:?relaunch: LAUNCHER_COMMAND isn't set}"
+: "${LAUNCHER_HEALTH_CHECK:?relaunch: LAUNCHER_HEALTH_CHECK isn't set}"
+: "${LAUNCHER_PUBLIC_KEY:?relaunch: LAUNCHER_PUBLIC_KEY isn't set}"
+LAUNCHER_RUN=${LAUNCHER_RUN:-${TMPDIR:-/tmp}/relaunch-$LAUNCHER_APP}
 LAUNCHER_HEALTH_TIMEOUT=${LAUNCHER_HEALTH_TIMEOUT:-180}
 LAUNCHER_RUNTIME=${LAUNCHER_RUNTIME:-0}
 LAUNCHER_RELEASES=${LAUNCHER_RELEASES:-}
@@ -69,7 +71,7 @@ child=
 stopping=false
 status=143
 
-say() { echo "app-launcher: $*" >&2; }
+say() { echo "relaunch: $*" >&2; }
 
 # info DIR KEY: KEY's value in DIR's bundle.info, or nothing.
 info() { [ -f "$1/bundle.info" ] && sed -n "s/^$2=//p" "$1/bundle.info" | head -n 1; }
@@ -89,26 +91,42 @@ stop_if_asked() { if $stopping; then say "stopped before $LAUNCHER_APP started";
 
 # check SRC [CODE]: SRC's bundle.tar.gz and bundle.sig, copied off the data folder once into $work, the copy's signature
 # checked, and the copy unpacked into $work/app; then its bundle.info: this app's, with a code (CODE, when given), for a
-# runtime it has. True when it all checks out; else $why says what didn't.
+# runtime it has. True when it all checks out; else $why says what didn't, and $not_now is true when it's this machine's
+# fault (the key unreadable, no room to unpack), not the bundle's: then a kept version is left as it is.
 check() {
     why=
     newer_runtime=false
+    not_now=false
     rm -rf "$work"
-    if ! mkdir -p "$work/app"; then why="it can't be unpacked in $LAUNCHER_RUN"; return 1; fi
+    if ! mkdir -p "$work/app"; then why="it can't be unpacked in $LAUNCHER_RUN"; not_now=true; return 1; fi
     if [ ! -f "$1/bundle.tar.gz" ] || [ ! -f "$1/bundle.sig" ]; then why="it has no bundle.tar.gz and bundle.sig"; return 1; fi
-    if ! cp "$1/bundle.tar.gz" "$work/bundle.tar.gz" || ! cp "$1/bundle.sig" "$work/bundle.sig"; then why="it can't be read"; return 1; fi
+    # A key that can't be read (a wrong path, its permissions) would fail every signature: nothing kept is removed for it.
+    if ! openssl pkey -pubin -in "$LAUNCHER_PUBLIC_KEY" -noout >/dev/null 2>&1; then
+        why="the key it's checked with can't be read"
+        not_now=true
+        return 1
+    fi
+    if [ ! -r "$1/bundle.tar.gz" ] || [ ! -r "$1/bundle.sig" ]; then why="it can't be read"; return 1; fi
+    # Readable, so a copy that fails is this machine's (a full disk, a small tmpfs), not the bundle's.
+    if ! cp "$1/bundle.tar.gz" "$work/bundle.tar.gz" || ! cp "$1/bundle.sig" "$work/bundle.sig"; then
+        why="it can't be copied into $LAUNCHER_RUN"
+        not_now=true
+        return 1
+    fi
     if ! openssl base64 -d -A -in "$work/bundle.sig" -out "$work/bundle.sig.bin" 2>/dev/null ||
         ! openssl dgst -sha256 -verify "$LAUNCHER_PUBLIC_KEY" -signature "$work/bundle.sig.bin" "$work/bundle.tar.gz" >/dev/null 2>&1; then
         why="its signature isn't from the key this launcher trusts"
         return 1
     fi
-    if ! tar -xzof "$work/bundle.tar.gz" -C "$work/app"; then why="it doesn't unpack"; return 1; fi
+    # Signed, so a bundle that fails to unpack is far likelier this machine's fault (no room) than the bundle's.
+    if ! tar -xzof "$work/bundle.tar.gz" -C "$work/app"; then why="it can't be unpacked in $LAUNCHER_RUN"; not_now=true; return 1; fi
     its=$(info "$work/app" code)
     min=$(info "$work/app" minRuntime)
     if [ "$(info "$work/app" name)" != "$LAUNCHER_APP" ]; then why="it's a bundle of $(info "$work/app" name), not $LAUNCHER_APP"
     elif ! number "$its"; then why="its bundle.info has no code"
     elif [ -n "${2:-}" ] && [ "$its" != "$2" ]; then why="it's version code $its, kept as $2"
-    elif ! number "${min:-0}" || [ "${min:-0}" -gt "$LAUNCHER_RUNTIME" ]; then why="it needs runtime ${min:-?}, and this one is $LAUNCHER_RUNTIME"; newer_runtime=true
+    elif ! number "$min"; then why="its bundle.info doesn't say which runtime it needs (minRuntime)"
+    elif [ "$min" -gt "$LAUNCHER_RUNTIME" ]; then why="it needs runtime $min, and this one is $LAUNCHER_RUNTIME"; newer_runtime=true
     fi
     [ -z "$why" ]
 }
@@ -158,6 +176,8 @@ choose() {
         fi
         # Genuine, for a newer runtime than this one (an older image taken since): kept for when a newer one comes.
         if $newer_runtime; then continue; fi
+        # This machine's fault, not the version's: said, and kept for when it can be checked.
+        if $not_now; then say "the version kept as $versions/$code can't be checked now: $why"; continue; fi
         record refused "$code" "$current_name" "the version kept as $versions/$code was removed: $why"
         rm -rf "${versions:?}/$code"
     done
@@ -196,8 +216,11 @@ wait_child() {
     child=
 }
 
+say "relaunch $RELAUNCH_RELEASE, for $LAUNCHER_APP in $LAUNCHER_HOME"
 mkdir -p "$versions" 2>/dev/null || say "can't write $LAUNCHER_HOME: running what it was installed with, and no updates"
 while :; do
+    # A stop before the next version starts ends the launcher as stopped (143), not with the last app's exit code.
+    status=143
     stop_if_asked
     tidy
     take_staged

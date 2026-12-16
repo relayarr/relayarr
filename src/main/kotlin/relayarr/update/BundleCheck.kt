@@ -13,7 +13,7 @@ import java.util.zip.GZIPInputStream
 
 /**
  * The checks a downloaded bundle passes before Relayarr keeps it ready, and again before it switches to it (the
- * protocol's `launcher/README.md`, "The program's side"): the size and sha256 its list names, its signature with the
+ * README of relaunch, Relayarr's launcher, "The app's side"): the size and sha256 its list names, its signature with the
  * key the launcher trusts, and its `bundle.info`: Relayarr's, at the code the list names, newer than this one. A
  * signature alone says who built it, not which release it is: an older bundle, genuinely signed, offered as the
  * newest, is refused here. The launcher checks it again as it takes it.

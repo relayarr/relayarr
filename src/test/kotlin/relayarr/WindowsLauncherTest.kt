@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.io.File
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -28,32 +29,26 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Relayarr under Windows' launcher: Couchdog's launcher copied unchanged, what Setup's runtime is, the service's
- * settings, and Relayarr's own side (its settings from the launcher, stopping with it, its health check).
+ * Relayarr under its launchers: relaunch's release unchanged, what Setup's runtime is, the service's settings,
+ * and Relayarr's own side (its settings from the launcher, stopping with it, its health check).
  */
 class WindowsLauncherTest {
     /**
-     * The launcher's sources and their tests, as Couchdog has them at [COUCHDOG_COMMIT] (Couchdog's
-     * `server/src/launcher/` and `server/src/test/kotlin/app/couchdog/launcher/`). They're never changed here: a fix
-     * goes to Couchdog's first, and is copied whole, with this commit and these sums, so the two launchers never drift
-     * apart unnoticed.
+     * relaunch's release (https://github.com/couchdog-tv/relaunch) [RELAUNCH]: its SHA256SUMS, committed as
+     * launcher/relaunch.SHA256SUMS, whose own sha256 is the release asset's; relaunch.sh, the image's launcher, committed
+     * unchanged as launcher/relaunch.sh; and relaunch.jar, which the build downloads and checks against the same sums
+     * (build.gradle.kts, relaunchJar). Never changed here: a newer relaunch is taken whole, with its release and this sum.
      */
-    private val vendored = mapOf(
-        "src/launcher/kotlin/app/couchdog/launcher/Bundles.kt" to "0aa067c1de02e0ae220202b3980c64aa41154ff74adcc8da3a8d35f442d4bd95",
-        "src/launcher/kotlin/app/couchdog/launcher/Launcher.kt" to "a16a14d64d42a4b9a3e08a18a93270badc1401453d82d34ca1c74adab1fc6cae",
-        "src/launcher/kotlin/app/couchdog/launcher/Main.kt" to "2232089b1c496733eb7a4c16831e6dfb22ad8bff8a5b9240621e7bf0b955f864",
-        "src/test/kotlin/app/couchdog/launcher/LauncherTest.kt" to "18018852405dede3111830df72a823e8b1f8e59d65440ff9e3a89fb4d694296e",
-    )
-
     @Test
-    fun theLauncherIsCouchdogsUnchanged() {
-        for ((path, sum) in vendored) {
-            val bytes = File(path).readBytes()
-            val its = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            assertEquals(sum, its, "$path isn't Couchdog's at $COUCHDOG_COMMIT: copy it again from there, never edit it here")
-        }
-        val sources = File("src/launcher/kotlin/app/couchdog/launcher").list()!!.toSet()
-        assertEquals(setOf("Bundles.kt", "Launcher.kt", "Main.kt"), sources, "nothing of Relayarr's own among the launcher's sources")
+    fun theLaunchersAreRelaunchsReleaseUnchanged() {
+        fun sha256(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        val sums = File("launcher/relaunch.SHA256SUMS")
+        assertEquals(RELAUNCH_SUMS, sha256(sums), "launcher/relaunch.SHA256SUMS isn't relaunch $RELAUNCH's: take it again from its release")
+        val listed = sums.readLines().filter { it.isNotBlank() }.associate { it.substringAfter("  ") to it.substringBefore("  ") }
+        assertEquals(setOf("relaunch.sh", "relaunch.jar"), listed.keys)
+        val script = File("launcher/relaunch.sh")
+        assertEquals(listed["relaunch.sh"], sha256(script), "launcher/relaunch.sh isn't relaunch $RELAUNCH's: take it again from its release, never edit it here")
+        assertTrue(script.readLines()[1].startsWith("# relaunch $RELAUNCH "), "launcher/relaunch.sh says it's relaunch $RELAUNCH")
     }
 
     private fun runtimeFile(): Map<String, String> = File("windows/runtime.txt").readLines()
@@ -92,7 +87,7 @@ class WindowsLauncherTest {
         assertEquals(Launcher.APP, env["LAUNCHER_APP"])
         assertEquals(Launcher.MIN_WINDOWS_RUNTIME, env["LAUNCHER_RUNTIME_KEY"])
         assertEquals("versionCode", env["LAUNCHER_HEALTH_CODE_FIELD"])
-        assertTrue(Regex("""-jar "%BASE%\\app-launcher\.jar" "%BASE%\\runtime\\bin\\java\.exe" .*-jar relayarr\.jar</arguments>""").containsMatchIn(service))
+        assertTrue(Regex("""-jar "%BASE%\\relaunch\.jar" "%BASE%\\runtime\\bin\\java\.exe" .*-jar relayarr\.jar</arguments>""").containsMatchIn(service))
         assertTrue("<stopparentprocessfirst>true</stopparentprocessfirst>" in service)
         // Relayarr reads them as the launcher passes them on, with the launcher's own.
         val launcher = assertNotNull(Launcher.fromEnv(env + mapOf("LAUNCHER_APP_CODE" to "41", "LAUNCHER_ON_TRIAL" to "true")))
@@ -103,13 +98,14 @@ class WindowsLauncherTest {
         assertEquals(1, launcher.runtime)
         assertFalse(assertNotNull(Launcher.fromEnv(env - "LAUNCHER_RUNTIME_KEY")).windows, "the image's launcher says no key")
 
-        // Its health check asks Relayarr's own port, as relayarr.env says it (a byte order mark and all), on this PC.
+        // Its health check asks Relayarr's own port, as relayarr.env says it (a byte order mark and all), on this PC:
+        // expanded by relaunch.jar's own expand and readEnvFile. Relayarr reads the same file the same way.
+        assertEquals("%ProgramData%\\Relayarr\\relayarr.env", env["LAUNCHER_ENV_FILE"])
         val envFile = Files.createTempFile("relayarr", ".env")
-        Files.write(envFile, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "RELAYARR_PORT=18789\nRELAYARR_MEDIA=D:\\Media\n".toByteArray())
+        Files.write(envFile, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "RELAYARR_PORT=18789\n".toByteArray())
         val url = env.getValue("LAUNCHER_HEALTH_URL")
-        assertEquals("http://127.0.0.1:18789/health", app.couchdog.launcher.expand(url, emptyMap(), app.couchdog.launcher.readEnvFile(envFile)))
-        assertEquals("http://127.0.0.1:8789/health", app.couchdog.launcher.expand(url, emptyMap(), emptyMap()))
-        // Relayarr reads the same file the same way.
+        assertEquals("http://127.0.0.1:18789/health", relaunchExpand(url, relaunchReadEnvFile(envFile)))
+        assertEquals("http://127.0.0.1:8789/health", relaunchExpand(url, emptyMap()))
         assertEquals("18789", EnvFile.read(envFile)["RELAYARR_PORT"])
     }
 
@@ -204,7 +200,26 @@ class WindowsLauncherTest {
         assertEquals(relayarr.settings.Passwords.hash("new password", account.salt), account.hash, "and the password is the new one")
     }
 
+    /**
+     * relaunch.jar, as the build downloaded and checked it (build.gradle.kts, relaunchJar), on a class loader of its own
+     * over the platform's: its own Kotlin standard library, never mixed with the tests'.
+     */
+    private val relaunch: Class<*> by lazy {
+        val jar = File(System.getProperty("relaunch.jar") ?: error("no relaunch.jar: run the tests through Gradle, which downloads it"))
+        URLClassLoader(arrayOf(jar.toURI().toURL()), ClassLoader.getPlatformClassLoader()).loadClass("tv.couchdog.relaunch.MainKt")
+    }
+
+    private fun relaunchExpand(text: String, file: Map<String, String>): String =
+        relaunch.getMethod("expand", String::class.java, Map::class.java, Map::class.java).invoke(null, text, emptyMap<String, String>(), file) as String
+
+    @Suppress("UNCHECKED_CAST")
+    private fun relaunchReadEnvFile(file: Path): Map<String, String> =
+        relaunch.getMethod("readEnvFile", Path::class.java).invoke(null, file) as Map<String, String>
+
     private companion object {
-        const val COUCHDOG_COMMIT = "7c5eadc4f860e04e0d5a745ecc5d417b456054b7"
+        const val RELAUNCH = "1.0.0"
+
+        /** The sha256 of relaunch [RELAUNCH]'s SHA256SUMS, as its release says it. */
+        const val RELAUNCH_SUMS = "fb6450548f3633f4c1e9e27699b07e95652dcb594c54bdba52d7bf3c34cbcf22"
     }
 }
