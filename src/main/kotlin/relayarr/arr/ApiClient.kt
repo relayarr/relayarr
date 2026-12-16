@@ -42,7 +42,7 @@ class NotItsApi(service: String, status: Int) : ApiException(service, status, "a
 class ApiClient(
     private val http: HttpClient,
     val name: String,
-    private val baseUrl: String,
+    val baseUrl: String,
     private val apiKey: String,
 ) {
     suspend fun get(path: String, vararg params: Pair<String, Any?>): JsonElement = call(HttpMethod.Get, path, params)

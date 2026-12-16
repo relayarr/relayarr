@@ -148,9 +148,6 @@ class Pairings(
     private suspend fun sourcesFor(request: PairRequest): List<PairedSource> {
         val named = request.sources.map { asked -> asked to (sources.firstOrNull { it.key == asked.key } ?: throw Refusal.unknownSource(asked.key)) }
         return named.map { (asked, source) ->
-            if (asked.adopt && !mayAdopt(request.couchdog.instance, asked.key, asked.sourceId)) {
-                throw Refusal.cannotAdopt("${source.name} hasn't kept the titles \"${asked.sourceId}\" had, so it can't take its place.")
-            }
             val roots = try {
                 source.roots()
             } catch (e: Exception) {
@@ -164,7 +161,11 @@ class Pairings(
                         "(${request.space.roots.joinToString()}). Map it with RELAYARR_PATHS.",
                 )
             }
-            PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots)
+            // After its folders are read: adopting needs the same app and a folder in common.
+            if (asked.adopt && !mayAdopt(request.couchdog.instance, source, roots, asked.sourceId)) {
+                throw Refusal.cannotAdopt("${source.name} hasn't kept the titles \"${asked.sourceId}\" had, so it can't take its place.")
+            }
+            PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots, source.app)
         }
     }
 
@@ -184,12 +185,13 @@ class Pairings(
         )
         val old = state.pairings.firstOrNull { it.couchdog == pairing.couchdog }
         val replaced = old != null
-        // Ids taken back are this pairing's again; the old pairing's sources this one leaves out are remembered.
-        val leftOut = old?.let { ended(it) }.orEmpty().filter { u -> paired.none { it.key == u.key && it.sourceId == u.sourceId } }
+        // A key this Couchdog pairs now, under its old id or a new one, has nothing more to take back from it: its records
+        // go. The old pairing's sources this one leaves out are remembered.
+        val leftOut = old?.let { ended(it) }.orEmpty().filter { u -> paired.none { it.key == u.key } }
         state = state.copy(
             pairings = state.pairings.filter { it.couchdog != pairing.couchdog } + pairing,
             unpaired = remember(
-                state.unpaired.filterNot { u -> u.couchdog == pairing.couchdog && paired.any { it.key == u.key && it.sourceId == u.sourceId } },
+                state.unpaired.filterNot { u -> u.couchdog == pairing.couchdog && paired.any { it.key == u.key } },
                 leftOut,
             ),
         )
@@ -239,15 +241,23 @@ class Pairings(
     }
 
     /**
-     * Whether [key] may take over [sourceId]: it had it in this Couchdog's pairing, standing or ended (unpaired, then
-     * paired again, it keeps its ids), or it's set to.
+     * Whether [source], its titles now in [roots], may take over [sourceId]: it's set to, or it had it in this Couchdog's
+     * pairing, standing or ended (unpaired, then paired again, it keeps its ids), and still keeps what it kept then:
+     * pointed at the same app (where both are known; a pairing made before the app was kept says nothing), with a folder
+     * in common. Repointed at another app, its titles have other ids, so it can't.
+     *
+     * "This Couchdog" is the `couchdog.instance` the request names, taken on trust: anyone with the code can name any
+     * instance. That's fine here, as adopting only links what the adopting Couchdog saved itself; the code is the gate.
      */
-    private fun mayAdopt(couchdog: String, key: String, sourceId: String): Boolean =
-        adopts[key] == sourceId ||
-            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == key && it.sourceId == sourceId } } ||
-            state.unpaired.any { it.couchdog == couchdog && it.key == key && it.sourceId == sourceId }
+    private fun mayAdopt(couchdog: String, source: Source, roots: List<String>, sourceId: String): Boolean {
+        fun keeps(app: String?, then: List<String>) = (app == null || source.app == null || app == source.app) && then.any { it in roots }
+        return adopts[source.key] == sourceId ||
+            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == source.key && it.sourceId == sourceId && keeps(it.app, it.roots) } } ||
+            state.unpaired.any { it.couchdog == couchdog && it.key == source.key && it.sourceId == sourceId && keeps(it.app, it.roots) }
+    }
 
-    private fun ended(pairing: Pairing): List<UnpairedSource> = pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId) }
+    private fun ended(pairing: Pairing): List<UnpairedSource> =
+        pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId, it.app, it.roots) }
 
     private fun remember(kept: List<UnpairedSource>, more: List<UnpairedSource>): List<UnpairedSource> = (kept + more).distinct()
 

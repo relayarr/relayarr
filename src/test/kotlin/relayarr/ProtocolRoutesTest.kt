@@ -428,6 +428,31 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `a source pointed at another app since it was unpaired can't take its id back`() = withConnector {
+        val token = pair().token
+        test.client.delete("/couchdog/pair") { bearerAuth(token) }
+        shows.app = "http://192.0.2.20:8989"
+        val adopting = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""
+        refused(pairRaw(request(code(), sources = adopting)), HttpStatusCode.Conflict, "cannot_adopt")
+        // Paired under a new id instead, the old one has nothing more to come back to.
+        pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-3"}]"""))
+        assertEquals(emptyList(), StateStore(dir).load().unpaired.filter { it.key == "shows" })
+    }
+
+    @Test
+    fun `a source repointed while paired, or whose folders all changed, can't adopt its id either`() = withConnector {
+        pair()
+        val adopting = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""
+        shows.roots = listOf("/data/other")
+        refused(pairRaw(request(code(), sources = adopting, roots = """["/data"]""")), HttpStatusCode.Conflict, "cannot_adopt")
+        // A folder added beside the old one is still the same library.
+        shows.roots = listOf("/data/tv", "/data/tv-more")
+        pair(request(code(), sources = adopting, roots = """["/data"]"""))
+        shows.app = "http://192.0.2.20:8989"
+        refused(pairRaw(request(code(), sources = adopting, roots = """["/data"]""")), HttpStatusCode.Conflict, "cannot_adopt")
+    }
+
+    @Test
     fun `a source left out of a pairing again can take its id back later`() = withConnector {
         pair()
         pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""))

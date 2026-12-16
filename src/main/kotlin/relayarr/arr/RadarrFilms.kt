@@ -23,6 +23,7 @@ class RadarrFilms(
 ) : Arr(radarr, paths), Source {
     override val kind = "movie"
     override val name = "Films"
+    override val app: String get() = appAddress
     override val pieces: List<String> = listOfNotNull("downloads".takeIf { downloads != null }) + actions?.pieces.orEmpty()
 
     override suspend fun titles(): List<Title> {

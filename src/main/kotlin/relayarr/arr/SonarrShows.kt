@@ -27,6 +27,7 @@ class SonarrShows(
 ) : Arr(sonarr, paths), Source {
     override val kind = "show"
     override val name = "Shows"
+    override val app: String get() = appAddress
     override val pieces: List<String> = listOfNotNull("downloads".takeIf { downloads != null }) + actions?.pieces.orEmpty()
 
     override suspend fun titles(): List<Title> = coroutineScope {
