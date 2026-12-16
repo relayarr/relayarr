@@ -231,15 +231,19 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 In the compose file's container, a Couchdog on the same machine reaches Relayarr through a published port, so its
 requests come from the container's gateway: forwarding, which says nothing of who sent them. It pairs only at an
 address `RELAYARR_COUCHDOG_ADDRESSES` names, the one it gives when it pairs, exactly as written. Couchdog names itself
-as the container reaches it: by `host.docker.internal`, which `compose.yaml`'s `extra_hosts` gives the container as
-its machine (Couchdog listening there, not only on loopback). With Couchdog on port 8797, in `.env`:
+as the container reaches it, by `host.docker.internal`, never by loopback (`127.0.0.1` or `localhost` in the container
+is the container itself; Relayarr warns of such an entry at start). Docker Desktop and recent Podman give the
+container that name by themselves; elsewhere, uncomment `extra_hosts` in `compose.yaml`, which needs Docker 20.10 or
+later, or Podman 4.7 or later. Couchdog must listen on that address too, not only on loopback. With Couchdog on port
+8797, in `.env`:
 
 ```sh
 RELAYARR_COUCHDOG_ADDRESSES=http://host.docker.internal:8797
 ```
 
 and Couchdog's own address, when it pairs, is `http://host.docker.internal:8797`. A pairing refused for it says the
-address to add.
+address to add. A host firewall that drops traffic from the container's bridge to the host (ufw's default, for one)
+stops the events too: allow Couchdog's port from the bridge.
 
 ## Behind a reverse proxy
 

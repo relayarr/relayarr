@@ -39,6 +39,16 @@ class CouchdogAddresses(
     }.toSet()
 
     /**
+     * What's wrong with the setting, for the log at start (never refusing to start): in a container, a loopback entry
+     * names the container itself, so events sent there go nowhere. (A Couchdog sharing the container's network pairs
+     * over loopback without the setting anyway.)
+     */
+    val warnings: List<String> = if (!forwarding.inContainer) emptyList() else this.allowed.filter { loopback(URI(it).host.removeSurrounding("[", "]")) }.map {
+        "$SETTING names $it, which in Relayarr's container is the container itself: events sent there go nowhere. " +
+            "Name a Couchdog on this same machine by host.docker.internal instead (${it.replaceFirst(Regex("//[^/]*:"), "//host.docker.internal:")})."
+    }
+
+    /**
      * Where the events of a pairing that names [named], from a request that came from [from], go: [named] with the
      * address that was checked in place of its host (as named when that's already an address, or when [allowed] names
      * it). Refused (`bad_request`, saying what was named, where the request came from, and the setting) when [named]
@@ -54,11 +64,17 @@ class CouchdogAddresses(
         val sender = runCatching { canonical(InetAddress.getByName(from.removeSurrounding("[", "]"))) }.getOrNull()
             ?: throw Refusal.badRequest("Relayarr can't tell where this pairing request came from ($from), so it can't send events back there.")
         if (forwarding.forwarded(sender)) {
-            throw Refusal.badRequest(
-                "This pairing request came through forwarding (from ${sender.hostAddress}: a proxy, or the container's gateway), " +
-                    "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address $SETTING names. " +
-                    "If $named is Couchdog's address, add $key to $SETTING.",
-            )
+            val why = "This pairing request came through forwarding (from ${sender.hostAddress}: a proxy, or the container's gateway), " +
+                "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address $SETTING names."
+            // In a container, loopback is the container itself: never the address to add.
+            if (forwarding.inContainer && loopback(host)) {
+                val machine = key.replaceFirst(Regex("//[^/]*:"), "//host.docker.internal:")
+                throw Refusal.badRequest(
+                    "$why $named names Relayarr's container itself, not Couchdog's machine: give Couchdog's address as the container " +
+                        "reaches it, $machine, and add $machine to $SETTING.",
+                )
+            }
+            throw Refusal.badRequest("$why If $named is Couchdog's address, add $key to $SETTING.")
         }
         val literal = literal(host)
         val addresses = literal?.let(::listOf) ?: try {
@@ -102,6 +118,10 @@ class CouchdogAddresses(
             val written = literal(host)?.let(::hostOf) ?: host.lowercase()
             return "$scheme://$written:$port"
         }
+
+        /** Whether [host] is this machine's loopback: `localhost`, or an address in 127.0.0.0/8 or ::1. */
+        fun loopback(host: String): Boolean =
+            host.equals("localhost", ignoreCase = true) || host.lowercase().endsWith(".localhost") || literal(host)?.isLoopbackAddress == true
 
         /** [host] as an address when it's written as one (looking nothing up), else null. */
         private fun literal(host: String): InetAddress? =

@@ -15,7 +15,8 @@ import java.nio.file.Path
  */
 class Forwarding(
     private val mode: Mode = Mode.AUTO,
-    private val inContainer: Boolean = runningInContainer(),
+    /** Whether Relayarr runs in a container. */
+    val inContainer: Boolean = runningInContainer(),
     private val route: Path = Path.of("/proc/net/route"),
     private val route6: Path = Path.of("/proc/net/ipv6_route"),
 ) {

@@ -141,9 +141,11 @@ fun main(args: Array<String>) {
     )
     val tls = bare.httpsPort?.let { Tls(data) }
     lateinit var pairings: Pairings
+    val couchdogAddresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses, forwarding = relayarr.pairing.Forwarding(bare.behindForwarding))
+    couchdogAddresses.warnings.forEach { log.warn(it) }
     pairings = Pairings(
         StateStore(data), { runtime.core.sources }, bare.adopts, certificateCheck = tls?.check,
-        addresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses, forwarding = relayarr.pairing.Forwarding(bare.behindForwarding)),
+        addresses = couchdogAddresses,
     )
     // Events (spec §7): each stream's log, sent as it's written, and what's missed caught up from the apps' history.
     val eventsFolder = data.resolve("events")

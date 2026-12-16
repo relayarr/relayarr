@@ -60,9 +60,12 @@ services:
       RELAYARR_ADOPTS: ${RELAYARR_ADOPTS:-}
       # Couchdog addresses a pairing may name besides where it came from, each a whole scheme, host and port. A
       # Couchdog on this machine reaches Relayarr through a published port, so its requests come from the container's
-      # gateway (forwarding): it pairs only at an address named here, exactly as it gives it when it pairs. By the
-      # name extra_hosts gives this machine below, with Couchdog on port 8797 (README, "A Couchdog on the same machine"):
+      # gateway (forwarding): it pairs only at an address named here, exactly as it gives it when it pairs, never a
+      # loopback one (in here that's the container itself). By the name host.docker.internal for this machine, with
+      # Couchdog on port 8797 (README, "A Couchdog on the same machine"), set in .env:
       #   RELAYARR_COUCHDOG_ADDRESSES=http://host.docker.internal:8797
+      # and, where the container doesn't know that name by itself, uncomment extra_hosts below (it needs Docker
+      # 20.10 or later, or Podman 4.7 or later).
       RELAYARR_COUCHDOG_ADDRESSES: ${RELAYARR_COUCHDOG_ADDRESSES:-}
       # on behind a reverse proxy, off for no forwarding; unset, a request from the container's gateway is forwarded.
       RELAYARR_BEHIND_FORWARDING: ${RELAYARR_BEHIND_FORWARDING:-}
@@ -73,9 +76,10 @@ services:
       RELAYARR_HTTPS: ${RELAYARR_HTTPS:-on}
       RELAYARR_HTTPS_PORT: ${RELAYARR_HTTPS_PORT:-8790}
       RELAYARR_PUBLISH_HTTPS: ${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}
-    # This machine, by name, for Relayarr to send a Couchdog on it its events (RELAYARR_COUCHDOG_ADDRESSES).
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # This machine as host.docker.internal, for a Couchdog on it (RELAYARR_COUCHDOG_ADDRESSES above): Docker 20.10 or
+    # later, or Podman 4.7 or later.
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     volumes:
       - relayarr-data:/relayarr
       - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data

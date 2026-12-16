@@ -165,4 +165,33 @@ class CouchdogAddressesTest {
         val e = assertFailsWith<IllegalArgumentException> { Config(mapOf("RELAYARR_BEHIND_FORWARDING" to "sometimes")) }
         assertTrue("RELAYARR_BEHIND_FORWARDING" in e.message!!, e.message)
     }
+
+    @Test
+    fun `in a container, a forwarded pairing naming loopback is told to name the machine by host_docker_internal, never to add loopback`() = runBlocking<Unit> {
+        val (route, route6) = routes()
+        val auto = Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6)
+        for ((named, machine) in listOf(
+            "http://127.0.0.1:8787" to "http://host.docker.internal:8787",
+            "http://localhost:8787" to "http://host.docker.internal:8787",
+            "https://[::1]:8788" to "https://host.docker.internal:8788",
+        )) {
+            val said = refused { addresses(forwarding = auto).check(named, "192.0.2.1") }.said!!
+            assertTrue("add $machine to RELAYARR_COUCHDOG_ADDRESSES" in said, said)
+            assertTrue("add $named" !in said && "add http://127.0.0.1" !in said && "add http://localhost" !in said, said)
+        }
+        // Behind a reverse proxy outside a container, loopback is the machine itself, and may be added.
+        val said = refused { addresses(forwarding = Forwarding(Forwarding.Mode.ON, inContainer = false)).check("http://127.0.0.1:8787", "127.0.0.1") }.said!!
+        assertTrue("add http://127.0.0.1:8787 to RELAYARR_COUCHDOG_ADDRESSES" in said, said)
+    }
+
+    @Test
+    fun `in a container, a loopback address in the setting is warned of at start, and still taken`() = runBlocking<Unit> {
+        val setting = listOf("http://127.0.0.1:8787", "http://localhost:8788", "http://[::1]:8789", "http://127.0.0.2:8790", "http://192.0.2.4:8797")
+        val inContainer = CouchdogAddresses(setting, forwarding = Forwarding(Forwarding.Mode.AUTO, inContainer = true))
+        assertEquals(4, inContainer.warnings.size, inContainer.warnings.joinToString(" | "))
+        assertTrue(inContainer.warnings.all { "container itself" in it && "host.docker.internal" in it })
+        assertTrue("(http://host.docker.internal:8787)" in inContainer.warnings.first(), inContainer.warnings.first())
+        assertEquals("http://127.0.0.1:8787", inContainer.check("http://127.0.0.1:8787", "192.0.2.1"), "a warning, never a refusal")
+        assertEquals(emptyList(), CouchdogAddresses(setting, forwarding = Forwarding(Forwarding.Mode.AUTO, inContainer = false)).warnings)
+    }
 }
