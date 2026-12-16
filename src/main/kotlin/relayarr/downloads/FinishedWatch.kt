@@ -16,7 +16,8 @@ import kotlin.time.Duration.Companion.seconds
  * What Couchdog's `/hooks/sabnzbd` did, now Relayarr's own business: SABnzbd's history watched ([every]), and when a
  * job finishes (done or failed), Sonarr and Radarr told to look at their finished downloads at once
  * (`RefreshMonitoredDownloads`). They look by themselves only once a minute, so an import comes in seconds rather than
- * up to a minute. Its first look only notes what's there.
+ * up to a minute. Its first look only notes what's there. It's given only the apps Relayarr may act on
+ * (`Runtime.toldOfFinished`): in plan mode, none, and it isn't run.
  */
 class FinishedWatch(
     private val sabnzbd: ApiClient,

@@ -156,6 +156,22 @@ class SetupTest {
     }
 
     @Test
+    fun `SABnzbd's finished jobs are told only to apps Relayarr may act on, none in plan or off`() {
+        val http = HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) })
+        val sonarr = ApiClient(http, "Sonarr", "http://sonarr:8989", "k")
+        val radarr = ApiClient(http, "Radarr", "http://radarr:7878", "k")
+        val none: (relayarr.apps.OwnApp) -> Boolean = { false }
+        for (mode in listOf(relayarr.setup.SetupMode.PLAN, relayarr.setup.SetupMode.OFF)) {
+            assertEquals(emptyList(), Runtime.toldOfFinished(mode, none, sonarr, radarr), "$mode: no command either")
+        }
+        assertEquals(listOf(sonarr, radarr), Runtime.toldOfFinished(relayarr.setup.SetupMode.ADOPT, none, sonarr, radarr), "adopt: the household chose to let it act")
+        assertEquals(listOf(sonarr, radarr), Runtime.toldOfFinished(relayarr.setup.SetupMode.OWN, none, sonarr, radarr))
+        // Its own Sonarr beside the household's Radarr, in plan: only its own is told.
+        assertEquals(listOf(sonarr), Runtime.toldOfFinished(relayarr.setup.SetupMode.PLAN, { it == relayarr.apps.OwnApp.SONARR }, sonarr, radarr))
+        assertEquals(listOf(false, true, true, false), listOf(relayarr.setup.SetupMode.PLAN, relayarr.setup.SetupMode.ADOPT, relayarr.setup.SetupMode.OWN, relayarr.setup.SetupMode.OFF).map { it.acts })
+    }
+
+    @Test
     fun `Relayarr's own Sonarr is set to the recipe, and a second start changes nothing`() = runTest {
         val app = freshSonarr()
         val secrets = Secrets()

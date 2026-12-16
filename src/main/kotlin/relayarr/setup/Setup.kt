@@ -35,6 +35,12 @@ enum class SetupMode {
     /** Whether the recipe's values win over what's set (else only what's missing is added, beside theirs). */
     val owns: Boolean get() = this == OWN
 
+    /**
+     * Whether Relayarr may act on the apps at all: its own, or the household's once they've chosen to let it ([ADOPT]).
+     * In [PLAN] and [OFF] it only reads them: no setting, and no command either.
+     */
+    val acts: Boolean get() = this == OWN || this == ADOPT
+
     companion object {
         fun parse(text: String?): SetupMode = text?.takeIf { it.isNotBlank() }?.let { value ->
             entries.firstOrNull { it.name.equals(value.trim(), ignoreCase = true) }

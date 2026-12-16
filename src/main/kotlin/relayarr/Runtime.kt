@@ -145,12 +145,21 @@ class Runtime(
             events,
             eventsFolder,
         )
-        val watch = config.sabnzbd?.let { FinishedWatch(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, listOfNotNull(sonarr, radarr)) }
+        // Told only to the apps Relayarr may act on: in plan (and off) it sends them nothing, a command included.
+        val told = toldOfFinished(config.setup, own::runs, sonarr, radarr)
+        val watch = config.sabnzbd?.takeIf { told.isNotEmpty() }?.let { FinishedWatch(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, told) }
         return Core(config, sonarr, radarr, sources, setup, catchUp, events, stillMissing(config, own), watch)
     }
 
     companion object {
         private val log = LoggerFactory.getLogger("relayarr")
+
+        /**
+         * The apps SABnzbd's finished jobs are told to ([FinishedWatch], a `RefreshMonitoredDownloads` command): those
+         * Relayarr may act on, its own ([runs]) or the household's once [setup] lets it ([SetupMode.acts]); none in plan.
+         */
+        internal fun toldOfFinished(setup: relayarr.setup.SetupMode, runs: (OwnApp) -> Boolean, sonarr: ApiClient?, radarr: ApiClient?): List<ApiClient> =
+            listOfNotNull(sonarr?.takeIf { runs(OwnApp.SONARR) || setup.acts }, radarr?.takeIf { runs(OwnApp.RADARR) || setup.acts })
 
         /** The household's own apps in [env], beside the ones Relayarr runs ([run]). */
         fun householdOf(env: Map<String, String>, run: Set<OwnApp>): Set<OwnApp> =
