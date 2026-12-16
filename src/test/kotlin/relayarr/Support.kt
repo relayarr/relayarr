@@ -21,7 +21,8 @@ import kotlin.test.fail
 
 /**
  * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at `3d35fab`,
- * their `$id`s since at its `couchdog-tv` address, couchdog-source-protocol#14), formats checked too: every answer the tests read is checked against its schema.
+ * their `$id`s since at its `couchdog-tv` address, couchdog-tv/couchdog-source-protocol#14), formats checked too:
+ * every answer the tests read is checked against its schema.
  */
 object Schemas {
     private const val BASE = "https://github.com/couchdog-tv/couchdog-source-protocol/schemas/v1/"
