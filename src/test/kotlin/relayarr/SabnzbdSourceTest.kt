@@ -208,8 +208,11 @@ class SabnzbdSourceTest {
         val off = mutableListOf<io.ktor.client.request.HttpRequestData>()
         releases("0.1.0", HttpStatusCode.OK, on = false, asked = off).also { it.look(); assertNull(it.newer) }
         assertTrue(off.isEmpty())
-        assertEquals("0.1.0", ReleaseCheck.thisVersion, "its own version, from its build")
-        assertEquals(0, ReleaseCheck.thisCode, "a build that isn't a release's: code 0, older than any release")
+        // What this build is (build.gradle.kts passes it): 0.1.0 and code 0, older than any release, unless it's a
+        // release's build (-Prelayarr.code=<n>), 0.1.<n>.
+        assertEquals(System.getProperty("relayarr.version"), ReleaseCheck.thisVersion, "its own version, from its build")
+        assertEquals(System.getProperty("relayarr.code").toInt(), ReleaseCheck.thisCode, "its own code, from its build")
+        if (System.getProperty("relayarr.code") == "0") assertEquals("0.1.0", ReleaseCheck.thisVersion, "a build that isn't a release's: 0.1.0, older than any release")
         // Another setting changed: nothing asked. Turned on: it looks at once.
         var on = false
         val changes = mutableListOf<io.ktor.client.request.HttpRequestData>()

@@ -1,75 +1,184 @@
 name: release
 
 # A release of Relayarr, run by hand from main: version 0.1.<code>, where the code is the count of main's commits (it
-# only grows). It publishes the app bundle the launcher runs (build/relayarr-<version>.tar.gz: bundle.info first, then
-# relayarr.jar), signed with Relayarr's update key, and relayarr.json, the update list Relayarr reads from its latest
-# release (src/main/kotlin/relayarr/update/UpdateList.kt). The same bundle updates the image and Windows' installs, each
-# against its own runtime (minRuntime, minWindowsRuntime). The key's private half is a secret of the `release`
+# only grows). It publishes the app bundle the launcher runs (relayarr-<version>.tar.gz: bundle.info first, then
+# relayarr.jar), signed with Relayarr's update key, relayarr.json, the update list Relayarr reads from its latest
+# release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
+# and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime). The same
+# bundle updates the image and Windows' installs, each against its own runtime (minRuntime, minWindowsRuntime), and
+# Setup carries that bundle's own jar and bundle.info, built once. The key's private half is a secret of the `release`
 # environment alone, which only main may use; its public half is launcher/update-key.pem, in the image and in Setup.
+#
+# The jobs that build can only read; the one that can write checks out only launcher/ and builds nothing: it signs what
+# they made and publishes it. Run on any other branch, only the build and Setup run, to try them: nothing is signed or
+# published. Actions are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    if: github.ref == 'refs/heads/main'
+  # The tests, the bundle, and the launcher Setup installs (relaunch's jar, checked against launcher/relaunch.SHA256SUMS).
+  build:
     runs-on: ubuntu-latest
-    environment: release
+    timeout-minutes: 30
+    outputs:
+      code: ${{ steps.version.outputs.code }}
+      name: ${{ steps.version.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
       - name: Its version
         id: version
         run: |
           code=$(git rev-list --count HEAD)
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=0.1.$code" >> "$GITHUB_OUTPUT"
-      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt);
-      # it fails while the Windows runtime is raised and no job here builds the Windows Setup (#1).
-      - run: ./gradlew test bundle checkWindowsRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
-      - name: Sign the bundle and write its list entry
+      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt).
+      - run: ./gradlew test bundle relaunchJar checkWindowsRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
+      - name: The bundle starts with bundle.info and holds the jar Setup gets
         env:
-          UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}
-          CODE: ${{ steps.version.outputs.code }}
           VERSION: ${{ steps.version.outputs.name }}
         run: |
           set -eu
           bundle="build/relayarr-$VERSION.tar.gz"
           # bundle.info must come first, so it's read without unpacking the rest.
           [ "$(tar -tzf "$bundle" | head -n 1)" = bundle.info ]
-          tar -tzf "$bundle" | grep -qx relayarr.jar
+          tar -xzOf "$bundle" relayarr.jar | cmp - build/libs/relayarr.jar
+          tar -xzOf "$bundle" bundle.info | cmp - build/bundle-info/bundle.info
+          mkdir out
+          cp "$bundle" build/libs/relayarr.jar build/bundle-info/bundle.info build/relaunch/relaunch.jar out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Setup, built on Windows from the build job's jar, bundle.info and launcher (build-installer.ps1): Relayarr's own
+  # Java runtime made with jlink from Temurin of windows/runtime.txt's Java, WinSW, the launcher and the update key.
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: built
+      - name: The runtime's Java
+        id: runtime
+        shell: bash
+        run: |
+          java=$(sed -n 's/^java=//p' windows/runtime.txt)
+          [ -n "$java" ]
+          echo "java=$java" >> "$GITHUB_OUTPUT"
+      # jlink makes Setup's runtime from it: build-installer.ps1 refuses any JDK but Temurin of runtime.txt's Java.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.runtime.outputs.java }}
+      # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw "Inno Setup's sha256 is $hash" }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          if (-not (Test-Path "$env:RUNNER_TEMP\InnoSetup\ISCC.exe")) { throw 'Inno Setup installed no ISCC.exe' }
+      - name: Build Setup
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: >-
+          windows/build-installer.ps1 -Version $env:VERSION
+          -Jar built/relayarr.jar -BundleInfo built/bundle.info -Launcher built/relaunch.jar -OutDir out
+          -Jdk $env:JAVA_HOME -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - name: Setup and its sha256 agree
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: cd out && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            out/Relayarr-Setup-${{ needs.build.outputs.name }}.exe
+            out/Relayarr-Setup-${{ needs.build.outputs.name }}.exe.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    needs: [build, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write # create the release
+    steps:
+      # Only the key the image and Setup trust, to check the signature against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: launcher
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: windows
+      - name: Sign the bundle and write its list entry
+        env:
+          UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}
+          CODE: ${{ needs.build.outputs.code }}
+          VERSION: ${{ needs.build.outputs.name }}
+        run: |
+          set -eu
+          bundle="build/relayarr-$VERSION.tar.gz"
+          (cd windows && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256")
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$UPDATE_KEY" > "$key"
-          openssl dgst -sha256 -sign "$key" -out build/bundle.sig.bin "$bundle"
+          openssl dgst -sha256 -sign "$key" -out bundle.sig.bin "$bundle"
           # Signed with the key the image trusts, or not released at all.
-          openssl dgst -sha256 -verify launcher/update-key.pem -signature build/bundle.sig.bin "$bundle"
-          signature=$(base64 -w0 build/bundle.sig.bin)
+          openssl dgst -sha256 -verify launcher/update-key.pem -signature bundle.sig.bin "$bundle"
+          signature=$(base64 -w0 bundle.sig.bin)
           size=$(stat -c %s "$bundle")
           sha=$(sha256sum "$bundle" | cut -d' ' -f1)
-          min=$(sed -n 's/^minRuntime=//p' build/bundle-info/bundle.info)
-          windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle-info/bundle.info)
+          min=$(sed -n 's/^minRuntime=//p' build/bundle.info)
+          windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle.info)
           path="/${GITHUB_REPOSITORY}/releases/download/v$VERSION/relayarr-$VERSION.tar.gz"
           printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s}}\n' \
-            "$CODE" "$VERSION" "$path" "$size" "$sha" "$signature" "$min" "$windows" > build/relayarr.json
-          cat build/relayarr.json
+            "$CODE" "$VERSION" "$path" "$size" "$sha" "$signature" "$min" "$windows" > relayarr.json
+          cat relayarr.json
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.name }}
+          VERSION: ${{ needs.build.outputs.name }}
         run: |
-          gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" build/relayarr.json \
-            --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes
+          gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" relayarr.json \
+            "windows/Relayarr-Setup-$VERSION.exe" "windows/Relayarr-Setup-$VERSION.exe.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes
