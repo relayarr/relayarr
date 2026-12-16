@@ -33,7 +33,7 @@ ul { padding-left: 1.2rem; }
 </style></head><body>
 <h1>Relayarr</h1>
 <p>To add it to Couchdog, enter this code there with this connector's address.</p>
-<p><span class=code>${code.take(HALF)} ${code.drop(HALF)}</span><br><span class=quiet>For about $minutes more minutes, then a new one shows.</span></p>
+<p><span class=code>${code.take(HALF)} ${code.drop(HALF)}</span><br><span class=quiet>It changes every 10 minutes: this one's good for about $minutes more.</span></p>
 $check
 <h2>Sources</h2><ul>$sources</ul>
 <p class=quiet>$paired</p>

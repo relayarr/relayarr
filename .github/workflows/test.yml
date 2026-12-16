@@ -28,3 +28,41 @@ jobs:
           cp .env.example .env
           sed -i 's/_KEY=$/_KEY=0123456789abcdef0123456789abcdef/' .env
           docker compose config --quiet
+
+  # The protocol's conformance kit, at the revision Relayarr is written to (its schemas in src/test/resources/protocol are
+  # the same tag's), against Relayarr's protocol over sources kept in memory (./gradlew kitTarget).
+  conformance:
+    runs-on: ubuntu-latest
+    env:
+      PROTOCOL_REF: v1.r5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: couchdog-tv/couchdog-source-protocol
+          ref: ${{ env.PROTOCOL_REF }}
+          path: protocol
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the kit
+        run: cd protocol/kit && ./gradlew shadowJar
+      - name: Start Relayarr's protocol, and read the code it shows
+        run: |
+          ./gradlew testClasses
+          ./gradlew -q kitTarget --args=8789 > target.log 2>&1 &
+          for _ in $(seq 1 120); do grep -q '^Pairing code: ' target.log && curl -sf http://localhost:8789/couchdog/source > /dev/null && break; sleep 1; done
+          code=$(sed -n 's/^Pairing code: \([0-9]\{6\}\)$/\1/p' target.log | head -n 1)
+          [ -n "$code" ] || { cat target.log; exit 1; }
+          echo "CODE=$code" >> "$GITHUB_ENV"
+      - name: Run the kit
+        run: java -jar protocol/kit/build/libs/couchdog-conformance.jar --address http://localhost:8789 --code "$CODE" --ci --json report.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report
+          path: |
+            report.json
+            target.log

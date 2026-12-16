@@ -58,6 +58,7 @@ services:
       RELAYARR_HOOKS_URL: ${RELAYARR_HOOKS_URL:-}
       RELAYARR_PATHS: ${RELAYARR_PATHS:-}
       RELAYARR_ADOPTS: ${RELAYARR_ADOPTS:-}
+      RELAYARR_COUCHDOG_ADDRESSES: ${RELAYARR_COUCHDOG_ADDRESSES:-}
       # HTTPS for Couchdog: on (RELAYARR_HTTPS=off for none), on RELAYARR_HTTPS_PORT (8790), published on this machine
       # on the same port unless RELAYARR_PUBLISH_HTTPS says otherwise: one setting names the port both sides.
       # Where the page is published, for Relayarr to say (and to warn when it isn't its own port).

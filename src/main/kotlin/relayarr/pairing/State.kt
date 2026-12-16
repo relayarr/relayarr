@@ -19,7 +19,8 @@ import java.util.UUID
 data class State(val instance: String, val pairings: List<Pairing> = emptyList(), val hookSecret: String? = null)
 
 /**
- * One Couchdog paired with ([couchdog]: its instance), at [address], pinned to its [certificate] (SHA-256, hex) when
+ * One Couchdog paired with ([couchdog]: its instance), at [address], its events sent to [sendTo]: the address checked
+ * at pairing (spec §5, revision 5); absent for a pairing made before, which keeps its [address]. Pinned to its [certificate] (SHA-256, hex) when
  * https. Couchdog calls with a token whose SHA-256 is [tokenHash] (the token itself isn't kept); the connector sends
  * events with [eventsToken]. Its paths are in [space].
  */
@@ -27,13 +28,17 @@ data class State(val instance: String, val pairings: List<Pairing> = emptyList()
 data class Pairing(
     val couchdog: String,
     val address: String,
+    val sendTo: String? = null,
     val certificate: String? = null,
     val tokenHash: String,
     val eventsToken: String,
     val pairedAt: String,
     val space: PathSpace,
     val sources: List<PairedSource>,
-)
+) {
+    /** Where its events go. */
+    val eventsAddress: String get() = sendTo ?: address
+}
 
 /** A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream] and the [roots] it answered with. */
 @Serializable

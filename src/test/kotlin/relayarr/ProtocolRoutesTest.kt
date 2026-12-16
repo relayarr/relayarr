@@ -51,7 +51,7 @@ class ProtocolRoutesTest {
         testApplication {
             val clock = TestClock()
             val sources = listOf(shows, films)
-            val pairings = Pairings(StateStore(dir), sources, adopts, clock)
+            val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = TestAddresses)
             val connector = Connector(pairings, sources, clock = clock, needsSetup = needsSetup)
             application { connector(connector) }
             Setup(this, connector, clock, dir).block()
@@ -272,6 +272,38 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `a Couchdog address on another host than the request came from is refused, neither using the code nor counting against it`() = withConnector {
+        val code = code()
+        // More times than wrong codes may come before a new one: none of them counts.
+        repeat(6) {
+            val response = pairRaw(request(code, address = "http://192.0.2.1:8787"))
+            refused(response, HttpStatusCode.BadRequest, "bad_request")
+            val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
+            assertTrue("http://192.0.2.1:8787" in said && "RELAYARR_COUCHDOG_ADDRESSES" in said, said)
+        }
+        assertEquals(code, code())
+        assertTrue(connector.pairings.pairings.isEmpty())
+        pair(request(code))
+        // Its events go to the address that was checked: the name, looked up once at pairing, as this machine.
+        val paired = connector.pairings.pairings.single()
+        assertEquals("http://couchdog:8787", paired.address)
+        assertEquals("http://127.0.0.1:8787", paired.sendTo)
+    }
+
+    @Test
+    fun `the handshake says where the pairing code is`() = withConnector {
+        val text = test.client.get("/couchdog/source").bodyAsText()
+        Schemas.check("handshake.json", text)
+        val handshake = Json.parseToJsonElement(text).jsonObject
+        assertEquals(5, handshake["revision"]!!.jsonPrimitive.int)
+        val pairing = handshake["pairing"]!!.jsonObject
+        assertEquals("/", pairing["page"]!!.jsonPrimitive.content)
+        assertNull(pairing["port"])
+        assertNull(pairing["tls"])
+        assertEquals(HttpStatusCode.OK, test.client.get(pairing["page"]!!.jsonPrimitive.content).status)
+    }
+
+    @Test
     fun `whatever isn't the protocol's is not_found, in JSON`() = withConnector {
         val response = test.client.get("/couchdog/v2/sources/shows/titles")
         refused(response, HttpStatusCode.NotFound, "not_found")
@@ -412,6 +444,7 @@ class ProtocolRoutesTest {
         // How many Couchdogs, never which.
         assertTrue("Paired with one Couchdog." in page)
         assertTrue("couchdog:8787" !in page && "shows-2" !in page)
+        assertTrue("It changes every 10 minutes" in page)
         assertNull(connector.certificateCheck)
     }
 }

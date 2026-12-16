@@ -948,14 +948,14 @@ class SelfUpdateTest {
     fun `Couchdog reads and asks for the update with its token from pairing, and is refused without one`() = testApplication {
         val dir = Files.createTempDirectory("relayarr")
         val sources = listOf(FakeSource())
-        val pairings = Pairings(StateStore(dir), sources, emptyMap(), TestClock())
+        val pairings = Pairings(StateStore(dir), sources, emptyMap(), TestClock(), addresses = TestAddresses)
         val exits = Exits()
         val updates = updates(published(), exits = exits)
         application { connector(Connector(pairings, sources, selfUpdate = updates)) }
         val handshake = client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", handshake)
         assertEquals("updates_itself", Json.parseToJsonElement(handshake).jsonObject["update"]!!.jsonPrimitive.content)
-        assertEquals("4", Json.parseToJsonElement(handshake).jsonObject["revision"]!!.jsonPrimitive.content)
+        assertEquals("5", Json.parseToJsonElement(handshake).jsonObject["revision"]!!.jsonPrimitive.content)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/couchdog/v1/update").status)
         assertEquals(HttpStatusCode.Unauthorized, client.post("/couchdog/v1/update").status)
         assertEquals(HttpStatusCode.Unauthorized, client.post("/couchdog/v1/update") { bearerAuth("not-a-token") }.status)
@@ -984,7 +984,7 @@ class SelfUpdateTest {
     @Test
     fun `without the launcher, it reports its version and answers 409 when asked`() = testApplication {
         val sources = listOf(FakeSource())
-        val pairings = Pairings(StateStore(Files.createTempDirectory("relayarr")), sources, emptyMap(), TestClock())
+        val pairings = Pairings(StateStore(Files.createTempDirectory("relayarr")), sources, emptyMap(), TestClock(), addresses = TestAddresses)
         val release = published()
         application { connector(Connector(pairings, sources, selfUpdate = updates(release, launcher = null))) }
         val handshake = client.get("/couchdog/source").bodyAsText()

@@ -20,9 +20,9 @@ import java.time.ZoneOffset
 import kotlin.test.fail
 
 /**
- * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at `3d35fab`,
- * their `$id`s since at its `couchdog-tv` address, couchdog-tv/couchdog-source-protocol#14), formats checked too:
- * every answer the tests read is checked against its schema.
+ * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at its tag
+ * `v1.r5`, their `$id`s since at its `couchdog-tv` address, couchdog-tv/couchdog-source-protocol#14), formats checked
+ * too: every answer the tests read is checked against its schema.
  */
 object Schemas {
     private const val BASE = "https://github.com/couchdog-tv/couchdog-source-protocol/schemas/v1/"
@@ -40,6 +40,17 @@ object Schemas {
     fun isValid(ref: String, json: String): Boolean =
         factory.getSchema(SchemaLocation.of(BASE + ref), config).validate(json, InputFormat.JSON).isEmpty()
 }
+
+/**
+ * Where tests' Couchdogs are (spec §5's check of a pairing's address): the names the tests' requests give (`couchdog`,
+ * `couchdog.lan`, `couchdog.invalid`) are this machine, as a test's requests come from; any other name is unknown.
+ */
+val TestAddresses = relayarr.pairing.CouchdogAddresses(
+    resolve = { name ->
+        if (name in setOf("couchdog", "couchdog.lan", "couchdog.invalid")) listOf(java.net.InetAddress.getByName("127.0.0.1"))
+        else throw java.net.UnknownHostException(name)
+    },
+)
 
 /** A clock the test moves. */
 class TestClock(var now: Instant = Instant.parse("2026-12-14T12:00:00Z")) : Clock() {

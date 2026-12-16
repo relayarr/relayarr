@@ -61,7 +61,8 @@ Then, in the browser:
    to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or keys, so you give
    those again).
 4. **Connect.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's in
-   the log too (`docker compose logs relayarr`).
+   the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
+   `/connect`), so Couchdog can link to it while you pair.
 
 A saved key or password is never shown again, and is kept, when its box is left blank, only for the address it was
 saved with: change an app's or indexer's address (or the provider's server) and give its key again.
@@ -219,6 +220,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it. mDNS advertises each port with its `tls=`. |
 | `RELAYARR_PATHS` | Where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's). Pairing checks every root folder is one of Couchdog's. |
 | `RELAYARR_ADOPTS` | `shows=sonarr,films=radarr`: Couchdog ids its sources may take over when pairing, for a Couchdog that already used these same apps by those ids. |
+| `RELAYARR_COUCHDOG_ADDRESSES` | Other Couchdog addresses a pairing may name, separated by commas: `http://192.0.2.10:8797,https://couchdog.example.com:8798`. None by default. Relayarr sends a pairing's events only back to the Couchdog that paired: the address a pairing names must be where its request came from (or a name that resolves to it, looked up once, its events then sent to that address), and a request from Relayarr's own machine may name any of the machine's addresses. Where address translation hides that (a Couchdog reaching Relayarr through a reverse proxy, a rootless container's port forwarding, or a container's published port it names by another address), name Couchdog's address here: each a whole scheme, host and port (the port, when left out, is the scheme's own), never a host on any port. A pairing refused for it says what it named, where it came from, and this setting; it doesn't use the code up. Read at start. |
 | `RELAYARR_HOOKS_URL` | Where your own Sonarr's and Radarr's webhooks reach it (its own reach it in its container). Beside apps Relayarr runs, it's `http://<RELAYARR_ADDRESS>:8789/hooks` by default; with only your own apps and no setting, it follows only their history, a minute behind. |
 | `RELAYARR_DATA` | Where it keeps its state (`/relayarr` in its image): its instance id, its pairings, its certificate, each stream's events, and the apps it runs, each with its own data. |
 | `RELAYARR_MEDIA` | The library as it's mounted for it (`/data`, where the apps see it too). |
@@ -242,8 +244,9 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 
 ## What it does so far
 
-- The handshake (`GET /couchdog/source`), pairing (`POST` and `DELETE /couchdog/pair`: codes in its log and on its
-  page, tokens, the certificate's check over https) and every core read: titles a page at a time, a title, titles by
+- The handshake (`GET /couchdog/source`, revision 5 of the protocol, naming its pairing page), pairing (`POST` and
+  `DELETE /couchdog/pair`: codes in its log and on its page, tokens, the certificate's check over https, events only
+  back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
   coming, its health.
 - Setting the apps up from outside on every start, its own or the household's (above).
@@ -272,6 +275,14 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 ./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
 windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
 windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, a % in a path)
+```
+
+The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r5`'s. Its conformance kit (the
+[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at the same tag) runs in CI
+against `./gradlew kitTarget --args=8789`: Relayarr's protocol over two sources kept in memory, which prints its code:
+
+```sh
+java -jar couchdog-conformance.jar --address http://localhost:8789 --code <the code it printed>
 ```
 
 `RELAYARR_LIVE_URL=http://host:8789 ./gradlew test --tests '*LiveCheckTest*'` pairs with a running connector as

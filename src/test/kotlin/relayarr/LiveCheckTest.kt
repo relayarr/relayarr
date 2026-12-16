@@ -57,7 +57,10 @@ class LiveCheckTest {
             client = pinnedClient(der)
             base = https
         }
-        val request = """{"code":"$code","couchdog":{"instance":"live-check","address":"http://couchdog.invalid:8787"},
+        // From revision 5 a pairing names where it comes from (spec §5): this machine's address on the way to the connector.
+        val here = java.net.DatagramSocket().use { it.connect(java.net.InetAddress.getByName(URI(base).host), 9); it.localAddress }
+            .let { if (it is java.net.Inet6Address) "[${it.hostAddress}]" else it.hostAddress }
+        val request = """{"code":"$code","couchdog":{"instance":"live-check","address":"http://$here:8787"},
             |"eventsToken":"${"e".repeat(40)}","sources":[${keys.joinToString { """{"key":"$it","sourceId":"live-$it"}""" }}],
             |"space":{"kind":"library","roots":["/data"]}}""".trimMargin()
         val answer = client.post("$base/couchdog/pair") {

@@ -43,6 +43,10 @@
    "setup": []
   }
  ],
- "revision": 4,
- "update": "updates_itself"
+ "revision": 5,
+ "update": "updates_itself",
+ "pairing": {
+  "page": "/",
+  "said": "Open Example connector's page and enter the code it shows."
+ }
 }

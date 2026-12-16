@@ -1,0 +1,1 @@
+{"$schema":"handshake.json","protocol":[1],"revision":5,"instance":"i","name":"n","sources":[{"key":"shows","kind":"show","name":"Shows","speed":"later","gives":"library_file"}],"pairing":{"page":"//elsewhere.example/pair","said":"Open its page."}}

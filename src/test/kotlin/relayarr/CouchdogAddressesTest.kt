@@ -1,0 +1,112 @@
+package relayarr
+
+import kotlinx.coroutines.runBlocking
+import relayarr.pairing.CouchdogAddresses
+import relayarr.protocol.Refusal
+import java.net.InetAddress
+import java.net.UnknownHostException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * Events go back only to the Couchdog that paired (spec §5, revision 5): the address a pairing names is where its
+ * request came from, or a name that resolves to it, or one the setting allows whole. Documentation's addresses only:
+ * this machine is 198.51.100.7, the household's network 192.0.2.0/24.
+ */
+class CouchdogAddressesTest {
+    private val names = mutableMapOf(
+        "couchdog.example.com" to listOf("192.0.2.5"),
+        "both.example.com" to listOf("192.0.2.9", "192.0.2.5"),
+        "here.example.com" to listOf("198.51.100.7"),
+    )
+    private var lookups = 0
+
+    private fun addresses(allowed: List<String> = emptyList()) = CouchdogAddresses(
+        allowed,
+        resolve = { name ->
+            lookups++
+            names[name]?.map { InetAddress.getByName(it) } ?: throw UnknownHostException(name)
+        },
+        own = { listOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1"), InetAddress.getByName("198.51.100.7")) },
+    )
+
+    private fun refused(block: suspend () -> Unit): Refusal {
+        val refusal = assertFailsWith<Refusal> { runBlocking { block() } }
+        assertEquals("bad_request", refusal.error)
+        assertEquals(400, refusal.status.value)
+        return refusal
+    }
+
+    @Test
+    fun `the address the request came from is taken as it is`() = runBlocking<Unit> {
+        assertEquals("http://192.0.2.5:8797", addresses().check("http://192.0.2.5:8797", "192.0.2.5"))
+        assertEquals("https://[2001:db8::5]:8797", addresses().check("https://[2001:db8::5]:8797", "2001:db8:0:0:0:0:0:5"))
+        assertEquals(0, lookups, "an address is never looked up")
+    }
+
+    @Test
+    fun `a name that resolves to where the request came from sends events to that address, never to the name again`() = runBlocking<Unit> {
+        val checker = addresses()
+        assertEquals("http://192.0.2.5:8797", checker.check("http://couchdog.example.com:8797", "192.0.2.5"))
+        // Of a name's several addresses, the one the request came from.
+        assertEquals("http://192.0.2.5:8797/base", checker.check("http://both.example.com:8797/base", "192.0.2.5"))
+        assertEquals(2, lookups, "looked up once each, at pairing")
+    }
+
+    @Test
+    fun `an address on another host is refused, saying what was named, where the request came from, and the setting`() {
+        val elsewhere = refused { addresses().check("http://192.0.2.1:8797", "192.0.2.5") }
+        assertTrue("http://192.0.2.1:8797" in elsewhere.said!!, elsewhere.said)
+        assertTrue("came from 192.0.2.5" in elsewhere.said!!, elsewhere.said)
+        assertTrue("add http://192.0.2.1:8797 to RELAYARR_COUCHDOG_ADDRESSES" in elsewhere.said!!, elsewhere.said)
+        val name = refused { addresses().check("http://couchdog.example.com:8797", "192.0.2.6") }
+        assertTrue("couchdog.example.com (192.0.2.5)" in name.said!!, name.said)
+        val unknown = refused { addresses().check("http://nowhere.example.com:8797", "192.0.2.5") }
+        assertTrue("can't be looked up" in unknown.said!! && "RELAYARR_COUCHDOG_ADDRESSES" in unknown.said!!, unknown.said)
+    }
+
+    @Test
+    fun `an IPv4-mapped IPv6 address is its IPv4 address, either side`() = runBlocking<Unit> {
+        assertEquals("http://192.0.2.5:8797", addresses().check("http://192.0.2.5:8797", "::ffff:192.0.2.5"))
+        assertEquals("http://[::ffff:192.0.2.5]:8797", addresses().check("http://[::ffff:192.0.2.5]:8797", "192.0.2.5"))
+        assertEquals("http://192.0.2.5:8797", addresses().check("http://couchdog.example.com:8797", "::ffff:192.0.2.5"))
+        refused { addresses().check("http://[::ffff:192.0.2.1]:8797", "192.0.2.5") }
+    }
+
+    @Test
+    fun `a request from this machine may name any of its own addresses, and only those`() = runBlocking<Unit> {
+        assertEquals("http://198.51.100.7:8797", addresses().check("http://198.51.100.7:8797", "127.0.0.1"))
+        assertEquals("http://127.0.0.1:8797", addresses().check("http://127.0.0.1:8797", "198.51.100.7"))
+        assertEquals("http://[::1]:8797", addresses().check("http://[::1]:8797", "127.0.0.1"))
+        assertEquals("http://198.51.100.7:8797", addresses().check("http://here.example.com:8797", "::1"))
+        refused { addresses().check("http://192.0.2.5:8797", "127.0.0.1") }
+        // From elsewhere, this machine's addresses are someone else's.
+        refused { addresses().check("http://198.51.100.7:8797", "192.0.2.5") }
+        refused { addresses().check("http://127.0.0.1:8797", "192.0.2.5") }
+    }
+
+    @Test
+    fun `the setting allows an address named whole, never its host on another port or scheme`() = runBlocking<Unit> {
+        val checker = addresses(CouchdogAddresses.parse("http://203.0.113.4:8797, https://Couchdog.Example.com, http://[2001:DB8::4]:80"))
+        assertEquals("http://203.0.113.4:8797", checker.check("http://203.0.113.4:8797", "192.0.2.5"))
+        assertEquals("https://couchdog.example.com:443", checker.check("https://couchdog.example.com:443", "192.0.2.6"))
+        assertEquals("http://[2001:db8::4]", checker.check("http://[2001:db8::4]", "192.0.2.6"))
+        assertEquals(0, lookups, "an address the setting names isn't looked up")
+        refused { checker.check("http://203.0.113.4:8798", "192.0.2.5") }
+        refused { checker.check("https://203.0.113.4:8797", "192.0.2.5") }
+        refused { checker.check("http://couchdog.example.com:443", "192.0.2.6") }
+    }
+
+    @Test
+    fun `a setting that isn't a whole address is refused, naming it`() {
+        for (bad in listOf("192.0.2.4:8797", "ftp://192.0.2.4:21", "http://192.0.2.4:8797/path", "http://user@192.0.2.4:8797")) {
+            val e = assertFailsWith<IllegalArgumentException> { CouchdogAddresses(listOf(bad)) }
+            assertTrue("RELAYARR_COUCHDOG_ADDRESSES" in e.message!! && bad in e.message!!, e.message)
+        }
+        assertFailsWith<IllegalArgumentException> { Config(mapOf("RELAYARR_COUCHDOG_ADDRESSES" to "192.0.2.4")) }
+        assertEquals(listOf("http://192.0.2.4:8797", "https://[2001:db8::4]:8798"), Config(mapOf("RELAYARR_COUCHDOG_ADDRESSES" to "http://192.0.2.4:8797,https://[2001:db8::4]:8798")).couchdogAddresses)
+        assertEquals(emptyList(), Config(emptyMap()).couchdogAddresses)
+    }
+}

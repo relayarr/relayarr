@@ -733,7 +733,7 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
 <section class="card">
 <h2>Pairing code</h2>
 <p class="code" data-code>${code.take(HALF)} ${code.drop(HALF)}</p>
-<p class="quiet" data-minutes>Good for ${minutesLeft(until)} more minutes, then a new one shows here.</p>
+<p class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</p>
 ${connector.certificateCheck?.let { """<p>Certificate check <b class="mono">${esc(it)}</b><br><span class="quiet">Couchdog shows this too when it connects over HTTPS: they must match.</span></p>""" } ?: ""}
 </section>
 <section class="card">
@@ -747,6 +747,9 @@ ${plain?.let { """<p class="quiet">Couchdog on this same machine can use <code>$
 <p class="quiet">Relayarr brings: ${esc(sources)}.</p>
 </section>"""
     }
+
+    /** How long the code lasts, in the page's words; the page's script says the same as it updates ([CONNECT_SCRIPT]). */
+    private fun codeLasts(minutes: Long) = "It changes every 10 minutes: this one's good for $minutes more."
 
     private fun minutesLeft(until: java.time.Instant) = Duration.between(connector.clock.instant(), until).toMinutes().coerceAtLeast(0) + 1
 
@@ -801,6 +804,12 @@ ${Ui.field("Confirm new password", "confirm", type = "password", attrs = "autoco
 
     companion object {
         const val COOKIE = "relayarr_session"
+
+        /**
+         * Where the pairing code is (spec §5), as the handshake says: the Connect tab, behind the sign-in (signed out, a
+         * browser is sent to it, a script gets a 401), on the same port and scheme as the protocol.
+         */
+        val PAIRING_PAGE = relayarr.protocol.PairingPage("/connect", "Sign in to Relayarr's page; the code is on its Connect tab, under Pairing code.")
         private const val TRIES = 5
         private const val CODE_TRIES = 10
         private const val HALF = 3
@@ -890,6 +899,6 @@ document.addEventListener('click', async e => {
 
         private const val CONNECT_SCRIPT = COPY_SCRIPT + """
 setInterval(async () => { try { const j = await (await fetch('/connect/code', { headers: { Accept: 'application/json' } })).json();
-  document.querySelector('[data-code]').textContent = j.code; document.querySelector('[data-minutes]').textContent = 'Good for ' + j.minutes + ' more minutes, then a new one shows here.'; } catch (_) {} }, 15000);"""
+  document.querySelector('[data-code]').textContent = j.code; document.querySelector('[data-minutes]').textContent = "It changes every 10 minutes: this one's good for " + j.minutes + " more."; } catch (_) {} }, 15000);"""
     }
 }
