@@ -100,10 +100,12 @@ class EventsTest {
         assertNull(log.append("shows-1", event("changed")))
     }
 
-    /** A stand-in Couchdog: answers each batch with [answer] (taken, or an error), and keeps what it was sent. */
+    /** A stand-in Couchdog: answers each batch with [answer] (taken, or an error), and keeps what it was sent, and where. */
     private class Couchdog(var answer: (List<Long>) -> Pair<HttpStatusCode, String>) {
         val batches = mutableListOf<List<Long>>()
+        val urls = mutableListOf<String>()
         val client = HttpClient(MockEngine { request ->
+            synchronized(urls) { urls += request.url.toString() }
             val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
             Schemas.check("events.json#/\$defs/EventBatch", body.toString())
             assertEquals("Bearer " + "e".repeat(40), request.headers["Authorization"])
@@ -136,6 +138,25 @@ class EventsTest {
         log.append("shows-1", event("changed"))
         delivery.nudge("shows-1")
         until("the stream ended") { log.stream("shows-1")?.ended == true }
+        scope.cancel()
+    }
+
+    @Test
+    fun `events go to the address checked at pairing, and a pairing from before to the address it named`() = runBlocking {
+        val log = EventLog(Files.createTempDirectory("relayarr-events"), clock)
+        val couchdog = Couchdog { seqs -> HttpStatusCode.OK to """{"taken":${seqs.last()}}""" }
+        val scope = CoroutineScope(SupervisorJob())
+        val delivery = Delivery(log, scope, { couchdog.client }, retry = 100.milliseconds)
+        val checked = pairing(address = "http://couchdog.example.com:8787").copy(sendTo = "http://192.0.2.5:8787")
+        val before = pairing(stream = "films-1", key = "films", address = "http://couchdog.example.com:8788")
+        delivery.sync(listOf(checked, before))
+        log.append("shows-1", event("changed")); delivery.nudge("shows-1")
+        log.append("films-1", event("changed")); delivery.nudge("films-1")
+        until("both taken") { log.stream("shows-1")?.taken == 1L && log.stream("films-1")?.taken == 1L }
+        assertEquals(
+            setOf("http://192.0.2.5:8787/couchdog/v1/sources/shows/events", "http://couchdog.example.com:8788/couchdog/v1/sources/shows/events"),
+            couchdog.urls.toSet(),
+        )
         scope.cancel()
     }
 
@@ -349,7 +370,7 @@ class EventsTest {
     fun `events are read back in pages, a test event is an action, and health says what's been sent`() = testApplication {
         val dir = Files.createTempDirectory("relayarr")
         val sources = listOf(FakeSource())
-        val pairings = Pairings(StateStore(dir), sources, clock = clock)
+        val pairings = Pairings(StateStore(dir), sources, clock = clock, addresses = TestAddresses)
         val log = EventLog(dir.resolve("events"), clock)
         val delivery = Delivery(log, CoroutineScope(SupervisorJob()), { Couchdog { HttpStatusCode.ServiceUnavailable to "{}" }.client }, retry = 1.seconds)
         val events = Events(log, delivery, { pairings.pairings }, PathMap(), Seen(dir))

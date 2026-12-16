@@ -22,7 +22,7 @@ val ProtocolJson = Json {
 val SPOKEN_MAJORS = listOf(1)
 
 /** The revision of the spec this connector was written to (spec §3). */
-const val REVISION = 4
+const val REVISION = 5
 
 /** `handshake.json`: `GET /couchdog/source`. */
 @Serializable
@@ -34,7 +34,16 @@ data class Handshake(
     val sources: List<HandshakeSource>,
     /** What it does about its own updates (revision 4, spec §9): `reports` or `updates_itself`; absent, nothing. */
     val update: String? = null,
+    /** Where its pairing code is shown (revision 5, spec §5). */
+    val pairing: PairingPage? = null,
 )
+
+/**
+ * `handshake.json`'s `pairing`: the [page]'s path, on the address Couchdog calls (no `port` or `tls`: Relayarr's page
+ * is on the same port and scheme as its API), and [said], one sentence on getting the code.
+ */
+@Serializable
+data class PairingPage(val page: String, val said: String)
 
 @Serializable
 data class HandshakeSource(

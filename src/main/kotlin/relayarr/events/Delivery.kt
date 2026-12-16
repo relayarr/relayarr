@@ -87,7 +87,7 @@ class Delivery(
 
     private suspend fun send(pairing: Pairing, source: PairedSource, wake: Channel<Unit>) {
         val stream = source.stream
-        val url = pairing.address + "/couchdog/v1/sources/" + source.sourceId.encodeURLPathPart() + "/events"
+        val url = pairing.eventsAddress + "/couchdog/v1/sources/" + source.sourceId.encodeURLPathPart() + "/events"
         val client = clientFor(pairing.certificate)
         var saidFailing = false
         while (true) {

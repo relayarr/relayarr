@@ -77,6 +77,31 @@
         "reports",
         "updates_itself"
       ]
+    },
+    "pairing": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "string",
+          "pattern": "^/([!-.0-\\[\\]-~][!-\\[\\]-~]*)?$"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "page",
+        "said"
+      ]
     }
   },
   "required": [
@@ -85,5 +110,20 @@
     "instance",
     "name",
     "sources"
-  ]
+  ],
+  "if": {
+    "properties": {
+      "revision": {
+        "minimum": 5
+      }
+    },
+    "required": [
+      "revision"
+    ]
+  },
+  "then": {
+    "required": [
+      "pairing"
+    ]
+  }
 }

@@ -38,6 +38,7 @@ import relayarr.protocol.Health
 import relayarr.protocol.Imports
 import relayarr.protocol.PairAnswer
 import relayarr.protocol.PairRequest
+import relayarr.protocol.PairingPage
 import relayarr.protocol.ProtocolJson
 import relayarr.protocol.REVISION
 import relayarr.protocol.Refusal
@@ -97,6 +98,8 @@ class Connector(
     val notices: () -> List<String> = { emptyList() },
     /** Its own update, which Couchdog reads and asks for (`/couchdog/v1/update`); null: it doesn't answer it (404). */
     val selfUpdate: relayarr.update.SelfUpdate? = null,
+    /** Where its pairing code is shown (spec §5): Relayarr's own page ([Admin.PAIRING_PAGE]), or the small one ([SMALL_PAGE]). */
+    val pairingPage: PairingPage = SMALL_PAGE,
 ) {
     private val fixedSources = sources
     val sources: List<Source> get() = liveSources?.invoke() ?: fixedSources
@@ -124,11 +127,15 @@ class Connector(
         sources = sources.map { HandshakeSource(it.key, it.kind, it.name, speed = "later", gives = "library_file", pieces = it.pieces, setup = it.setup) },
         // Under the launcher, Couchdog decides when it updates; elsewhere (the jar run by hand) it only says.
         update = selfUpdate?.let { if (it.canUpdateItself) "updates_itself" else "reports" },
+        pairing = pairingPage,
     )
 
     companion object {
         const val NAME = "Relayarr"
         const val TESTS_AN_HOUR = 30
+
+        /** The small page at `/` with the code ([page]), with no sign-in: where there's no Relayarr page ([Admin]). */
+        val SMALL_PAGE = PairingPage("/", "Open Relayarr's page; it shows the code.")
     }
 }
 
@@ -177,7 +184,8 @@ fun Application.connector(connector: Connector, page: Boolean = true, more: io.k
         }
         post("/couchdog/pair") {
             val request = ProtocolJson.decodeFromString(PairRequest.serializer(), call.receiveText())
-            respond(PairAnswer.serializer(), connector.pairings.pair(request))
+            // Where it came from: the connection's own address, never a header anyone could set (spec §5).
+            respond(PairAnswer.serializer(), connector.pairings.pair(request, from = call.request.local.remoteAddress))
         }
         delete("/couchdog/pair") {
             val token = bearer() ?: throw Refusal.unauthorized()

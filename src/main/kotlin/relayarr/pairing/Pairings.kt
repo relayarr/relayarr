@@ -21,7 +21,7 @@ import java.util.Base64
  * Pairing (spec §5): the code the connector shows, the pairings it keeps ([store]), and which pairing and source a
  * call's token is for. [adopts] are the Couchdog ids each source may take over though no pairing gave them before
  * (`RELAYARR_ADOPTS`: this connector is pointed at the same apps those ids were, as a household moving its own Sonarr
- * and Radarr over says).
+ * and Radarr over says). [addresses] checks that a pairing's events go back only to the Couchdog that paired.
  */
 class Pairings(
     private val store: StateStore,
@@ -32,6 +32,7 @@ class Pairings(
     private val random: SecureRandom = SecureRandom(),
     /** Said beside the code where the connector is reached over https: its certificate's check. */
     private val certificateCheck: String? = null,
+    private val addresses: CouchdogAddresses = CouchdogAddresses(),
 ) {
     constructor(
         store: StateStore,
@@ -40,7 +41,8 @@ class Pairings(
         clock: Clock = Clock.systemUTC(),
         random: SecureRandom = SecureRandom(),
         certificateCheck: String? = null,
-    ) : this(store, { sources }, adopts, clock, random, certificateCheck)
+        addresses: CouchdogAddresses = CouchdogAddresses(),
+    ) : this(store, { sources }, adopts, clock, random, certificateCheck, addresses)
 
     private val sources: List<Source> get() = liveSources()
 
@@ -95,18 +97,22 @@ class Pairings(
     }
 
     /**
-     * `POST /couchdog/pair`: checks the code and the request, then pairs (or pairs again), answering the token and
-     * streams. The apps are asked for their folders between the two checks, never while holding the lock, so a slow
-     * app holds up neither the page nor another pairing.
+     * `POST /couchdog/pair`, from a request that came from [from] (the connection's address): checks the request and
+     * where its events would go, then the code, then pairs (or pairs again), answering the token and streams. The
+     * address is checked before the code (a name looked up, never while holding the lock), so a refusal for it neither
+     * uses the code nor counts against it. The apps are asked for their folders between the code's two checks, never
+     * while holding the lock, so a slow app holds up neither the page nor another pairing.
      */
-    suspend fun pair(request: PairRequest): PairAnswer {
+    suspend fun pair(request: PairRequest, from: String): PairAnswer {
+        check(request)
+        val sendTo = addresses.check(request.couchdog.address.trimEnd('/'), from)
         lock.withLock { admit(request)?.let { return it } }
         val paired = sourcesFor(request)
         return lock.withLock {
             // Used or run out while the apps were asked.
             freshen()
             if (request.code != code.value) throw Refusal.wrongCode()
-            commit(request, paired)
+            commit(request, paired, sendTo)
         }
     }
 
@@ -119,7 +125,6 @@ class Pairings(
             calls.addLast(now)
             throw Refusal.wrongCode()
         }
-        check(request)
 
         answered[request.code]?.let { earlier ->
             val same = MessageDigest.isEqual(earlier.request, fingerprint(request))
@@ -163,12 +168,13 @@ class Pairings(
         }
     }
 
-    private fun commit(request: PairRequest, paired: List<PairedSource>): PairAnswer {
+    private fun commit(request: PairRequest, paired: List<PairedSource>, sendTo: String): PairAnswer {
         val now = clock.instant()
         val token = secret()
         val pairing = Pairing(
             couchdog = request.couchdog.instance,
             address = request.couchdog.address.trimEnd('/'),
+            sendTo = sendTo,
             certificate = request.couchdog.certificate,
             tokenHash = sha256(token),
             eventsToken = request.eventsToken,
@@ -184,8 +190,8 @@ class Pairings(
         answered.entries.removeAll { now >= it.value.codeMadeAt.plus(CODE_FOR) }
         answered[request.code] = Answered(code.madeAt, fingerprint(request), pairing.tokenHash, answer)
         log.info(
-            "{} Couchdog {} at {}: {}", if (replaced) "Paired again with" else "Paired with", pairing.couchdog, pairing.address,
-            paired.joinToString { "${it.key} as ${it.sourceId}" },
+            "{} Couchdog {} at {}{}: {}", if (replaced) "Paired again with" else "Paired with", pairing.couchdog, pairing.address,
+            if (sendTo != pairing.address) " (events to $sendTo)" else "", paired.joinToString { "${it.key} as ${it.sourceId}" },
         )
         renew()
         onChange(state.pairings)

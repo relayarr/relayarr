@@ -58,6 +58,17 @@ services:
       RELAYARR_HOOKS_URL: ${RELAYARR_HOOKS_URL:-}
       RELAYARR_PATHS: ${RELAYARR_PATHS:-}
       RELAYARR_ADOPTS: ${RELAYARR_ADOPTS:-}
+      # Couchdog addresses a pairing may name besides where it came from, each a whole scheme, host and port. A
+      # Couchdog on this machine reaches Relayarr through a published port, so its requests come from the container's
+      # gateway (forwarding): it pairs only at an address named here, exactly as it gives it when it pairs, never a
+      # loopback one (in here that's the container itself). By the name host.docker.internal for this machine, with
+      # Couchdog on port 8797 (README, "A Couchdog on the same machine"), set in .env:
+      #   RELAYARR_COUCHDOG_ADDRESSES=http://host.docker.internal:8797
+      # and, where the container doesn't know that name by itself, uncomment extra_hosts below (it needs Docker
+      # 20.10 or later, or Podman 4.7 or later).
+      RELAYARR_COUCHDOG_ADDRESSES: ${RELAYARR_COUCHDOG_ADDRESSES:-}
+      # on behind a reverse proxy, off for no forwarding; unset, a request from the container's gateway is forwarded.
+      RELAYARR_BEHIND_FORWARDING: ${RELAYARR_BEHIND_FORWARDING:-}
       # HTTPS for Couchdog: on (RELAYARR_HTTPS=off for none), on RELAYARR_HTTPS_PORT (8790), published on this machine
       # on the same port unless RELAYARR_PUBLISH_HTTPS says otherwise: one setting names the port both sides.
       # Where the page is published, for Relayarr to say (and to warn when it isn't its own port).
@@ -65,11 +76,16 @@ services:
       RELAYARR_HTTPS: ${RELAYARR_HTTPS:-on}
       RELAYARR_HTTPS_PORT: ${RELAYARR_HTTPS_PORT:-8790}
       RELAYARR_PUBLISH_HTTPS: ${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}
+    # This machine as host.docker.internal, for a Couchdog on it (RELAYARR_COUCHDOG_ADDRESSES above): Docker 20.10 or
+    # later, or Podman 4.7 or later.
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     volumes:
       - relayarr-data:/relayarr
       - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data
     ports:
-      # Relayarr's own page, over plain HTTP (8789); a Couchdog on this machine may pair here too.
+      # Relayarr's own page, over plain HTTP (8789); a Couchdog on this machine may pair here too, at an address
+      # RELAYARR_COUCHDOG_ADDRESSES names.
       - "${RELAYARR_PUBLISH:-8789:8789}"
       # Couchdog on another machine pairs over HTTPS (8790), with a certificate of Relayarr's own whose check the
       # Connect page shows. The apps' own pages are reached on its machine alone.

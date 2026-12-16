@@ -149,6 +149,13 @@ tasks.test {
     systemProperty("relayarr.code", releaseCode.toString())
 }
 
+// Relayarr's protocol over sources kept in memory, for the protocol's conformance kit (src/test/kotlin/relayarr/KitTarget.kt):
+// `./gradlew kitTarget --args=8789`, then the kit with the code it prints. CI runs the kit against it (test.yml).
+tasks.register<JavaExec>("kitTarget") {
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "relayarr.KitTarget"
+}
+
 tasks.register("checkWindowsRuntime") {
     dependsOn("shadowJar", relaunchJar)
     val runtimeFile = layout.projectDirectory.file("windows/runtime.txt")

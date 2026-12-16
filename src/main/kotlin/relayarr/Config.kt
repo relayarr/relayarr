@@ -21,7 +21,8 @@ data class App(val url: String, val apiKey: String) {
 
 /**
  * Relayarr's settings, from its environment (the README's table has each):
- * - `RELAYARR_DATA`, `RELAYARR_PORT`, `RELAYARR_HTTPS_PORT`, `RELAYARR_PATHS`, `RELAYARR_ADOPTS`: the adapter itself.
+ * - `RELAYARR_DATA`, `RELAYARR_PORT`, `RELAYARR_HTTPS_PORT`, `RELAYARR_PATHS`, `RELAYARR_ADOPTS`,
+ *   `RELAYARR_COUCHDOG_ADDRESSES`, `RELAYARR_BEHIND_FORWARDING`: the adapter itself.
  * - `SONARR_URL` and `SONARR_API_KEY`, likewise `RADARR_`, `PROWLARR_`, `SABNZBD_` (with `SABNZBD_NZB_KEY`): the apps,
  *   each only when it's there. Their addresses are also where they reach each other, on one network.
  * - `RELAYARR_SETUP`: how the apps are set up ([SetupMode]); `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`,
@@ -85,6 +86,20 @@ class Config(env: Map<String, String>) {
     val sabnzbdNzbKey: String? = env["SABNZBD_NZB_KEY"]?.takeIf { it.isNotBlank() }
     val paths: PathMap = PathMap.parse(env["RELAYARR_PATHS"])
     val adopts: Map<String, String> = pairs(env["RELAYARR_ADOPTS"], "RELAYARR_ADOPTS")
+
+    /**
+     * Couchdog addresses a pairing may name besides the one its request came from (`RELAYARR_COUCHDOG_ADDRESSES`, spec
+     * §5): each a whole scheme, host and port, separated by commas. None by default.
+     */
+    val couchdogAddresses: List<String> = relayarr.pairing.CouchdogAddresses.parse(env[relayarr.pairing.CouchdogAddresses.SETTING])
+        // Each one checked now: one that isn't a whole address stops Relayarr at start, naming it.
+        .also { relayarr.pairing.CouchdogAddresses(it) }
+
+    /**
+     * Whether requests reach it through forwarding (`RELAYARR_BEHIND_FORWARDING`, spec §5): `on` (behind a reverse
+     * proxy), `off`, or unset: in a container, what comes from its default gateway.
+     */
+    val behindForwarding: relayarr.pairing.Forwarding.Mode = relayarr.pairing.Forwarding.parse(env[relayarr.pairing.Forwarding.SETTING])
 
     val setup: SetupMode = SetupMode.parse(env["RELAYARR_SETUP"])
 
