@@ -70,6 +70,7 @@ class FakeSource(
     var titles: List<Title> = (1..7).map { title(it) },
     var roots: List<String> = listOf("/data/tv"),
     var problems: List<String> = emptyList(),
+    override var app: String? = "http://192.0.2.10:8989",
 ) : Source {
     override val name = "Fake ${kind}s"
     override val pieces: List<String> = emptyList()

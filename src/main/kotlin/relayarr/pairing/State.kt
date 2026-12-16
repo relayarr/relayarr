@@ -13,10 +13,31 @@ import java.util.UUID
 
 /**
  * What the connector keeps between starts: its [instance] (made once, kept for good: installed again, it's a new one)
- * and its [pairings], one per Couchdog.
+ * and its [pairings], one per Couchdog, and the sources of pairings that ended ([unpaired]), so the same Couchdog
+ * pairing again can take their ids back.
  */
 @Serializable
-data class State(val instance: String, val pairings: List<Pairing> = emptyList(), val hookSecret: String? = null)
+data class State(
+    val instance: String,
+    val pairings: List<Pairing> = emptyList(),
+    val hookSecret: String? = null,
+    val unpaired: List<UnpairedSource> = emptyList(),
+)
+
+/**
+ * A source a Couchdog ([couchdog]: its instance) had under [sourceId] in a pairing that ended (unpaired, or left out of
+ * its pairing again), pointed then at [app] with its titles in [roots]: the source [key] may adopt that id again from
+ * that same Couchdog while it keeps what it kept then (the same app, a folder in common). No tokens or streams: those
+ * end with the pairing.
+ */
+@Serializable
+data class UnpairedSource(
+    val couchdog: String,
+    val key: String,
+    val sourceId: String,
+    val app: String? = null,
+    val roots: List<String> = emptyList(),
+)
 
 /**
  * One Couchdog paired with ([couchdog]: its instance), at [address], its events sent to [sendTo]: the address checked
@@ -40,9 +61,12 @@ data class Pairing(
     val eventsAddress: String get() = sendTo ?: address
 }
 
-/** A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream] and the [roots] it answered with. */
+/**
+ * A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream], the [roots] it answered with,
+ * and the [app] it was pointed at (absent for a pairing made before it was kept).
+ */
 @Serializable
-data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>)
+data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>, val app: String? = null)
 
 /**
  * [State] in `state.json` in [folder]: written whole beside the old one and moved into its place, readable by its owner

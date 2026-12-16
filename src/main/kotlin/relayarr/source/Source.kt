@@ -23,6 +23,12 @@ interface Source {
     /** Its name, as the handshake says it. */
     val name: String
 
+    /**
+     * The app it's pointed at (its address), which says whose ids its titles have: a source pointed at another app can't
+     * take over the ids it had. Null where it can't say.
+     */
+    val app: String? get() = null
+
     /** The pieces beyond the core it has (spec §6.2). */
     val pieces: List<String>
 

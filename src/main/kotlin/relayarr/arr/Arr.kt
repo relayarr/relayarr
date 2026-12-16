@@ -36,6 +36,9 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
     /** The app's name ("Sonarr"). */
     val appName: String get() = client.name
 
+    /** Where the app answers, which says which app it is: a source pointed at another has other ids. */
+    val appAddress: String get() = client.baseUrl.trimEnd('/')
+
     /** Its own health lines, in its own words, as last read: for Relayarr's log and page, never Couchdog. */
     @Volatile
     var ownLines: List<String> = emptyList()
