@@ -2,42 +2,122 @@ name: release
 
 # A release of Relayarr, run by hand from main: version 0.1.<code>, where the code is the count of main's commits (it
 # only grows). It publishes the app bundle the launcher runs (build/relayarr-<version>.tar.gz: bundle.info first, then
-# relayarr.jar), signed with Relayarr's update key, and relayarr.json, the update list Relayarr reads from its latest
-# release (src/main/kotlin/relayarr/update/UpdateList.kt). The same bundle updates the image and Windows' installs, each
-# against its own runtime (minRuntime, minWindowsRuntime). The key's private half is a secret of the `release`
-# environment alone, which only main may use; its public half is launcher/update-key.pem, in the image and in Setup.
+# relayarr.jar), signed with Relayarr's update key, relayarr.json, the update list Relayarr reads from its latest
+# release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
+# and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime). The same
+# bundle updates the image and Windows' installs, each against its own runtime (minRuntime, minWindowsRuntime). The
+# key's private half is a secret of the `release` environment alone, which only main may use; its public half is
+# launcher/update-key.pem, in the image and in Setup.
+#
+# Run on any other branch, it only builds Setup (the windows job), to try it: nothing is signed or published. Actions
+# are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: release
+  # Setup, built on Windows from this commit's jar and bundle.info (build-installer.ps1): Relayarr's own Java runtime
+  # made with jlink from Temurin of windows/runtime.txt's Java, WinSW, the launcher (relaunch's jar, checked against
+  # launcher/relaunch.SHA256SUMS) and the update key. It can only read; the release job publishes what it made.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      name: ${{ steps.version.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Its version
+          persist-credentials: false
+      - name: Its version, and the runtime's Java
         id: version
+        shell: bash
         run: |
           code=$(git rev-list --count HEAD)
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=0.1.$code" >> "$GITHUB_OUTPUT"
-      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt);
-      # it fails while the Windows runtime is raised and no job here builds the Windows Setup (#1).
+          java=$(sed -n 's/^java=//p' windows/runtime.txt)
+          [ -n "$java" ]
+          echo "java=$java" >> "$GITHUB_OUTPUT"
+      # jlink makes Setup's runtime from it (build-installer.ps1 refuses any JDK but Temurin of runtime.txt's Java), and
+      # Gradle runs on it too.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.version.outputs.java }}
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      # bash, not the runner's PowerShell: PowerShell splits -Prelayarr.code=<n> at its dot.
+      - name: Build the jar, its bundle.info and the launcher
+        shell: bash
+        run: ./gradlew buildFatJar bundle relaunchJar --console=plain -Prelayarr.code=${{ steps.version.outputs.code }}
+      # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw "Inno Setup's sha256 is $hash" }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          if (-not (Test-Path "$env:RUNNER_TEMP\InnoSetup\ISCC.exe")) { throw 'Inno Setup installed no ISCC.exe' }
+      - name: Build Setup
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          windows/build-installer.ps1 -Version $env:VERSION -Jdk $env:JAVA_HOME -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - name: Setup and its sha256 agree
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          cd build/windows
+          sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: |
+            build/windows/Relayarr-Setup-${{ steps.version.outputs.name }}.exe
+            build/windows/Relayarr-Setup-${{ steps.version.outputs.name }}.exe.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Its version
+        id: version
+        env:
+          WINDOWS_NAME: ${{ needs.windows.outputs.name }}
+        run: |
+          code=$(git rev-list --count HEAD)
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "name=0.1.$code" >> "$GITHUB_OUTPUT"
+          # The same commit, so the same version as the Setup the windows job built.
+          [ "0.1.$code" = "$WINDOWS_NAME" ]
+      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt).
       - run: ./gradlew test bundle checkWindowsRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
       - name: Sign the bundle and write its list entry
         env:
@@ -66,10 +146,17 @@ jobs:
           printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s}}\n' \
             "$CODE" "$VERSION" "$path" "$size" "$sha" "$signature" "$min" "$windows" > build/relayarr.json
           cat build/relayarr.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: build/windows
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.name }}
         run: |
+          set -eu
+          (cd build/windows && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256")
           gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" build/relayarr.json \
+            "build/windows/Relayarr-Setup-$VERSION.exe" "build/windows/Relayarr-Setup-$VERSION.exe.sha256" \
             --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes

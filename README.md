@@ -145,8 +145,10 @@ the new Setup over it.
 
 **Releasing** (for its maintainers): run the `release` workflow on `main`. It builds the bundle as version
 `0.1.<count of main's commits>`, signs it with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only
-`main` may use it), checks the signature against `launcher/update-key.pem`, and publishes the bundle and
-`relayarr.json` as release `v0.1.<n>`. The launchers are a relaunch release, pinned: `launcher/relaunch.sh` and
+`main` may use it), checks the signature against `launcher/update-key.pem`, builds Windows' Setup on a Windows runner
+(`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and publishes the
+bundle, `relayarr.json` and `Relayarr-Setup-0.1.<n>.exe` with its `.sha256` as release `v0.1.<n>`. Run on another
+branch, it only builds Setup, as the run's `windows` artifact, and publishes nothing. The launchers are a relaunch release, pinned: `launcher/relaunch.sh` and
 `launcher/relaunch.SHA256SUMS` are its files unchanged (`WindowsLauncherTest` checks them against the release), and the
 build downloads its `relaunch.jar` and checks it against those sums. A newer relaunch is taken by replacing both files
 and the release and sum in `WindowsLauncherTest`; a new launcher is part of the runtime, so it reaches installs with a

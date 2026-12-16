@@ -153,15 +153,7 @@ tasks.register("checkWindowsRuntime") {
     // The JDK Gradle runs on, as Relayarr is built with it.
     val jdeps = File(System.getProperty("java.home"), if (System.getProperty("os.name").startsWith("Windows")) "bin/jdeps.exe" else "bin/jdeps").path
     inputs.file(runtimeFile)
-    val releaseWorkflow = layout.projectDirectory.file(".github/workflows/release.yml")
     doLast {
-        // A runtime above 1 sends every Windows install to "run the newest Setup", which only a release that publishes
-        // one can answer (#1): until release.yml builds the installer, no Windows runtime is raised.
-        check(minWindowsRuntime.toInt() <= 1 || "build-installer.ps1" in releaseWorkflow.asFile.readText()) {
-            "windows/relayarr-service.xml raises the Windows runtime to $minWindowsRuntime, but releases publish no Windows " +
-                "Setup yet, so Windows installs would be told to run one that doesn't exist: add the release's Windows " +
-                "installer job first (https://github.com/relayarr/relayarr/issues/17)"
-        }
         val settings = runtimeFile.asFile.readLines().filter { '=' in it && !it.startsWith("#") }
             .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
         val java = settings.getValue("java").toInt()
