@@ -20,11 +20,12 @@ import java.time.ZoneOffset
 import kotlin.test.fail
 
 /**
- * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at `3d35fab`),
- * formats checked too: every answer the tests read is checked against its schema.
+ * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at `3d35fab`,
+ * their `$id`s since at its `couchdog-tv` address, couchdog-tv/couchdog-source-protocol#14), formats checked too:
+ * every answer the tests read is checked against its schema.
  */
 object Schemas {
-    private const val BASE = "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/"
+    private const val BASE = "https://github.com/couchdog-tv/couchdog-source-protocol/schemas/v1/"
     private val factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012) { builder ->
         builder.schemaMappers { it.mapPrefix(BASE, "classpath:protocol/schemas/") }
     }

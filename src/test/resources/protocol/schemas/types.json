@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/jacobtabak/couchdog-source-protocol/schemas/v1/types.json",
+  "$id": "https://github.com/couchdog-tv/couchdog-source-protocol/schemas/v1/types.json",
   "title": "Types shared by every message",
   "$defs": {
     "Ids": {
