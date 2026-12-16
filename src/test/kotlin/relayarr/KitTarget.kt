@@ -24,7 +24,11 @@ import java.nio.file.Files
  * Relayarr's protocol over two sources kept in memory, for the protocol's conformance kit (`couchdog-source-protocol`'s
  * `kit/`) to check without Sonarr or Radarr: run with the test classes on the class path (`relayarr.KitTarget 8789`),
  * it prints its pairing code, and its small page at `/` shows it. Everything it keeps is in a new temporary folder.
- * `RELAYARR_COUCHDOG_ADDRESSES` is read as Relayarr reads it.
+ * `RELAYARR_COUCHDOG_ADDRESSES` and `RELAYARR_BEHIND_FORWARDING` are read as Relayarr reads them.
+ *
+ * The handshake names the small page at `/`, with no sign-in, rather than Relayarr's own Connect page (`/connect`):
+ * the kit can't sign in, so on `/connect` its `pairing.page` check would only skip. What the kit can't check there
+ * (the code in the page as text, the 10-minute line, a redirect or 401 when signed out, never a 403) is `AdminTest`'s.
  */
 object KitTarget {
     @JvmStatic
@@ -33,7 +37,9 @@ object KitTarget {
         val dir = Files.createTempDirectory("relayarr-kit")
         val films = FakeSource("films", "movie", titles = listOf(FakeSource.title(1).copy(kind = "movie", path = "/data/movies/Title 1")), roots = listOf("/data/movies"))
         val sources = listOf(KitSource(FakeSource()), KitSource(films))
-        val pairings = Pairings(StateStore(dir), sources, addresses = CouchdogAddresses(Config(System.getenv()).couchdogAddresses))
+        val pairings = Pairings(StateStore(dir), sources, addresses = Config(System.getenv()).let {
+            CouchdogAddresses(it.couchdogAddresses, forwarding = relayarr.pairing.Forwarding(it.behindForwarding))
+        })
         val log = EventLog(dir.resolve("events"))
         val delivery = Delivery(log, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         val events = Events(log, delivery, { pairings.pairings }, PathMap(), Seen(dir))

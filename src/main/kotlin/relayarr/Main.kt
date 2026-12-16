@@ -143,7 +143,7 @@ fun main(args: Array<String>) {
     lateinit var pairings: Pairings
     pairings = Pairings(
         StateStore(data), { runtime.core.sources }, bare.adopts, certificateCheck = tls?.check,
-        addresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses),
+        addresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses, forwarding = relayarr.pairing.Forwarding(bare.behindForwarding)),
     )
     // Events (spec §7): each stream's log, sent as it's written, and what's missed caught up from the apps' history.
     val eventsFolder = data.resolve("events")

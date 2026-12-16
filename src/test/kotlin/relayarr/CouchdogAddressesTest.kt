@@ -2,6 +2,7 @@ package relayarr
 
 import kotlinx.coroutines.runBlocking
 import relayarr.pairing.CouchdogAddresses
+import relayarr.pairing.Forwarding
 import relayarr.protocol.Refusal
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -23,13 +24,14 @@ class CouchdogAddressesTest {
     )
     private var lookups = 0
 
-    private fun addresses(allowed: List<String> = emptyList()) = CouchdogAddresses(
+    private fun addresses(allowed: List<String> = emptyList(), forwarding: Forwarding = Forwarding(Forwarding.Mode.OFF)) = CouchdogAddresses(
         allowed,
         resolve = { name ->
             lookups++
             names[name]?.map { InetAddress.getByName(it) } ?: throw UnknownHostException(name)
         },
         own = { listOf(InetAddress.getByName("127.0.0.1"), InetAddress.getByName("::1"), InetAddress.getByName("198.51.100.7")) },
+        forwarding = forwarding,
     )
 
     private fun refused(block: suspend () -> Unit): Refusal {
@@ -108,5 +110,59 @@ class CouchdogAddressesTest {
         assertFailsWith<IllegalArgumentException> { Config(mapOf("RELAYARR_COUCHDOG_ADDRESSES" to "192.0.2.4")) }
         assertEquals(listOf("http://192.0.2.4:8797", "https://[2001:db8::4]:8798"), Config(mapOf("RELAYARR_COUCHDOG_ADDRESSES" to "http://192.0.2.4:8797,https://[2001:db8::4]:8798")).couchdogAddresses)
         assertEquals(emptyList(), Config(emptyMap()).couchdogAddresses)
+    }
+
+    /** A container's routes, as `/proc/net/route` and `/proc/net/ipv6_route` write them: its gateways 192.0.2.1 and 2001:db8::1. */
+    private fun routes(): Pair<java.nio.file.Path, java.nio.file.Path> {
+        val dir = java.nio.file.Files.createTempDirectory("relayarr-routes")
+        val route = dir.resolve("route")
+        val route6 = dir.resolve("ipv6_route")
+        java.nio.file.Files.write(route, javaClass.getResource("/routes/route")!!.readBytes())
+        java.nio.file.Files.write(route6, javaClass.getResource("/routes/ipv6_route")!!.readBytes())
+        return route to route6
+    }
+
+    @Test
+    fun `a container's default gateways are read from its routes`() {
+        val (route, route6) = routes()
+        assertEquals(
+            setOf(InetAddress.getByName("192.0.2.1"), InetAddress.getByName("2001:db8::1")),
+            Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6).gateways(),
+        )
+    }
+
+    @Test
+    fun `in a container, a pairing from its gateway is taken only for an address the setting names`() = runBlocking<Unit> {
+        val (route, route6) = routes()
+        val auto = Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6)
+        // From the gateway, naming the gateway itself on any port: forwarded, so refused.
+        val refused = refused { addresses(forwarding = auto).check("http://192.0.2.1:9999", "192.0.2.1") }
+        assertTrue("came through forwarding" in refused.said!! && "add http://192.0.2.1:9999 to RELAYARR_COUCHDOG_ADDRESSES" in refused.said!!, refused.said)
+        refused { addresses(forwarding = auto).check("http://[2001:db8::1]:9999", "2001:db8::1") }
+        refused { addresses(forwarding = auto).check("http://[::ffff:192.0.2.1]:9999", "::ffff:192.0.2.1") }
+        // Named by the setting, it pairs; from anywhere but the gateway, the rule as ever.
+        val allowed = listOf("http://host.docker.internal:8797")
+        assertEquals("http://host.docker.internal:8797", addresses(allowed, auto).check("http://host.docker.internal:8797", "192.0.2.1"))
+        assertEquals("http://192.0.2.5:8797", addresses(forwarding = auto).check("http://192.0.2.5:8797", "192.0.2.5"))
+        // Outside a container, or with the setting off, the gateway's address is any other.
+        assertEquals("http://192.0.2.1:9999", addresses(forwarding = Forwarding(Forwarding.Mode.AUTO, inContainer = false, route = route, route6 = route6)).check("http://192.0.2.1:9999", "192.0.2.1"))
+        assertEquals("http://192.0.2.1:9999", addresses(forwarding = Forwarding(Forwarding.Mode.OFF, inContainer = true, route = route, route6 = route6)).check("http://192.0.2.1:9999", "192.0.2.1"))
+    }
+
+    @Test
+    fun `behind forwarding that's on, every pairing is taken only for an address the setting names`() = runBlocking<Unit> {
+        val on = Forwarding(Forwarding.Mode.ON)
+        refused { addresses(forwarding = on).check("http://127.0.0.1:9999", "127.0.0.1") }
+        refused { addresses(forwarding = on).check("http://192.0.2.5:8797", "192.0.2.5") }
+        assertEquals("http://127.0.0.1:9999", addresses(listOf("http://127.0.0.1:9999"), on).check("http://127.0.0.1:9999", "127.0.0.1"))
+    }
+
+    @Test
+    fun `the forwarding setting is on, off or unset`() {
+        assertEquals(Forwarding.Mode.AUTO, Config(emptyMap()).behindForwarding)
+        assertEquals(Forwarding.Mode.ON, Config(mapOf("RELAYARR_BEHIND_FORWARDING" to "on")).behindForwarding)
+        assertEquals(Forwarding.Mode.OFF, Config(mapOf("RELAYARR_BEHIND_FORWARDING" to "OFF")).behindForwarding)
+        val e = assertFailsWith<IllegalArgumentException> { Config(mapOf("RELAYARR_BEHIND_FORWARDING" to "sometimes")) }
+        assertTrue("RELAYARR_BEHIND_FORWARDING" in e.message!!, e.message)
     }
 }

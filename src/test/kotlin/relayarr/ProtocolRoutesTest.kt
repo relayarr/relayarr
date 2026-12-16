@@ -46,12 +46,13 @@ class ProtocolRoutesTest {
         adopts: Map<String, String> = emptyMap(),
         dir: Path = Files.createTempDirectory("relayarr"),
         needsSetup: (relayarr.source.Source) -> List<String> = { emptyList() },
+        addresses: relayarr.pairing.CouchdogAddresses = TestAddresses,
         block: suspend Setup.() -> Unit,
     ) =
         testApplication {
             val clock = TestClock()
             val sources = listOf(shows, films)
-            val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = TestAddresses)
+            val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = addresses)
             val connector = Connector(pairings, sources, clock = clock, needsSetup = needsSetup)
             application { connector(connector) }
             Setup(this, connector, clock, dir).block()
@@ -288,6 +289,22 @@ class ProtocolRoutesTest {
         val paired = connector.pairings.pairings.single()
         assertEquals("http://couchdog:8787", paired.address)
         assertEquals("http://127.0.0.1:8787", paired.sendTo)
+    }
+
+    @Test
+    fun `behind forwarding, even a request over loopback pairs only at an address the setting names, the code unused till then`() {
+        val on = relayarr.pairing.Forwarding(relayarr.pairing.Forwarding.Mode.ON)
+        withConnector(addresses = relayarr.pairing.CouchdogAddresses(forwarding = on)) {
+            val code = code()
+            val response = pairRaw(request(code, address = "http://127.0.0.1:9999"))
+            refused(response, HttpStatusCode.BadRequest, "bad_request")
+            assertTrue("RELAYARR_COUCHDOG_ADDRESSES" in response.bodyAsText())
+            assertEquals(code, code())
+        }
+        withConnector(addresses = relayarr.pairing.CouchdogAddresses(listOf("http://127.0.0.1:9999"), forwarding = on)) {
+            pair(request(code(), address = "http://127.0.0.1:9999"))
+            assertEquals("http://127.0.0.1:9999", connector.pairings.pairings.single().eventsAddress)
+        }
     }
 
     @Test

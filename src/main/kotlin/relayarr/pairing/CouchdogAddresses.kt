@@ -17,8 +17,8 @@ import java.net.UnknownHostException
  * addresses. Events then go to the address that was checked, never to the name looked up again.
  *
  * Relayarr takes where a request came from from its connection alone, never from a header a proxy (or anyone) could
- * set. Behind a reverse proxy or a rootless container's port forwarding, every request seems to come from the proxy or
- * the gateway, so a Couchdog elsewhere can pair only at an address [allowed] names.
+ * set. A request that came through forwarding ([forwarding]: a reverse proxy, or a container's gateway forwarding its
+ * published ports) says nothing of who sent it, so a pairing from it is taken only for an address [allowed] names.
  */
 class CouchdogAddresses(
     /**
@@ -30,6 +30,8 @@ class CouchdogAddresses(
     private val resolve: suspend (String) -> List<InetAddress> = { name -> withContext(Dispatchers.IO) { InetAddress.getAllByName(name).toList() } },
     /** This machine's own addresses (in a container, the container's). */
     private val own: () -> Collection<InetAddress> = ::machineAddresses,
+    /** Which requests came through forwarding (`RELAYARR_BEHIND_FORWARDING`). */
+    private val forwarding: Forwarding = Forwarding(),
 ) {
     private val allowed: Set<String> = allowed.map { given ->
         whole(given)?.takeIf { URI(given.trim()).let { it.rawPath.isNullOrEmpty() || it.rawPath == "/" } }
@@ -40,7 +42,7 @@ class CouchdogAddresses(
      * Where the events of a pairing that names [named], from a request that came from [from], go: [named] with the
      * address that was checked in place of its host (as named when that's already an address, or when [allowed] names
      * it). Refused (`bad_request`, saying what was named, where the request came from, and the setting) when [named]
-     * isn't where the request came from.
+     * isn't where the request came from, or when the request came through forwarding and [allowed] doesn't name it.
      */
     suspend fun check(named: String, from: String): String {
         val uri = runCatching { URI(named) }.getOrNull()
@@ -51,6 +53,13 @@ class CouchdogAddresses(
 
         val sender = runCatching { canonical(InetAddress.getByName(from.removeSurrounding("[", "]"))) }.getOrNull()
             ?: throw Refusal.badRequest("Relayarr can't tell where this pairing request came from ($from), so it can't send events back there.")
+        if (forwarding.forwarded(sender)) {
+            throw Refusal.badRequest(
+                "This pairing request came through forwarding (from ${sender.hostAddress}: a proxy, or the container's gateway), " +
+                    "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address $SETTING names. " +
+                    "If $named is Couchdog's address, add $key to $SETTING.",
+            )
+        }
         val literal = literal(host)
         val addresses = literal?.let(::listOf) ?: try {
             resolve(host).map(::canonical)

@@ -50,6 +50,7 @@ val TestAddresses = relayarr.pairing.CouchdogAddresses(
         if (name in setOf("couchdog", "couchdog.lan", "couchdog.invalid")) listOf(java.net.InetAddress.getByName("127.0.0.1"))
         else throw java.net.UnknownHostException(name)
     },
+    forwarding = relayarr.pairing.Forwarding(relayarr.pairing.Forwarding.Mode.OFF),
 )
 
 /** A clock the test moves. */

@@ -66,13 +66,14 @@ class AdminTest {
         setup: relayarr.setup.Setup = relayarr.setup.Setup(emptyList(), relayarr.setup.SetupMode.PLAN),
         retry: () -> Unit = {},
         release: ReleaseCheck.Release? = null,
+        certificateCheck: String? = null,
         block: suspend Page.() -> Unit,
     ) = testApplication {
         val dir = Files.createTempDirectory("relayarr-page")
         val settings = SettingsStore(dir)
         val sources = listOf(FakeSource())
         val pairings = Pairings(StateStore(dir), sources)
-        val connector = Connector(pairings, sources, pairingPage = Admin.PAIRING_PAGE)
+        val connector = Connector(pairings, sources, certificateCheck, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
         val own = OwnApps(emptySet(), dir, apps, Supervisor(scope), "python3", scope = scope)
         val events = eventsOf(dir)
@@ -354,7 +355,7 @@ class AdminTest {
     }
 
     @Test
-    fun `the handshake's pairing page is Connect, showing the code as text to who signs in, and sending anyone else to sign in`() = withPage {
+    fun `the handshake's pairing page is Connect, showing the code as text to who signs in, and sending anyone else to sign in`() = withPage(certificateCheck = "4OYMIQUY") {
         val handshake = client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", handshake)
         val pairing = kotlinx.serialization.json.Json.parseToJsonElement(handshake).let { it as kotlinx.serialization.json.JsonObject }["pairing"].toString()
@@ -365,11 +366,14 @@ class AdminTest {
         // In the page as text, not only drawn by its script; and how long it lasts.
         assertTrue(Regex(""">\s*${code.take(3)}\s*${code.drop(3)}\s*<""").containsMatchIn(page), page)
         assertTrue("It changes every 10 minutes: this one's good for 10 more." in page, page)
+        // With HTTPS on, the certificate's check beside it (spec §5, step 1). The conformance kit can't sign in to see any of this.
+        assertTrue("Certificate check <b class=\"mono\">4OYMIQUY</b>" in page, page)
         cookie = null
         // Signed out: a browser is sent to sign in, a script told 401; never a 403, never a 200 showing something else.
         assertEquals("/sign-in", get("/connect").to())
         assertEquals(HttpStatusCode.Unauthorized, client.get("/connect") { header("Accept", "application/json") }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/connect/code") { header("Accept", "application/json") }.status)
+        assertTrue("4OYMIQUY" !in get("/connect").bodyAsText() && code.take(3) + " " + code.drop(3) !in get("/connect").bodyAsText())
     }
 
     @Test
