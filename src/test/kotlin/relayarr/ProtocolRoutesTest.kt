@@ -412,6 +412,29 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `the same Couchdog pairing again after unpairing takes its ids back, even after a restart, and no other Couchdog does`() {
+        val dir = Files.createTempDirectory("relayarr")
+        val adopting = """[{"key":"shows","sourceId":"shows-2","adopt":true},{"key":"films","sourceId":"films","adopt":true}]"""
+        withConnector(dir = dir) {
+            val token = pair().token
+            assertEquals(HttpStatusCode.NoContent, test.client.delete("/couchdog/pair") { bearerAuth(token) }.status)
+        }
+        withConnector(dir = dir) {
+            refused(pairRaw(request(code(), instance = "another-couchdog", sources = adopting)), HttpStatusCode.Conflict, "cannot_adopt")
+            val again = pair(request(code(), sources = adopting))
+            read(again.token, "titles", "TitlePage")
+            assertEquals(emptyList(), StateStore(dir).load().unpaired, "its own again")
+        }
+    }
+
+    @Test
+    fun `a source left out of a pairing again can take its id back later`() = withConnector {
+        pair()
+        pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""))
+        pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true},{"key":"films","sourceId":"films","adopt":true}]"""))
+    }
+
+    @Test
     fun `an id is adopted only where the connector kept it, or is set to`() = withConnector {
         refused(pairRaw(request(code(), sources = """[{"key":"shows","sourceId":"sonarr","adopt":true}]""")), HttpStatusCode.Conflict, "cannot_adopt")
         pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2"}]"""))

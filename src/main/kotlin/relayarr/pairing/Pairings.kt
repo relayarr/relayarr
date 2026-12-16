@@ -182,8 +182,17 @@ class Pairings(
             space = request.space,
             sources = paired,
         )
-        val replaced = state.pairings.any { it.couchdog == pairing.couchdog }
-        state = state.copy(pairings = state.pairings.filter { it.couchdog != pairing.couchdog } + pairing)
+        val old = state.pairings.firstOrNull { it.couchdog == pairing.couchdog }
+        val replaced = old != null
+        // Ids taken back are this pairing's again; the old pairing's sources this one leaves out are remembered.
+        val leftOut = old?.let { ended(it) }.orEmpty().filter { u -> paired.none { it.key == u.key && it.sourceId == u.sourceId } }
+        state = state.copy(
+            pairings = state.pairings.filter { it.couchdog != pairing.couchdog } + pairing,
+            unpaired = remember(
+                state.unpaired.filterNot { u -> u.couchdog == pairing.couchdog && paired.any { it.key == u.key && it.sourceId == u.sourceId } },
+                leftOut,
+            ),
+        )
         store.save(state)
         // Its own time at pairing: where Couchdog reads imports from when it took no event (spec §7).
         val answer = PairAnswer(token, paired.map { PairedStream(it.key, it.stream, it.roots) }, pairedAt = pairing.pairedAt)
@@ -198,10 +207,13 @@ class Pairings(
         return answer
     }
 
-    /** `DELETE /couchdog/pair`: forgets the pairing [token] is for. False when it's for none. */
+    /**
+     * `DELETE /couchdog/pair`: forgets the pairing [token] is for, its tokens and streams, remembering only which id each
+     * source had, so the same Couchdog pairing again can take them back. False when it's for none.
+     */
     suspend fun unpair(token: String): Boolean = lock.withLock {
         val pairing = byToken(token) ?: return@withLock false
-        state = state.copy(pairings = state.pairings - pairing)
+        state = state.copy(pairings = state.pairings - pairing, unpaired = remember(state.unpaired, ended(pairing)))
         store.save(state)
         log.info("Unpaired from Couchdog {} at {}", pairing.couchdog, pairing.address)
         onChange(state.pairings)
@@ -226,9 +238,18 @@ class Pairings(
         }
     }
 
-    /** Whether [key] may take over [sourceId]: it had it in this Couchdog's last pairing, or it's set to. */
+    /**
+     * Whether [key] may take over [sourceId]: it had it in this Couchdog's pairing, standing or ended (unpaired, then
+     * paired again, it keeps its ids), or it's set to.
+     */
     private fun mayAdopt(couchdog: String, key: String, sourceId: String): Boolean =
-        adopts[key] == sourceId || state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == key && it.sourceId == sourceId } }
+        adopts[key] == sourceId ||
+            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == key && it.sourceId == sourceId } } ||
+            state.unpaired.any { it.couchdog == couchdog && it.key == key && it.sourceId == sourceId }
+
+    private fun ended(pairing: Pairing): List<UnpairedSource> = pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId) }
+
+    private fun remember(kept: List<UnpairedSource>, more: List<UnpairedSource>): List<UnpairedSource> = (kept + more).distinct()
 
     private fun freshen() {
         if (clock.instant() >= code.madeAt.plus(CODE_FOR)) renew(ranOut = true)
