@@ -212,6 +212,7 @@ class SabnzbdSourceTest {
         // release's build (-Prelayarr.code=<n>), 0.1.<n>.
         assertEquals(System.getProperty("relayarr.version"), ReleaseCheck.thisVersion, "its own version, from its build")
         assertEquals(System.getProperty("relayarr.code").toInt(), ReleaseCheck.thisCode, "its own code, from its build")
+        if (System.getProperty("relayarr.code") == "0") assertEquals("0.1.0", ReleaseCheck.thisVersion, "a build that isn't a release's: 0.1.0, older than any release")
         // Another setting changed: nothing asked. Turned on: it looks at once.
         var on = false
         val changes = mutableListOf<io.ktor.client.request.HttpRequestData>()
