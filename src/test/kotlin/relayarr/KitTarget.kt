@@ -47,11 +47,16 @@ object KitTarget {
 }
 
 /**
- * A source kept in memory as the kit meets it: its files under its own root folder, and `get` and `stop` answering, as
- * Relayarr's own sources do, `not_found` for a title it can't find (the kit acts on nothing unless told to).
+ * A source kept in memory as the kit meets it: its files under its own root folder, what's coming inside the window
+ * asked, and `get` and `stop` answering, as Relayarr's own sources do, `not_found` for a title it can't find (the kit
+ * acts on nothing unless told to).
  */
 private class KitSource(private val fake: FakeSource) : relayarr.source.Source by fake {
     override suspend fun files(titleId: Int) = fake.files(titleId)?.map { it.copy(path = "${fake.roots.first()}/Title $titleId/a.mkv") }
+
+    /** What's coming, a day into the window asked (the fake's own date is fixed, and passes). */
+    override suspend fun upcoming(from: java.time.Instant, to: java.time.Instant) =
+        fake.upcoming(from, to).map { it.copy(at = from.plus(java.time.Duration.ofDays(1)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()) }
 
     override val actions = object : relayarr.arr.Actions {
         override val pieces: List<String> = emptyList()
