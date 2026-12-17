@@ -95,5 +95,13 @@ details summary { cursor: pointer; color: var(--link); }
 ol.steps { padding-left: 1.25rem; } ol.steps li { margin: .35rem 0; }
 .narrow { max-width: 24rem; margin: 2rem auto; }
 .quiet { color: var(--quiet); }
+.group { font-size: 1.3rem; margin: 2rem 0 .25rem; }
+.setting { border-top: 1px solid var(--line); padding: .85rem 0 .25rem; } .setting:first-of-type { border-top: none; }
+.setting h3 { font-size: 1rem; margin: 0; } .setting .now { margin: .15rem 0; } .setting .quiet { font-size: .92rem; margin: .15rem 0 .4rem; }
+.setting .actions { margin-top: .6rem; }
+label.check { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin: .35rem 0; }
+label.check select { width: auto; }
+.choices { display: flex; gap: .25rem 1.25rem; flex-wrap: wrap; }
+.nowrap { white-space: nowrap; }
 """
 }

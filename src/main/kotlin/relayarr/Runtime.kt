@@ -44,6 +44,8 @@ class Core(
     val events: Events,
     val missing: List<String>,
     private val watch: FinishedWatch?,
+    /** Which profile what Relayarr adds gets, worked out once and kept ([relayarr.arr.AddProfile]). */
+    val profiles: AddProfiles = AddProfiles(null, null),
 ) {
     /** Its work, in [scope]: ended with [Job.cancel] when the next one takes over. */
     fun start(scope: CoroutineScope): Job = scope.launch {
@@ -152,7 +154,7 @@ class Runtime(
             eventsFolder,
         )
         val watch = config.sabnzbd?.let { FinishedWatch(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, listOfNotNull(sonarr, radarr)) }
-        return Core(config, sonarr, radarr, sources, setup, catchUp, events, stillMissing(config, own), watch)
+        return Core(config, sonarr, radarr, sources, setup, catchUp, events, stillMissing(config, own), watch, profiles)
     }
 
     companion object {

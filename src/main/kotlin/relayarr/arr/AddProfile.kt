@@ -27,7 +27,8 @@ class AddProfile(
     private val keptFor: Duration = KEPT_FOR,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
-    private val chosen: String? = chosen?.trim()?.takeIf { it.isNotEmpty() }
+    /** The profile chosen by name, or null for the one most of its titles use. */
+    val chosen: String? = chosen?.trim()?.takeIf { it.isNotEmpty() }
     private val said = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** The most-used pick, by name, and when it was worked out. */

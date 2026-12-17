@@ -282,7 +282,7 @@ internal class Hooks(private val config: Config, private val own: OwnApps, priva
 }
 
 /** The profile pickers for what Relayarr adds to Sonarr ([shows]) and Radarr ([films]), shared by setup and the adds. */
-internal data class AddProfiles(val shows: relayarr.arr.AddProfile?, val films: relayarr.arr.AddProfile?)
+data class AddProfiles(val shows: relayarr.arr.AddProfile?, val films: relayarr.arr.AddProfile?)
 
 /**
  * Each app's recipe, for the apps it has. What one app is given of another is where that one reaches it: in
