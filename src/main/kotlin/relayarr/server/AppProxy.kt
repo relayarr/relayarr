@@ -8,6 +8,8 @@ import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.encodedPath
 import io.ktor.http.ContentType
 import io.ktor.http.Cookie
 import io.ktor.http.CookieEncoding
@@ -40,6 +42,8 @@ import io.ktor.websocket.close
 import io.ktor.websocket.readReason
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
 import relayarr.Config
 import relayarr.Core
@@ -87,24 +91,59 @@ internal class AppProxy(
         val url: String get() = origin + base
     }
 
-    /** One Relayarr session's sign-in to one app: the cookies the app set, Basic auth, and a password given for the session alone. */
-    private class Signed {
+    /**
+     * One Relayarr session's sign-in to one app at one address ([url]): the cookies the app set, Basic auth, and a
+     * password given for the session alone. Signing in is done once at a time, under [lock]; [generation] counts the
+     * sign-ins, so a request that met the app's login can tell whether another has signed in since.
+     */
+    private class Signed(val url: String) {
         val cookies = ConcurrentHashMap<String, String>()
         @Volatile var basic: String? = null
         @Volatile var given: Pair<String, String>? = null
+        val lock = Mutex()
+        @Volatile var generation = 0
+        @Volatile var used: Instant = Instant.EPOCH
+    }
+
+    /** How signing in to an app went. */
+    sealed interface SignIn {
+        data object Took : SignIn
+        /** The app said the username or password is wrong. */
+        data object Refused : SignIn
+        /** The app didn't answer as a login does (not answering, starting, an error): nothing said about the password. */
+        data class Unavailable(val why: String) : SignIn
+        data object NoCredentials : SignIn
     }
 
     /** A handover from Relayarr's page to an app's port: one Relayarr session, one app, used once, soon. */
     private data class Handover(val session: String, val app: OwnApp, val until: Instant)
 
-    /** An app port's own session: the Relayarr session it stands for, and the app. */
-    private data class AppSession(val session: String, val app: OwnApp)
+    /** An app port's own session: the Relayarr session it stands for, the app, and when it was last used. */
+    private class AppSession(val session: String, val app: OwnApp, @Volatile var used: Instant)
 
     private val signed = ConcurrentHashMap<String, Signed>()
     private val handovers = ConcurrentHashMap<String, Handover>()
     private val appSessions = ConcurrentHashMap<String, AppSession>()
+    @Volatile private var swept: Instant = Instant.EPOCH
 
-    private fun signedFor(session: String, app: OwnApp) = signed.getOrPut("$session ${app.key}") { Signed() }
+    /** [session]'s sign-in to [target]: a new one when the app's address changed, so nothing goes to another address. */
+    private fun signedFor(session: String, target: Target): Signed =
+        signed.compute("$session ${target.app.key}") { _, old -> if (old == null || old.url != target.url) Signed(target.url) else old }!!.also { it.used = clock.instant() }
+
+    /**
+     * Drops what belongs to Relayarr sessions that have ended (signed out, expired, a reset password) or that haven't
+     * been used for [IDLE], and keeps at most [MOST] app port sessions: at most once a minute.
+     */
+    private fun sweep() {
+        val now = clock.instant()
+        if (now.isBefore(swept.plusSeconds(SWEEP_EVERY))) return
+        swept = now
+        val idle = now.minus(IDLE)
+        handovers.values.removeIf { it.until.isBefore(now) }
+        appSessions.values.removeIf { it.used.isBefore(idle) || !settings.live(it.session) }
+        signed.entries.removeIf { (key, s) -> s.used.isBefore(idle) || !settings.live(key.substringBefore(' ')) }
+        if (appSessions.size > MOST) appSessions.entries.sortedBy { it.value.used }.take(appSessions.size - MOST).forEach { appSessions.remove(it.key) }
+    }
 
     private fun config(): Config = runtime().config
 
@@ -122,8 +161,26 @@ internal class AppProxy(
         return Target(app, "${uri.scheme}://${uri.rawAuthority}", uri.rawPath.orEmpty().trimEnd('/'), own = false)
     }
 
-    /** Whether [app] opens through Relayarr: it's used, and has a port to open on. */
-    fun opens(app: OwnApp): Boolean = target(app) != null && app in config().appPorts.keys + config().appHttpsPorts.keys
+    /**
+     * Where [app] opens from a page reached over HTTPS ([https]) or not: its scheme and port as published. From an
+     * HTTPS page only over HTTPS, never a downgrade; from a plain page its plain port, else its HTTPS one.
+     */
+    private fun openPort(app: OwnApp, https: Boolean): Pair<String, Int>? {
+        val config = config()
+        val secure = config.appHttpsPortsPublished[app]?.let { "https" to it }
+        return if (https) secure else config.appPortsPublished[app]?.let { "http" to it } ?: secure
+    }
+
+    /** Whether [app] opens through Relayarr from a page reached over HTTPS ([https]) or not. */
+    fun opens(app: OwnApp, https: Boolean): Boolean = target(app) != null && openPort(app, https) != null
+
+    /** Why [app] doesn't open from an HTTPS page though it would from a plain one, or null. */
+    fun noOpenOverHttps(app: OwnApp, https: Boolean): String? =
+        if (https && target(app) != null && openPort(app, true) == null && openPort(app, false) != null) {
+            "Over HTTPS, Relayarr opens ${app.title} only over HTTPS, and the apps' HTTPS ports are off (RELAYARR_APPS_HTTPS_PORT). Open Relayarr's page over plain HTTP to open it, or turn them on."
+        } else {
+            null
+        }
 
     /** Whether [app] (one of the household's) has a saved sign-in for its address. */
     fun saved(app: OwnApp): Boolean = target(app)?.let { !it.own && logins.get(app.key, it.url) != null } == true
@@ -133,6 +190,9 @@ internal class AppProxy(
         logins.forget(app.key)
         signed.keys.removeIf { it.endsWith(" ${app.key}") }
     }
+
+    /** How many app port sessions and sign-ins it keeps now (for tests). */
+    internal val kept: Pair<Int, Int> get() = appSessions.size to signed.size
 
     /** Signing out of Relayarr ends its sessions' sign-ins to the apps, and the apps' ports' sessions, too. */
     fun signedOut(session: String) {
@@ -146,11 +206,9 @@ internal class AppProxy(
      * the app's port (HTTPS's when the page was reached over HTTPS and there is one), with a one-time token.
      */
     fun openAddress(call: ApplicationCall, app: OwnApp, session: String): String? {
-        val https = call.request.local.scheme == "https"
-        val port = (if (https) config().appHttpsPorts[app] else null) ?: config().appPorts[app] ?: config().appHttpsPorts[app] ?: return null
-        val scheme = if (port in config().appHttpsPorts.values) "https" else "http"
+        val (scheme, port) = openPort(app, call.request.local.scheme == "https") ?: return null
+        sweep()
         val now = clock.instant()
-        handovers.values.removeIf { it.until.isBefore(now) }
         val token = Passwords.token()
         handovers[token] = Handover(session, app, now.plus(HANDOVER_LASTS))
         return "$scheme://${hostOf(call)}:$port$ENTER?token=$token"
@@ -180,8 +238,19 @@ internal class AppProxy(
      */
     suspend fun handle(call: ApplicationCall, app: OwnApp) {
         call.response.headers.append("Referrer-Policy", "same-origin")
+        // Only a path of this host's (origin-form): never an address of another, which would take the app's sign-in there.
+        val uri = call.request.uri
+        if (!uri.startsWith("/") || uri.startsWith("//")) return call.respondText("That isn't a page of ${app.title}'s.", status = HttpStatusCode.BadRequest)
+        // Another port of this same host (another app's pages, or Relayarr's) may link here, but not fetch from here.
+        val site = call.request.headers["Sec-Fetch-Site"]
+        if ((site == "same-site" || site == "cross-site") && call.request.headers["Sec-Fetch-Mode"] != "navigate") {
+            return call.respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
+        }
+        sweep()
         if (call.request.path() == ENTER) return enter(call, app)
-        val session = appSessions[call.request.cookies[cookieOf(app)].orEmpty()]?.takeIf { it.app == app && settings.live(it.session) }?.session
+        val appSession = appSessions[call.request.cookies[cookieOf(app)].orEmpty()]?.takeIf { it.app == app && settings.live(it.session) }
+        appSession?.used = clock.instant()
+        val session = appSession?.session
         val navigation = call.request.httpMethod == HttpMethod.Get && call.request.headers[HttpHeaders.Accept]?.contains("text/html") == true
         if (session == null) {
             // Opened from Relayarr's page, where its sign-in is: never from a cookie Relayarr's page set for itself.
@@ -193,7 +262,7 @@ internal class AppProxy(
             return call.respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
         }
         val target = target(app) ?: return call.respondText("Relayarr doesn't use a ${app.title} now. Choose one on Your apps.", status = HttpStatusCode.NotFound)
-        val state = signedFor(session, app)
+        val state = signedFor(session, target)
         if (upgrade) return call.respond(WebSocketUpgrade(call) { webSocket(this, call, target, state) })
         proxy(call, target, state, navigation)
     }
@@ -211,7 +280,7 @@ internal class AppProxy(
             ?.takeIf { it.app == app && !it.until.isBefore(clock.instant()) && settings.live(it.session) }
             ?: return call.respondRedirect(pageAddress(call, "/open/${app.key}"))
         val id = Passwords.token()
-        appSessions[id] = AppSession(handover.session, app)
+        appSessions[id] = AppSession(handover.session, app, clock.instant())
         call.response.cookies.append(
             Cookie(
                 cookieOf(app), id, encoding = CookieEncoding.RAW, path = "/", httpOnly = true, secure = call.request.local.scheme == "https",
@@ -229,30 +298,64 @@ internal class AppProxy(
 
     /**
      * Signs in to [target] as [username], keeping what it sets in [into]: its forms login (Sonarr's, Radarr's and
-     * Prowlarr's `/login`, SABnzbd's `/login/`), or Basic auth where that's what it asks for. Whether it took them.
+     * Prowlarr's `/login`, SABnzbd's `/login/`), or Basic auth where that's what it asks for. Turned down only when
+     * the app says so (Sonarr's kind sending back to its login with `loginFailed`, SABnzbd showing its login page
+     * again with its error, Basic auth answered 401); anything else (no answer, an error, a page that isn't its login)
+     * is the app being unavailable, which says nothing of the password.
      */
-    private suspend fun signIn(target: Target, username: String, password: String, into: Signed): Boolean {
+    private suspend fun signIn(target: Target, username: String, password: String, into: Signed): SignIn {
         val sab = target.app == OwnApp.SABNZBD
-        val response = upstream.submitForm(
-            target.url + if (sab) "/login/" else "/login",
-            parameters {
-                append("username", username)
-                append("password", password)
-                if (sab) append("remember_me", "1") else append("rememberMe", "on")
-            },
-        )
-        if (response.status == HttpStatusCode.Unauthorized && response.headers[HttpHeaders.WWWAuthenticate]?.startsWith("Basic", ignoreCase = true) == true) {
-            val basic = "Basic " + java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray())
-            val tried = upstream.prepareRequest(target.url + "/") { header(HttpHeaders.Authorization, basic) }.execute { it.status }
-            if (tried == HttpStatusCode.Unauthorized) return false
-            into.basic = basic
-            return true
+        return try {
+            val response = upstream.submitForm(
+                target.url + if (sab) "/login/" else "/login",
+                parameters {
+                    append("username", username)
+                    append("password", password)
+                    if (sab) append("remember_me", "1") else append("rememberMe", "on")
+                },
+            )
+            val status = response.status.value
+            if (status == HttpStatusCode.Unauthorized.value && response.headers[HttpHeaders.WWWAuthenticate]?.startsWith("Basic", ignoreCase = true) == true) {
+                val basic = "Basic " + java.util.Base64.getEncoder().encodeToString("$username:$password".toByteArray())
+                val tried = upstream.prepareRequest(target.url + "/") { header(HttpHeaders.Authorization, basic) }.execute { it.status.value }
+                return when {
+                    tried == HttpStatusCode.Unauthorized.value -> SignIn.Refused
+                    tried in OK || tried in REDIRECTS -> SignIn.Took.also { into.basic = basic }
+                    else -> SignIn.Unavailable("it answered HTTP $tried")
+                }
+            }
+            val location = response.headers[HttpHeaders.Location].orEmpty()
+            val backToLogin = location.substringBefore('?').trimEnd('/').endsWith("/login")
+            when {
+                status in REDIRECTS && ("loginFailed" in location || backToLogin) -> SignIn.Refused
+                status in REDIRECTS -> SignIn.Took.also { keep(response.headers, into) }
+                sab && status in OK && SAB_REFUSED in response.bodyAsText() -> SignIn.Refused
+                else -> SignIn.Unavailable("it answered HTTP $status")
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SignIn.Unavailable(relayarr.popular.reason(e))
         }
-        keep(response.headers, into)
-        val location = response.headers[HttpHeaders.Location].orEmpty()
-        // Taken: sent on to its page. Turned down: Sonarr's kind sends back to /login?…loginFailed, SABnzbd's shows its
-        // login page again.
-        return response.status.value in REDIRECTS && "loginFailed" !in location && !location.substringBefore('?').trimEnd('/').endsWith("/login")
+    }
+
+    /**
+     * Signs [state] in to [target], once at a time: a request that waited finds it done by another ([seen] is the
+     * sign-in it met the app's login under; null, before the first request, for "unless signed in already").
+     */
+    private suspend fun ensureSignedIn(target: Target, state: Signed, seen: Int?): SignIn = state.lock.withLock {
+        if (seen == null && (state.cookies.isNotEmpty() || state.basic != null)) return@withLock SignIn.Took
+        if (seen != null && state.generation != seen) return@withLock SignIn.Took
+        val (username, password) = credentials(target, state) ?: return@withLock SignIn.NoCredentials
+        state.cookies.clear()
+        state.basic = null
+        signIn(target, username, password, state).also { if (it == SignIn.Took) state.generation++ else if (it == SignIn.Refused) refused(target, state) }
+    }
+
+    /** [target] didn't answer as it should: its state said, the password kept. */
+    private suspend fun unavailable(call: ApplicationCall, target: Target, why: String) {
+        log.info("{} didn't answer its login through Relayarr: {}", target.app.title, why)
+        call.respondText("${target.app.title} didn't answer as it should ($why): it may be starting or updating. Try again in a moment.", status = HttpStatusCode.BadGateway)
     }
 
     /** The cookies an app set (or took away), kept for its session. */
@@ -276,34 +379,31 @@ internal class AppProxy(
 
     /** One request to the app, sent on as it is with the app's own sign-in in place of the browser's cookies, its answer streamed back. */
     private suspend fun proxy(call: ApplicationCall, target: Target, state: Signed, navigation: Boolean) {
-        // Signed in before the first request where Relayarr has the sign-in, so a request with a body (which can't be
-        // sent twice) rarely meets the app's login.
+        // Signed in before the first request where Relayarr has the sign-in (once, however many requests come at once),
+        // so a request with a body (which can't be sent twice) rarely meets the app's login.
         if (state.cookies.isEmpty() && state.basic == null) {
-            credentials(target, state)?.let { (username, password) ->
-                if (!signIn(target, username, password, state)) {
-                    refused(target, state)
-                    ask(call, target, navigation, refused = true)
-                    return
-                }
+            when (val first = ensureSignedIn(target, state, seen = null)) {
+                SignIn.Refused -> return ask(call, target, navigation, refused = true).let { }
+                is SignIn.Unavailable -> return unavailable(call, target, first.why)
+                SignIn.Took, SignIn.NoCredentials -> Unit
             }
         }
         val again = call.request.httpMethod in setOf(HttpMethod.Get, HttpMethod.Head)
         var tried = false
         while (true) {
+            val seen = state.generation
             val retry = forward(call, target, state) { response ->
                 if (!asksLogin(target, response)) return@forward false
                 // The app wants its login (its session ended, or it was never given one): Relayarr signs in where it
-                // can, else asks.
-                val creds = credentials(target, state)
-                if (creds == null || tried) return@forward ask(call, target, navigation, refused = false)
+                // can (or finds another request just did), else asks.
+                if (tried) return@forward ask(call, target, navigation, refused = false)
                 tried = true
-                state.cookies.clear()
-                state.basic = null
-                if (!signIn(target, creds.first, creds.second, state)) {
-                    refused(target, state)
-                    return@forward ask(call, target, navigation, refused = true)
+                when (val signedIn = ensureSignedIn(target, state, seen)) {
+                    SignIn.Took -> if (again) return@forward true
+                    SignIn.Refused -> return@forward ask(call, target, navigation, refused = true)
+                    SignIn.NoCredentials -> return@forward ask(call, target, navigation, refused = false)
+                    is SignIn.Unavailable -> { unavailable(call, target, signedIn.why); return@forward false }
                 }
-                if (again) return@forward true
                 call.respondText("Relayarr signed in to ${target.app.title} again: try that once more.", status = HttpStatusCode.Conflict)
                 false
             }
@@ -334,7 +434,7 @@ internal class AppProxy(
      */
     private suspend fun forward(call: ApplicationCall, target: Target, state: Signed, intercept: suspend (HttpResponse) -> Boolean): Boolean {
         val method = call.request.httpMethod
-        return upstream.prepareRequest(target.origin + call.request.uri) {
+        return upstream.prepareRequest(upstreamUrl(target, call.request.uri)) {
             this.method = method
             copyRequestHeaders(call.request.headers, headers)
             signIn(state, headers)
@@ -389,7 +489,7 @@ internal class AppProxy(
      * and every message passed both ways until either closes.
      */
     private suspend fun webSocket(socket: WebSocketSession, call: ApplicationCall, target: Target, state: Signed) {
-        val url = target.origin.replaceFirst("http", "ws") + call.request.uri
+        val url = upstreamUrl(target, call.request.uri, websocket = true)
         var reason = CloseReason(CloseReason.Codes.NORMAL, "")
         try {
             upstream.webSocket(url, request = {
@@ -424,20 +524,46 @@ internal class AppProxy(
     private fun Frame.copyOf(): Frame = Frame.byType(fin, frameType, data.copyOf(), rsv1, rsv2, rsv3)
 
     /** Signs in to the household's [app] with what was typed on Relayarr's form, keeping it for [session] (and saved, with [save]). */
-    suspend fun signInGiven(app: OwnApp, session: String, username: String, password: String, save: Boolean): Boolean {
-        val target = target(app)?.takeIf { !it.own } ?: return false
-        val state = signedFor(session, app)
-        state.cookies.clear()
-        state.basic = null
-        if (!signIn(target, username, password, state)) return false
-        state.given = username to password
-        if (save) logins.save(app.key, AppLogin(target.url, username, password)) else logins.forget(app.key)
-        return true
+    suspend fun signInGiven(app: OwnApp, session: String, username: String, password: String, save: Boolean): SignIn {
+        val target = target(app)?.takeIf { !it.own } ?: return SignIn.Unavailable("Relayarr doesn't use a ${app.title} of yours now")
+        val state = signedFor(session, target)
+        return state.lock.withLock {
+            state.cookies.clear()
+            state.basic = null
+            signIn(target, username, password, state).also {
+                if (it != SignIn.Took) return@also
+                state.generation++
+                state.given = username to password
+                if (save) logins.save(app.key, AppLogin(target.url, username, password)) else logins.forget(app.key)
+            }
+        }
+    }
+
+    /**
+     * The app's address for the request target [uri] (a path, and its query, of this host's alone), built from its
+     * parts: [websocket] for its WebSocket's.
+     */
+    private fun upstreamUrl(target: Target, uri: String, websocket: Boolean = false): String {
+        val path = uri.substringBefore('?')
+        val url = io.ktor.http.URLBuilder(target.origin).apply {
+            encodedPath = path
+            if ('?' in uri) encodedParameters.appendAll(io.ktor.http.parseQueryString(uri.substringAfter('?'), decode = false))
+            if (websocket) protocol = if (protocol == io.ktor.http.URLProtocol.HTTPS) io.ktor.http.URLProtocol.WSS else io.ktor.http.URLProtocol.WS
+        }.build()
+        require(url.host == io.ktor.http.Url(target.origin).host && url.port == io.ktor.http.Url(target.origin).port) { "not ${target.app.title}'s address" }
+        return url.toString()
     }
 
     companion object {
         private val log = LoggerFactory.getLogger(AppProxy::class.java)
         private val REDIRECTS = 300..399
+        private val OK = 200..299
+
+        /** What SABnzbd's login page says when it turns a password down. */
+        private const val SAB_REFUSED = "Authentication failed"
+        private val IDLE: Duration = Duration.ofHours(12)
+        private const val SWEEP_EVERY = 60L
+        private const val MOST = 1000
 
         /** Where a handover from Relayarr's page lands on an app's port. */
         const val ENTER = "/relayarr-open"

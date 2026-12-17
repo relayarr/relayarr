@@ -190,7 +190,7 @@ class Admin(
             call.respondRedirect("/sign-in")
         }
 
-        get("/apps") { signedInOr { html(Ui.layout("Your apps", apps(forgot = OwnApp.entries.firstOrNull { it.key == call.request.queryParameters["forgot"] }), Ui.Tab.APPS, signedIn = true, script = APPS_SCRIPT)) } }
+        get("/apps") { signedInOr { html(Ui.layout("Your apps", apps(forgot = OwnApp.entries.firstOrNull { it.key == call.request.queryParameters["forgot"] }, https = call.request.local.scheme == "https"), Ui.Tab.APPS, signedIn = true, script = APPS_SCRIPT)) } }
         post("/apps") {
             signedInOr {
                 val form = call.receiveParameters()
@@ -224,6 +224,9 @@ class Admin(
         get("/open/{app}") {
             signedInOr {
                 val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                // Opened from Relayarr's own page (or typed in), never fetched from another port's.
+                val site = call.request.header("Sec-Fetch-Site")
+                if (site != null && site != "same-origin" && site != "none") return@signedInOr forbidden()
                 val to = proxy.openAddress(call, app, AppProxy.sessionOf(call.request.cookies[COOKIE])!!) ?: return@signedInOr call.respondRedirect("/apps")
                 call.respondRedirect(to)
             }
@@ -241,14 +244,13 @@ class Admin(
                 val username = form["username"].orEmpty().trim()
                 val password = form["password"].orEmpty()
                 val session = AppProxy.sessionOf(call.request.cookies[COOKIE])!!
-                val took = try {
-                    proxy.signInGiven(app, session, username, password, save = form["save"] != null)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} didn't answer (${relayarr.popular.reason(e)}). Try again in a moment.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.BadGateway)
+                when (val signedIn = proxy.signInGiven(app, session, username, password, save = form["save"] != null)) {
+                    AppProxy.SignIn.Took -> Unit
+                    AppProxy.SignIn.Refused, AppProxy.SignIn.NoCredentials ->
+                        return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} turned down that username and password.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.Unauthorized)
+                    is AppProxy.SignIn.Unavailable ->
+                        return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} didn't answer as it should (${signedIn.why}): it may be starting or updating. Try again in a moment.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.BadGateway)
                 }
-                if (!took) return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} turned down that username and password.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.Unauthorized)
                 // Opened on its own port now, signed in.
                 call.respondRedirect("/open/${app.key}")
             }
@@ -553,7 +555,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"of
             """<input type="hidden" name="${app.key}.profileShown" value="${esc(selected)}">"""
     }
 
-    private suspend fun apps(forgot: OwnApp? = null): String = coroutineScope {
+    private suspend fun apps(forgot: OwnApp? = null, https: Boolean = false): String = coroutineScope {
         val saved = settings.get().apps
         val first = saved.isEmpty()
         val checked = OwnApp.entries.associateWith { app ->
@@ -563,7 +565,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"of
         val reading = OwnApp.entries.associateWith { app -> async { profilesOf(app, saved[app.key]) } }
         val results = OwnApp.entries.associateWith { checked.getValue(it).await() }
         val profiles = OwnApp.entries.associateWith { reading.getValue(it).await() }
-        val cards = OwnApp.entries.joinToString("") { app -> appCard(app, saved[app.key], preset(app), results.getValue(app), first, profiles.getValue(app)) }
+        val cards = OwnApp.entries.joinToString("") { app -> appCard(app, saved[app.key], preset(app), results.getValue(app), first, profiles.getValue(app), https) }
         """
 <h1>Your apps</h1>
 ${failureNotice()}
@@ -577,7 +579,7 @@ $cards
 </form>"""
     }
 
-    private fun appCard(app: OwnApp, saved: AppChoice?, preset: AppChoice, check: Checked?, first: Boolean, profiles: List<String>? = null): String {
+    private fun appCard(app: OwnApp, saved: AppChoice?, preset: AppChoice, check: Checked?, first: Boolean, profiles: List<String>? = null, https: Boolean = false): String {
         val choice = saved ?: preset
         val mine = choice.mode == AppChoice.MINE
         val found = env["${app.name}_FOUND"]?.takeIf { it.isNotBlank() }
@@ -620,7 +622,7 @@ $cards
 <p class="state" data-state>$pill</p>
 ${if (downloading) """<progress max="100" data-progress${(own.status(app) as? OwnApps.Status.Downloading)?.percent?.let { " value=\"$it\"" } ?: ""}></progress>""" else ""}
 ${problem ?: ""}
-${if (saved != null) openApp(app) else ""}
+${if (saved != null) openApp(app, https) else ""}
 ${appDetails(app)}
 <div class="choice" role="radiogroup" aria-label="${app.title}">
 <label><input type="radio" name="${app.key}.mode" value="${AppChoice.MINE}"${if (mine) " checked" else ""}> Use mine</label>
@@ -643,11 +645,12 @@ ${profileField(app, choice, profiles)}
      * "Open Sonarr": its own page, through Relayarr. One of the household's needs its URL base set first (an Apply of its
      * own in Settings), and says whether Relayarr signs in to it with a saved password, which can be forgotten here.
      */
-    private fun openApp(app: OwnApp): String {
+    private fun openApp(app: OwnApp, https: Boolean): String {
         val target = proxy.target(app) ?: return ""
         // Relayarr's own opens once it's running.
         if (target.own && own.status(app) != OwnApps.Status.Running) return ""
-        if (!proxy.opens(app)) return ""
+        proxy.noOpenOverHttps(app, https)?.let { return """<p class="quiet">${esc(it)}</p>""" }
+        if (!proxy.opens(app, https)) return ""
         val link = """<a class="button" href="/open/${app.key}" target="_blank" rel="noopener">Open ${app.title}</a>"""
         val login = when {
             target.own -> ""

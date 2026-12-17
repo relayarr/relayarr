@@ -64,6 +64,20 @@ class Config(env: Map<String, String>) {
     /** The same over HTTPS, while HTTPS is on: from `RELAYARR_APPS_HTTPS_PORT` (8795 by default); `off` for none. */
     val appHttpsPorts: Map<relayarr.apps.OwnApp, Int> = if (httpsPort == null) emptyMap() else portsFrom(env["RELAYARR_APPS_HTTPS_PORT"], DEFAULT_APPS_HTTPS_PORT, "RELAYARR_APPS_HTTPS_PORT")
 
+    /** Where compose publishes the apps' ports (`RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS`: `8791-8794:8791-8794`). */
+    val publishApps: String? = env["RELAYARR_PUBLISH_APPS"]?.takeIf { it.isNotBlank() }
+    val publishAppsHttps: String? = env["RELAYARR_PUBLISH_APPS_HTTPS"]?.takeIf { it.isNotBlank() }
+
+    /** Each app's port as a browser reaches it: as published on this machine, else the one it listens on. */
+    val appPortsPublished: Map<relayarr.apps.OwnApp, Int> get() = published(appPorts, publishApps)
+    val appHttpsPortsPublished: Map<relayarr.apps.OwnApp, Int> get() = published(appHttpsPorts, publishAppsHttps)
+
+    private fun published(ports: Map<relayarr.apps.OwnApp, Int>, mapping: String?): Map<relayarr.apps.OwnApp, Int> {
+        val host = rangeStartOf(mapping, host = true) ?: return ports
+        val first = ports.values.minOrNull() ?: return ports
+        return ports.mapValues { (_, p) -> host + (p - first) }
+    }
+
     /** Where compose publishes each port (`RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS`), as given: null when not. */
     val publish: String? = env["RELAYARR_PUBLISH"]?.takeIf { it.isNotBlank() }
     val publishHttps: String? = env["RELAYARR_PUBLISH_HTTPS"]?.takeIf { it.isNotBlank() }
@@ -88,6 +102,12 @@ class Config(env: Map<String, String>) {
             add(false to "Couchdog: HTTPS on port $https${hostPortOf(publishHttps)?.let { " (published on this machine as $it)" } ?: ""}; the Connect page gives https://<this machine>:$httpsPublishedPort")
             containerPortOf(publishHttps)?.takeIf { it != https }?.let {
                 add(true to "RELAYARR_PUBLISH_HTTPS publishes container port $it, but HTTPS listens on $https: Couchdog on another machine can't reach it. Set RELAYARR_PUBLISH_HTTPS to <port>:$https, or leave it unset.")
+            }
+        }
+        for ((name, mapping, ports) in listOf(Triple("RELAYARR_PUBLISH_APPS", publishApps, appPorts), Triple("RELAYARR_PUBLISH_APPS_HTTPS", publishAppsHttps, appHttpsPorts))) {
+            val first = ports.values.minOrNull() ?: continue
+            rangeStartOf(mapping, host = false)?.takeIf { it != first }?.let {
+                add(true to "$name publishes container ports from $it, but the apps' pages listen from $first: set it to <ports>:$first-${first + ports.size - 1}, or move RELAYARR_APPS_PORT and it together.")
             }
         }
         containerPortOf(publish)?.takeIf { it != port }?.let {
@@ -230,6 +250,12 @@ class Config(env: Map<String, String>) {
         /** A compose mapping's port on this machine: `8790:8790`, `127.0.0.1:8790:8790`, `8790:8790/tcp` → 8790. */
         fun hostPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->
             if (parts.size >= 2) parts[parts.size - 2].toIntOrNull() else parts.single().toIntOrNull()
+        }
+
+        /** The first port of a compose mapping of a range (`9791-9794:8791-8794`): this machine's ([host]), or the container's. */
+        fun rangeStartOf(mapping: String?, host: Boolean): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->
+            val part = if (host) parts.getOrNull(parts.size - 2) ?: parts.last() else parts.last()
+            part.substringBefore('-').toIntOrNull()
         }
 
         /** A compose mapping's port in the container: its last part. */

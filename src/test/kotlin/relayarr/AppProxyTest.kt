@@ -39,6 +39,7 @@ import io.ktor.websocket.readText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.apps.Supervisor
@@ -76,7 +77,10 @@ class AppProxyTest {
      */
     private class FakeSonarr(val base: String = "", port: Int = 0, var password: String = "their password", val username: String = "them") {
         val seen = CopyOnWriteArrayList<String>()
-        var logins = 0
+        val loginCount = java.util.concurrent.atomic.AtomicInteger()
+        val logins: Int get() = loginCount.get()
+        /** Its login answering this instead (an app starting, a proxy in front of it): null for its login as it is. */
+        @Volatile var loginAnswers: HttpStatusCode? = null
         lateinit var origin: String
         private fun authed(cookie: String?) = cookie?.split(";")?.map { it.trim() }?.contains("SonarrAuth=ok") == true
         val server: EmbeddedServer<*, *> = embeddedServer(Netty, port = port, host = "127.0.0.1") {
@@ -88,7 +92,10 @@ class AppProxyTest {
                     call.respondText("<html>Sonarr's own page</html>", ContentType.Text.Html)
                 }
                 post("$base/login") {
-                    logins++
+                    loginCount.incrementAndGet()
+                    loginAnswers?.let { return@post call.respondText("Service Unavailable", status = it) }
+                    // Slow enough that requests at once would meet each other here.
+                    kotlinx.coroutines.delay(50)
                     val form = call.receiveParameters()
                     if (form["username"] == username && form["password"] == password) {
                         call.response.header("Set-Cookie", "SonarrAuth=ok; Path=$base/; HttpOnly")
@@ -128,6 +135,19 @@ class AppProxyTest {
         val client = HttpClient(OkHttp) {
             followRedirects = false
             install(io.ktor.client.plugins.websocket.WebSockets)
+            // Relayarr's own certificate, over HTTPS: trusted here, as Couchdog trusts it by its check.
+            engine {
+                config {
+                    val trustAll = object : javax.net.ssl.X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                        override fun checkServerTrusted(chain: Array<java.security.cert.X509Certificate>, authType: String) = Unit
+                        override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+                    }
+                    val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustAll), java.security.SecureRandom()) }
+                    sslSocketFactory(ssl.socketFactory, trustAll)
+                    hostnameVerifier { _, _ -> true }
+                }
+            }
         }
         var cookie: String? = null
         val pageAt = "http://127.0.0.1:$page"
@@ -167,7 +187,15 @@ class AppProxyTest {
         error("no free ports")
     }
 
-    private fun relayarr(sonarr: FakeSonarr?, ownApps: Set<OwnApp> = emptySet(), dataDir: Path? = null, appsPort: String? = null, block: suspend Relayarr.() -> Unit) {
+    private fun relayarr(
+        sonarr: FakeSonarr?,
+        ownApps: Set<OwnApp> = emptySet(),
+        dataDir: Path? = null,
+        appsPort: String? = null,
+        https: Boolean = false,
+        appsHttpsPort: String? = null,
+        block: suspend Relayarr.() -> Unit,
+    ) {
         sonarr?.let { s -> stops += { s.server.stop(0, 0) } }
         val dir = dataDir ?: Files.createTempDirectory("relayarr-proxy")
         val settings = SettingsStore(dir)
@@ -180,23 +208,26 @@ class AppProxyTest {
         val own = OwnApps(ownApps, dir, http, Supervisor(scope), "python3", scope = scope)
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
-        val first = freePorts(5)
+        // Its page, then the apps' plain ports, Couchdog's HTTPS, and the apps' HTTPS ports.
+        val first = freePorts(10)
         val env = buildMap {
-            put("RELAYARR_DATA", dir.toString()); put("RELAYARR_SETUP", SetupMode.ADOPT.name); put("RELAYARR_HTTPS", "off")
+            put("RELAYARR_DATA", dir.toString()); put("RELAYARR_SETUP", SetupMode.ADOPT.name); put("RELAYARR_HOST", "127.0.0.1")
             put("RELAYARR_PORT", first.toString()); put("RELAYARR_APPS_PORT", appsPort ?: (first + 1).toString())
+            if (https) {
+                put("RELAYARR_HTTPS_PORT", (first + 5).toString()); put("RELAYARR_PUBLISH_HTTPS", "${first + 5}:${first + 5}")
+                put("RELAYARR_APPS_HTTPS_PORT", appsHttpsPort ?: (first + 6).toString())
+            } else {
+                put("RELAYARR_HTTPS", "off")
+            }
             if (OwnApp.SONARR in ownApps) { put("SONARR_URL", OwnApp.SONARR.url); put("SONARR_API_KEY", own.key(OwnApp.SONARR)) } else { put("SONARR_URL", url!!); put("SONARR_API_KEY", "k") }
         }
         val config = Config(env)
         val core = Core(config, ApiClient(http, "Sonarr", env.getValue("SONARR_URL"), "k"), null, sources, relayarr.setup.Setup(emptyList(), SetupMode.ADOPT),
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, http, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "TEST-CODE-2345"))
-        val server = embeddedServer(Netty, applicationEnvironment(), configure = {
-            connector { port = first; host = "127.0.0.1" }
-            for (p in config.appPorts.values) connector { port = p; host = "127.0.0.1" }
-        }) {
-            with(admin) { appPorts() }
-            connector(connector, page = false) { with(admin) { routes() } }
-        }.start(wait = false)
+        // Relayarr's own listeners and routes, as Main sets them up.
+        val tls = if (https) relayarr.pairing.Tls(dir) else null
+        val server = embeddedServer(Netty, applicationEnvironment(), configure = { listeners(config, tls) }) { serve(admin, connector) }.start(wait = false)
         stops += { server.stop(0, 0) }
         runBlocking { Relayarr(first, first + 1, settings, dir, sonarr).block() }
     }
@@ -378,5 +409,136 @@ class AppProxyTest {
             assertEquals("<html>Sonarr's own page</html>", opened.bodyAsText())
             assertEquals(1, sonarr.logins)
         }
+    }
+
+    @Test
+    fun `an app that doesn't answer its login keeps the saved password, and says it didn't answer`() = relayarr(FakeSonarr()) {
+        val sonarr = fake!!
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password", "save" to "on")
+        for (status in listOf(HttpStatusCode.ServiceUnavailable, HttpStatusCode.BadGateway, HttpStatusCode.NotFound, HttpStatusCode.InternalServerError)) {
+            sonarr.loginAnswers = status
+            signIn()
+            val r = get("$sonarrAt/", open())
+            assertEquals(HttpStatusCode.BadGateway, r.status, "$status")
+            assertTrue("Sonarr didn't answer as it should (it answered HTTP ${status.value}): it may be starting or updating." in r.bodyAsText(), r.bodyAsText())
+            assertEquals("their password", logins.get("sonarr", sonarr.origin)?.password, "kept through $status")
+        }
+        // And typed on the form, it's said as not answering, not as a wrong password.
+        val typed = post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
+        assertEquals(HttpStatusCode.BadGateway, typed.status)
+        assertTrue("didn&#39;t answer as it should" in typed.bodyAsText() || "didn't answer as it should" in typed.bodyAsText())
+        sonarr.loginAnswers = null
+        signIn()
+        assertEquals(HttpStatusCode.OK, get("$sonarrAt/", open()).status, "back, it signs in with the password it kept")
+    }
+
+    @Test
+    fun `requests at once on a new session sign in once, under one lock`() = relayarr(FakeSonarr()) {
+        val sonarr = fake!!
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password", "save" to "on")
+        signIn()
+        val app = open()
+        val before = sonarr.logins
+        val answers = kotlinx.coroutines.coroutineScope { val scope = this
+            (1..20).map { scope.async(kotlinx.coroutines.Dispatchers.IO) { get("$sonarrAt/initialize.json", app, accept = "application/json").status } }.map { it.await() }
+        }
+        assertTrue(answers.all { it == HttpStatusCode.OK }, "$answers")
+        assertEquals(1, sonarr.logins - before, "one sign-in for them all")
+        // A wrong saved password, tried by requests at once: turned down once, never once each.
+        sonarr.password = "changed"
+        signIn()
+        val app2 = open()
+        val tried = sonarr.logins
+        kotlinx.coroutines.coroutineScope { val scope = this
+            (1..10).map { scope.async(kotlinx.coroutines.Dispatchers.IO) { get("$sonarrAt/initialize.json", app2, accept = "application/json").status } }.map { it.await() }
+        }
+        assertEquals(1, sonarr.logins - tried, "the refused password tried once")
+        assertNull(logins.get("sonarr", sonarr.origin))
+    }
+
+    @Test
+    fun `a request target that isn't a path of this host's is refused, never sent on with the app's sign-in`() = relayarr(FakeSonarr()) {
+        val sonarr = fake!!
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
+        val app = open()
+        get("$sonarrAt/", app)
+        val seen = sonarr.seen.size
+        for (target in listOf("@evil.example/x", "http://evil.example/x", "//evil.example/x")) {
+            val status = java.net.Socket("127.0.0.1", apps).use { socket ->
+                socket.getOutputStream().write("GET $target HTTP/1.1\r\nHost: 127.0.0.1:$apps\r\nCookie: ${AppProxy.cookieOf(OwnApp.SONARR)}=$app\r\nConnection: close\r\n\r\n".toByteArray())
+                socket.getInputStream().bufferedReader().readLine()
+            }
+            assertTrue(status.startsWith("HTTP/1.1 400"), "$target: $status")
+        }
+        assertEquals(seen, sonarr.seen.size, "Sonarr was asked nothing more")
+        // A query with a bare key passes as it is.
+        get("$sonarrAt/initialize.json?abc&t=5", app, accept = "application/json")
+        assertTrue(sonarr.seen.last().startsWith("GET initialize.json?abc=&t=5") || sonarr.seen.last().startsWith("GET initialize.json?abc&t=5"), sonarr.seen.last())
+    }
+
+    @Test
+    fun `another port of this host may link to an app's port but not fetch from it`() = relayarr(FakeSonarr()) {
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
+        val app = open()
+        suspend fun fetch(site: String, mode: String) = client.get("$sonarrAt/initialize.json") {
+            header("Cookie", "${AppProxy.cookieOf(OwnApp.SONARR)}=$app"); header("Sec-Fetch-Site", site); header("Sec-Fetch-Mode", mode)
+        }.status
+        assertEquals(HttpStatusCode.Forbidden, fetch("same-site", "cors"))
+        assertEquals(HttpStatusCode.Forbidden, fetch("same-site", "no-cors"))
+        assertEquals(HttpStatusCode.Forbidden, fetch("cross-site", "no-cors"))
+        assertEquals(HttpStatusCode.OK, fetch("same-origin", "cors"))
+        assertEquals(HttpStatusCode.OK, fetch("same-site", "navigate"), "a link from Relayarr's page")
+        // Relayarr's Open isn't fetched from elsewhere either.
+        val opened = client.get("$pageAt/open/sonarr") { header("Cookie", "${Admin.COOKIE}=$cookie"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "no-cors") }
+        assertEquals(HttpStatusCode.Forbidden, opened.status)
+    }
+
+    @Test
+    fun `a Relayarr session that ends, by a new password, ends the app port's too`() = relayarr(FakeSonarr()) {
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
+        val app = open()
+        assertEquals(HttpStatusCode.OK, get("$sonarrAt/", app).status)
+        settings.update { it.copy(account = Account.of("me", "a new password")) }
+        assertEquals("$pageAt/open/sonarr", get("$sonarrAt/", app).headers["Location"])
+    }
+
+    @Test
+    fun `over HTTPS the app opens on its HTTPS port with a Secure cookie, and never on a plain one`() = relayarr(FakeSonarr(), https = true) {
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
+        val handover = get("https://127.0.0.1:${page + 5}/open/sonarr").headers["Location"]!!
+        assertTrue(handover.startsWith("https://127.0.0.1:${page + 6}${AppProxy.ENTER}?token="), handover)
+        val entered = get(handover)
+        val set = entered.headers.getAll("Set-Cookie")!!.single()
+        assertTrue("Secure" in set && "SameSite=Strict" in set, set)
+        val app = set.substringAfter('=').substringBefore(';')
+        assertEquals("<html>Sonarr's own page</html>", get("https://127.0.0.1:${page + 6}/", app).bodyAsText())
+        // From the plain page, its plain port.
+        assertTrue(get("$pageAt/open/sonarr").headers["Location"]!!.startsWith("$sonarrAt${AppProxy.ENTER}"))
+    }
+
+    @Test
+    fun `with the apps' HTTPS ports off, a page reached over HTTPS says so rather than open them over plain HTTP`() = relayarr(FakeSonarr(), https = true, appsHttpsPort = "off") {
+        signIn()
+        assertEquals("/apps", get("https://127.0.0.1:${page + 5}/open/sonarr").headers["Location"])
+        val card = get("https://127.0.0.1:${page + 5}/apps").bodyAsText().substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
+        assertTrue("Over HTTPS, Relayarr opens Sonarr only over HTTPS" in card && "/open/sonarr" !in card, card)
+        assertTrue("/open/sonarr" in get("$pageAt/apps").bodyAsText(), "over plain HTTP, its plain port")
+    }
+
+    @Test
+    fun `Open links to the apps' ports as published, and a published range that doesn't match is warned of`() {
+        val config = Config(mapOf("RELAYARR_PUBLISH_APPS" to "18791-18794:8791-8794", "RELAYARR_PUBLISH_APPS_HTTPS" to "127.0.0.1:28795-28798:8795-8798"))
+        assertEquals(18791, config.appPortsPublished[OwnApp.SONARR])
+        assertEquals(18794, config.appPortsPublished[OwnApp.SABNZBD])
+        assertEquals(28796, config.appHttpsPortsPublished[OwnApp.RADARR])
+        assertEquals(8791, Config(emptyMap()).appPortsPublished[OwnApp.SONARR])
+        val moved = Config(mapOf("RELAYARR_APPS_PORT" to "9791", "RELAYARR_PUBLISH_APPS" to "8791-8794:8791-8794")).portsSaid()
+        assertTrue(moved.any { it.first && "RELAYARR_PUBLISH_APPS publishes container ports from 8791, but the apps' pages listen from 9791" in it.second }, "$moved")
     }
 }

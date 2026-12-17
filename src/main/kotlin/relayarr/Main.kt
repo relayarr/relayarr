@@ -224,24 +224,9 @@ fun main(args: Array<String>) {
     embeddedServer(
         Netty,
         environment = applicationEnvironment { this.log = LoggerFactory.getLogger("relayarr.http") },
-        configure = {
-            connector { port = config.port; host = config.host }
-            val httpsPort = config.httpsPort
-            if (tls != null && httpsPort != null) {
-                sslConnector(tls.keyStore, Tls.ALIAS, { tls.password }, { tls.password }) { port = httpsPort; host = config.host }
-            }
-            // The apps' own pages, each on a port of its own (its own origin), over HTTPS too while HTTPS is on.
-            for (appPort in config.appPorts.values) connector { port = appPort; host = config.host }
-            if (tls != null) {
-                for (appPort in config.appHttpsPorts.values) sslConnector(tls.keyStore, Tls.ALIAS, { tls.password }, { tls.password }) { port = appPort; host = config.host }
-            }
-        },
+        configure = { listeners(config, tls) },
     ) {
-        with(admin) { appPorts() }
-        connector(connector, page = false) {
-            hookRoutes()
-            with(admin) { routes() }
-        }
+        serve(admin, connector, hookRoutes)
         // Relayarr's own apps fetched (the first time) and started; stopped with it.
         own.start()
         java.lang.Runtime.getRuntime().addShutdownHook(Thread {
@@ -288,6 +273,32 @@ internal class Hooks(private val config: Config, private val own: OwnApps, priva
 }
 
 /** The profile pickers for what Relayarr adds to Sonarr ([shows]) and Radarr ([films]), shared by setup and the adds. */
+/**
+ * Where Relayarr listens: its page over plain HTTP, Couchdog's HTTPS, and each app's own pages on a port of its own (its
+ * own origin), over HTTPS too while HTTPS is on.
+ */
+internal fun io.ktor.server.engine.ApplicationEngine.Configuration.listeners(config: Config, tls: Tls?) {
+    connector { port = config.port; host = config.host }
+    val httpsPort = config.httpsPort
+    // Each connector its own copy of the password: one that's read is cleared, which would leave the next none.
+    if (tls != null && httpsPort != null) {
+        sslConnector(tls.keyStore, Tls.ALIAS, { tls.password.copyOf() }, { tls.password.copyOf() }) { port = httpsPort; host = config.host }
+    }
+    for (appPort in config.appPorts.values) connector { port = appPort; host = config.host }
+    if (tls != null) {
+        for (appPort in config.appHttpsPorts.values) sslConnector(tls.keyStore, Tls.ALIAS, { tls.password.copyOf() }, { tls.password.copyOf() }) { port = appPort; host = config.host }
+    }
+}
+
+/** What Relayarr answers: the apps' own ports first (every request there is the app's), then the protocol and its page. */
+internal fun io.ktor.server.application.Application.serve(admin: relayarr.server.Admin, connector: Connector, more: Route.() -> Unit = {}) {
+    with(admin) { appPorts() }
+    connector(connector, page = false) {
+        more()
+        with(admin) { routes() }
+    }
+}
+
 data class AddProfiles(val shows: relayarr.arr.AddProfile?, val films: relayarr.arr.AddProfile?)
 
 /**
