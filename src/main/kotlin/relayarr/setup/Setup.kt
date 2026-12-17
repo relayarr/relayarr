@@ -81,6 +81,8 @@ class Setup(
     private val retryEvery: Duration = 10.seconds,
     private val attempts: Int = 60,
     private val record: SetUpRecord = SetUpRecord(),
+    /** Told an app's name each time a run of its recipe ends with nothing failed or refused. */
+    private val setUp: suspend (app: String) -> Unit = {},
 ) {
     init {
         record.migrate(recipes.filter { it is Owned })
@@ -206,6 +208,13 @@ class Setup(
                         failed.remove(recipe.app)
                         details.remove(recipe.app)
                         refusedSteps.remove(recipe.app)
+                        try {
+                            setUp(recipe.app)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            log.warn("{} is set up, but what waited for it failed: {}", recipe.app, said(e))
+                        }
                     }
                     return
                 } catch (e: CancellationException) {

@@ -51,7 +51,7 @@ enum class OwnApp(val title: String, val port: Int, val source: List<String>) {
 
 /**
  * The apps Relayarr runs itself ([chosen]): each fetched from upstream's own builds ([Manifest], [AppFetch]) into
- * `apps/<app>-<version>` in [data], then run by the [supervisor] with its own data in `<data>/<app>/`, with an API key
+ * `apps/<app>-<version>` in [data] (or in a folder shared with other Relayarrs, `RELAYARR_APPS_DIR`), then run by the [supervisor] with its own data in `<data>/<app>/`, with an API key
  * Relayarr makes once and keeps (`apps/keys.json`, owner-only). SABnzbd runs on [python], its settings file written
  * before it starts ([writeSabnzbd]), with RARLAB's unrar beside it where RARLAB builds one.
  *
@@ -83,6 +83,8 @@ class OwnApps(
      * it has started well, as the launcher may still go back to the version before ([relayarr.update.Launcher.awaitTrusted]).
      */
     private val trusted: suspend (what: String) -> Unit = {},
+    /** Where the apps' builds are fetched (`RELAYARR_APPS_DIR`), when it's a folder shared with other Relayarrs; else `apps/` in [data]. */
+    sharedApps: Path? = null,
 ) {
     /** The apps Relayarr runs now: changed with [update] (on its page) and started or stopped at once. */
     @Volatile
@@ -98,9 +100,12 @@ class OwnApps(
     private var started = false
 
     private val apps = data.resolve("apps")
-    private val fetches = OwnApp.entries.filter { manifest.containsKey(it.key) }.associateWith { app -> AppFetch(app.key, manifest.getValue(app.key), platform, apps, http) }
+    private val shared = sharedApps != null
+    private val builds = sharedApps ?: apps
+    private fun newFetch(name: String, build: AppBuild) = AppFetch(name, build, platform, builds, http, shared = shared)
+    private val fetches = OwnApp.entries.filter { manifest.containsKey(it.key) }.associateWith { app -> newFetch(app.key, manifest.getValue(app.key)) }
     private val previous = OwnApp.entries.filter { manifest.containsKey(it.key) }.mapNotNull { app ->
-        manifest.getValue(app.key).previous?.takeIf { it.forPlatform(platform) != null }?.let { app to AppFetch(app.key, it, platform, apps, http) }
+        manifest.getValue(app.key).previous?.takeIf { it.forPlatform(platform) != null }?.let { app to newFetch(app.key, it) }
     }.toMap()
 
     /**
@@ -109,7 +114,7 @@ class OwnApps(
      */
     private val unrarFetch: AppFetch? = manifest["unrar"]
         ?.takeIf { it.forPlatform(platform) != null }
-        ?.let { AppFetch("unrar", it, platform, apps, http) }
+        ?.let { newFetch("unrar", it) }
     internal val unrar: AppFetch? get() = unrarFetch?.takeIf { OwnApp.SABNZBD in chosen }
     private val running = java.util.concurrent.ConcurrentHashMap(OwnApp.entries.associateWith { CompletableDeferred<Unit>() })
     private val afresh = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -149,7 +154,16 @@ class OwnApps(
     /** Starts every chosen app: each fetched first, if it isn't there yet, then kept up by the supervisor. */
     fun start() {
         started = true
+        if (shared) letGoOwnBuilds()
         for (app in chosen) supervisor.start(app.key) { launchFor(app) }
+    }
+
+    /** With a shared folder, the builds fetched into the data folder's own `apps/` before it (its keys stay). */
+    private fun letGoOwnBuilds() {
+        if (!Files.isDirectory(apps) || (Files.exists(builds) && Files.isSameFile(apps, builds))) return
+        val names = manifest.keys.map { "$it-" }
+        Files.list(apps).use { paths -> paths.filter { p -> Files.isDirectory(p) && names.any { p.fileName.toString().startsWith(it) } }.toList() }
+            .forEach { runCatching { AppFetch.deleteTree(it) }.onSuccess { _ -> log.info("Let go of {}: the apps are fetched into RELAYARR_APPS_DIR", it) } }
     }
 
     /**
@@ -360,7 +374,8 @@ class OwnApps(
     }
 
     private fun launch(app: OwnApp, build: AppFetch): Launch {
-        val appData = data.resolve(app.key)
+        // Whole, as a leftover in a shared folder is known by it (its arguments name this Relayarr's data).
+        val appData = data.resolve(app.key).toAbsolutePath().normalize()
         val log = appData.resolve("relayarr-run.log")
         val check: suspend () -> String? = { versionCheck(app, build) ?: if (Manifest.windows) portCheck(app) else null }
         if (app == OwnApp.SABNZBD) {
@@ -402,11 +417,19 @@ class OwnApps(
         )
     }
 
-    /** Whether a program is one of [app]'s installs' (any version's: `apps/<app>-<version>/`), or SABnzbd's unrar. */
-    private fun owns(app: OwnApp): (Path) -> Boolean {
-        val root = apps.toAbsolutePath().normalize()
+    /**
+     * Whether a process is one of [app]'s: its program in one of [app]'s installs (any version's: `<app>-<version>/`), or
+     * SABnzbd's unrar; and, where the installs are shared with other Relayarrs, run on this one's data for it, as
+     * its arguments say (a process whose arguments can't be read is never taken for this one's).
+     */
+    private fun owns(app: OwnApp): (Path, List<String>) -> Boolean {
+        val root = builds.toAbsolutePath().normalize()
         val prefixes = listOf("${app.key}-") + if (app == OwnApp.SABNZBD) listOf("unrar-") else emptyList()
-        return { program -> program.startsWith(root) && program.nameCount > root.nameCount && prefixes.any { program.getName(root.nameCount).toString().startsWith(it) } }
+        val appData = data.resolve(app.key).toAbsolutePath().normalize().toString()
+        return { program, arguments ->
+            program.startsWith(root) && program.nameCount > root.nameCount && prefixes.any { program.getName(root.nameCount).toString().startsWith(it) } &&
+                (!shared || arguments.any { it.substringAfter('=').let { path -> path == appData || path.startsWith(appData + java.io.File.separator) } })
+        }
     }
 
     /**

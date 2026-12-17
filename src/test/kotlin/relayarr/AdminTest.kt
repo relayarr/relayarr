@@ -7,6 +7,8 @@ import io.ktor.client.engine.mock.respondError
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
@@ -31,6 +33,10 @@ import relayarr.settings.SettingsStore
 import relayarr.settings.UsenetSettings
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -43,8 +49,14 @@ class AdminTest {
         const val CODE = "TEST-CODE-2345"
     }
 
-    private class Page(val client: HttpClient, val settings: SettingsStore, val connector: Connector, val dir: Path) {
+    private class Page(val client: HttpClient, val settings: SettingsStore, val connector: Connector, val dir: Path, val admin: Admin) {
         var cookie: String? = null
+
+        /** `POST /setup.json`, as a script sends it: no cookie, no Origin. */
+        suspend fun setUp(body: String): HttpResponse = client.post("/setup.json") {
+            header("Content-Type", "application/json")
+            setBody(body)
+        }
 
         suspend fun get(path: String): HttpResponse = client.get(path) { cookie?.let { header("Cookie", "${Admin.COOKIE}=$it") } }
 
@@ -85,7 +97,7 @@ class AdminTest {
             release = { release }, releaseCheckOn = { settings.get().releaseCheck ?: true })
         application { connector(connector, page = false) { with(admin) { routes() } } }
         // No following redirects: where each answer sends the browser is what's checked.
-        Page(createClient { followRedirects = false }, settings, connector, dir).block()
+        Page(createClient { followRedirects = false }, settings, connector, dir, admin).block()
     }
 
     private fun eventsOf(dir: Path): relayarr.events.Events {
@@ -779,4 +791,180 @@ class AdminTest {
         assertTrue(old.any { it.first && "RELAYARR_PUBLISH publishes container port 8790, but Relayarr's page listens on 8789" in it.second }, "$old")
         assertEquals(mapOf(8789 to false), relayarr.discovery.Advertise.portsOf(Config(mapOf("RELAYARR_HTTPS" to "off"))))
     }
+
+    /** A whole unattended setup: Relayarr installs all four, with a provider, two indexers and Quick settings. */
+    private fun unattended(code: String = CODE, password: String = "a long password") = """
+        {"code": "$code", "account": {"username": "admin", "password": "$password"}, "name": "Den",
+         "run": ["sonarr", "radarr", "prowlarr", "sabnzbd"],
+         "usenet": {"host": "127.0.0.1", "port": 1, "ssl": false, "username": "me", "password": "usenet-secret", "connections": 4},
+         "indexers": [{"name": "Generic Newznab", "url": "https://ix.example", "apiKey": "ix-secret"}, {"name": "NZBgeek", "apiKey": "geek-secret"}],
+         "quick": {"sabnzbd": {"removefailed": true, "speed": {"limit": 5, "scheduled": true, "fullFrom": 1, "fullUntil": 7}}, "sonarr": {"x265": true, "profile": ""}}}
+    """.trimIndent()
+
+    /** An indexer at ix.example turning down its key, as Newznab does. */
+    private val indexerRefusing = HttpClient(MockEngine { request ->
+        if (request.url.host == "ix.example") respond("""<error code="100" description="Incorrect user credentials"/>""", HttpStatusCode.OK)
+        else respond("""{"version":"4.0.20.3014","queue":{}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+    })
+
+    @Test
+    fun `setup json does the first run in one call, and the page then opens on the home page`() = withPage(apps = indexerRefusing) {
+        val root = org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as ch.qos.logback.classic.Logger
+        val logged = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().apply { start() }
+        root.addAppender(logged)
+        val made = try { setUp(unattended()) } finally { root.detachAppender(logged) }
+        assertEquals(HttpStatusCode.OK, made.status)
+        val answer = relayarr.protocol.ProtocolJson.parseToJsonElement(made.bodyAsText()).jsonObject
+        assertEquals("made", answer["account"]!!.jsonPrimitive.content)
+        assertEquals(OwnApp.entries.associate { it.key to "fetching" }, answer["apps"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content })
+        assertEquals(false, answer["usenet"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "the provider's test, said")
+        val (ix, geek) = answer["indexers"]!!.jsonArray.map { it.jsonObject }
+        assertEquals("Generic Newznab turned down the API key.", ix["said"]!!.jsonPrimitive.content)
+        assertEquals(false, geek["tested"]!!.jsonPrimitive.boolean, "Prowlarr isn't running yet to test it")
+        assertEquals(mapOf("removefailed" to "waiting", "speed" to "waiting"), answer["quick"]!!.jsonObject["sabnzbd"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content })
+        // Saved as the page's steps save it, the first run done.
+        val s = settings.get()
+        assertEquals("admin", s.account?.username)
+        assertTrue(s.account!!.matches("a long password"))
+        assertEquals("Den", s.name)
+        assertEquals(OwnApp.entries.associate { it.key to AppChoice(AppChoice.OWN) }, s.apps)
+        assertEquals(UsenetSettings("127.0.0.1", 1, false, "me", "usenet-secret", 4), s.usenet)
+        assertEquals(listOf(IndexerSettings("Generic Newznab", "ix-secret", "https://ix.example"), IndexerSettings("NZBgeek", "geek-secret")), s.indexers)
+        assertEquals(true, s.firstRunDone)
+        assertFalse(Files.exists(dir.resolve("setup-code")), "the code is used")
+        // The Quick settings wait for their apps, in the fields their forms take.
+        val waiting = Files.readString(dir.resolve("quick-waiting.json"))
+        assertTrue("\"fullFrom\":\"1\"" in waiting && "\"choice\":\"on\"" in waiting, waiting)
+        // Signing in opens the home page.
+        post("/sign-in", "username" to "admin", "password" to "a long password")
+        assertEquals(HttpStatusCode.OK, get("/").status)
+        assertTrue("id=\"quick\"" in get("/").bodyAsText())
+        // No password or key is in the answer or the log.
+        val log = logged.list.joinToString("\n") { it.formattedMessage }
+        assertTrue("Set up by POST /setup.json" in log, log)
+        listOf("a long password", "usenet-secret", "ix-secret", "geek-secret").forEach { assertTrue(it !in made.bodyAsText() && it !in log, it) }
+    }
+
+    @Test
+    fun `setup json needs the setup code, counted with the page's, and is refused once an account exists`() = withPage {
+        assertEquals(HttpStatusCode.Unauthorized, setUp("""{"account": {"username": "admin", "password": "pw"}}""").status)
+        assertEquals(HttpStatusCode.Unauthorized, setUp(unattended(code = "WRONG-CODE-0000")).status)
+        assertEquals(HttpStatusCode.BadRequest, setUp("not json").status)
+        assertNull(settings.get().account)
+        // Wrong codes count toward the page's limit, and the page's toward its.
+        repeat(8) { get("/welcome?code=WRONG-$it") }
+        assertEquals(HttpStatusCode.TooManyRequests, setUp(unattended()).status)
+        assertEquals(HttpStatusCode.TooManyRequests, get("/welcome?code=$CODE").status)
+    }
+
+    @Test
+    fun `setup json is refused once the page made the account`() = withPage {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        val refused = setUp(unattended())
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertEquals("me", settings.get().account?.username)
+    }
+
+    @Test
+    fun `a field setup json can't use is a 422 naming it, with nothing saved`() = withPage(apps = answering) {
+        fun body(extra: String) = """{"code": "$CODE", "account": {"username": "admin", "password": "pw"}$extra}"""
+        suspend fun field(extra: String): String {
+            val r = setUp(body(extra))
+            assertEquals(HttpStatusCode.UnprocessableEntity, r.status, extra)
+            return relayarr.protocol.ProtocolJson.parseToJsonElement(r.bodyAsText()).jsonObject["field"]!!.jsonPrimitive.content
+        }
+        assertEquals("colour", field(""", "colour": "blue""""))
+        val empty = setUp("""{"code": "$CODE", "account": {"username": "admin", "password": ""}}""")
+        assertEquals(HttpStatusCode.UnprocessableEntity, empty.status)
+        assertTrue("\"field\":\"account.password\"" in empty.bodyAsText())
+        assertEquals("run[0]", field(""", "run": ["lidarr"]"""))
+        assertEquals("apps.sonarr", field(""", "run": ["sonarr"], "apps": {"sonarr": {"url": "http://sonarr:8989", "apiKey": "k"}}"""))
+        assertEquals("apps.radarr.url", field(""", "apps": {"radarr": {"url": "radarr:7878", "apiKey": "k"}}"""))
+        assertEquals("usenet", field(""", "apps": {"sabnzbd": {"url": "http://sab:8080", "apiKey": "k"}}, "usenet": {"host": "news.example.com"}"""))
+        assertEquals("usenet.port", field(""", "run": ["sabnzbd"], "usenet": {"host": "news.example.com", "port": 0}"""))
+        assertEquals("indexers[0].apiKey", field(""", "run": ["prowlarr"], "indexers": [{"name": "NZBgeek"}]"""))
+        assertEquals("quick.sonarr.bitrate", field(""", "quick": {"sonarr": {"bitrate": true}}"""))
+        assertEquals("quick.sabnzbd.speed", field(""", "quick": {"sabnzbd": {"speed": {"limit": 5, "scheduled": true}}}"""))
+        // The household's own app, tested as Continue tests it: one that doesn't answer is said, and nothing saved.
+        assertEquals("apps.sonarr", field(""", "apps": {"sonarr": {"url": "http://nothing:8989", "apiKey": "k"}}"""))
+        assertNull(settings.get().account)
+        assertFalse(Files.exists(dir.resolve("quick-waiting.json")))
+    }
+
+    @Test
+    fun `the same setup json sent again is answered the same and changes nothing, and any other is too late`() = withPage(apps = indexerRefusing) {
+        val first = setUp(unattended())
+        val before = settings.get()
+        val again = setUp(unattended())
+        assertEquals(HttpStatusCode.OK, again.status)
+        assertEquals(first.bodyAsText(), again.bodyAsText())
+        assertEquals(before, settings.get(), "nothing changed")
+        assertEquals(HttpStatusCode.Conflict, setUp(unattended(password = "another password")).status)
+        // Pretty-printed or not, it's the same body.
+        assertEquals(HttpStatusCode.OK, setUp(unattended().replace("\n", " ").replace("  ", " ")).status)
+    }
+
+    @Test
+    fun `quick settings for the household's own app allow Relayarr to change it, and wait until it uses it`() {
+        val asked = mutableListOf<String>()
+        withPage(
+            env = mapOf("SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "sab-key"),
+            apps = HttpClient(MockEngine { request ->
+                val mode = request.url.parameters["mode"] ?: (request.body as? io.ktor.client.request.forms.FormDataContent)?.formData?.get("mode")
+                asked += mode.orEmpty()
+                respond(
+                    when (mode) {
+                        "get_config" -> """{"config":{"misc":{"schedlines":[]}}}"""
+                        else -> """{"version":"4.5.1","queue":{},"status":true}"""
+                    },
+                    HttpStatusCode.OK, headersOf("Content-Type", "application/json"),
+                )
+            }),
+        ) {
+            val made = setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "pw"}, "apps": {"sabnzbd": {"url": "http://sab:8080", "apiKey": "sab-key"}}, "quick": {"sabnzbd": {"removefailed": true}}}""")
+            assertEquals(HttpStatusCode.OK, made.status, made.bodyAsText())
+            assertEquals("connected", relayarr.protocol.ProtocolJson.parseToJsonElement(made.bodyAsText()).jsonObject["apps"]!!.jsonObject["sabnzbd"]!!.jsonPrimitive.content)
+            assertEquals(setOf("sabnzbd"), settings.get().allowed)
+            // An app Relayarr installs waits to be set up; the household's is used at once.
+            admin.applyWaiting("SABnzbd")
+            assertTrue(Files.exists(dir.resolve("quick-waiting.json")), "not one Relayarr installed")
+            admin.applyWaiting()
+            assertFalse(Files.exists(dir.resolve("quick-waiting.json")))
+            assertTrue(asked.any { it.startsWith("set_config") }, asked.toString())
+        }
+    }
+
+
+    @Test
+    fun `setup json keeps what the installer found for an app it installs, and counts other bodies for the account against the limit`() = withPage(
+        env = mapOf("SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "found-key"),
+    ) {
+        assertEquals(HttpStatusCode.OK, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "pw"}, "run": ["sabnzbd"]}""").status)
+        assertEquals(AppChoice(AppChoice.OWN, "http://sab:8080", "found-key"), settings.get().apps["sabnzbd"], "kept, to copy its provider from")
+        repeat(10) { assertEquals(HttpStatusCode.Conflict, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "guess $it"}}""").status) }
+        assertEquals(HttpStatusCode.TooManyRequests, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "guess"}}""").status)
+    }
+
+    @Test
+    fun `a waiting quick setting the app didn't answer for waits for the next time`() {
+        var answering = false
+        withPage(
+            env = mapOf("SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "sab-key"),
+            apps = HttpClient(MockEngine { request ->
+                if (!answering && request.url.host == "sab" && (request.body as? io.ktor.client.request.forms.FormDataContent)?.formData?.get("mode") == "get_config") throw java.io.IOException("no route")
+                respond(
+                    if ((request.body as? io.ktor.client.request.forms.FormDataContent)?.formData?.get("mode") == "get_config") """{"config":{"misc":{"schedlines":[]}}}""" else """{"version":"4.5.1","queue":{},"status":true}""",
+                    HttpStatusCode.OK, headersOf("Content-Type", "application/json"),
+                )
+            }),
+        ) {
+            assertEquals(HttpStatusCode.OK, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "pw"}, "apps": {"sabnzbd": {"url": "http://sab:8080", "apiKey": "sab-key"}}, "quick": {"sabnzbd": {"removefailed": true}}}""").status)
+            admin.applyWaiting()
+            assertTrue(Files.exists(dir.resolve("quick-waiting.json")), "kept: SABnzbd didn't answer")
+            answering = true
+            admin.applyWaiting()
+            assertFalse(Files.exists(dir.resolve("quick-waiting.json")))
+        }
+    }
+
 }

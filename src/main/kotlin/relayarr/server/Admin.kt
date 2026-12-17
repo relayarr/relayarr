@@ -10,6 +10,7 @@ import io.ktor.server.request.header
 import io.ktor.server.request.host
 import io.ktor.server.request.port
 import io.ktor.server.request.receiveParameters
+import io.ktor.server.request.receiveText
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
@@ -20,6 +21,7 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +110,39 @@ class Admin(
     /** Wrong setup codes, by client: past [CODE_TRIES] an hour, that one waits. */
     private val codes = TryLimit(CODE_TRIES, java.time.Duration.ofHours(1))
 
+    /** Quick settings given to `POST /setup.json`, until their apps can take them ([applyWaiting]). */
+    private val waitingQuick = QuickWaiting(runtime().config.data)
+    private val waitingLock = kotlinx.coroutines.sync.Mutex()
+
+    private val unattended = UnattendedSetup(settings, setupCode, codes, checks, ::preset, ::testMine, waitingQuick)
+
+    /**
+     * Applies the Quick settings waiting for their app ([QuickWaiting]): with [setUp], those of that app (by title),
+     * when it's one Relayarr installed and it was just set up; without, those of the household's own apps, which take
+     * them as soon as Relayarr uses them. Each is applied as on the page, the profile last (choosing it changes the
+     * settings, which ends the setup this may run in), and said in the log. One the app didn't answer for waits for the
+     * next time; the rest are done with, applied or refused.
+     */
+    suspend fun applyWaiting(setUp: String? = null) = waitingLock.withLock {
+        for ((key, waiting) in waitingQuick.get()) {
+            val app = OwnApp.entries.firstOrNull { it.key == key } ?: continue
+            val mode = settings.get().apps[key]?.mode
+            if (if (setUp != null) mode != AppChoice.OWN || app.title != setUp else mode != AppChoice.MINE) continue
+            val left = waiting.toMutableMap()
+            for ((setting, fields) in waiting.entries.sortedBy { it.key == AppSettings.PROFILE }) {
+                val applied = appSettings.apply(app, setting, io.ktor.http.Parameters.build { fields.forEach { (k, v) -> append(k, v) } })
+                if (applied.refused?.startsWith(relayarr.popular.NO_ANSWER) == true) {
+                    log.info("{}: Quick setting {} from POST /setup.json waits: {}", app.title, setting, applied.said())
+                    continue
+                }
+                if (applied.refused != null) log.warn("{}: Quick setting {} from POST /setup.json: {}", app.title, setting, applied.said())
+                else log.info("{}: Quick setting {} from POST /setup.json: {}", app.title, setting, applied.said())
+                left -= setting
+                waitingQuick.set(key, left)
+            }
+        }
+    }
+
     fun Route.routes() {
         get("/web/mark.png") { resource("web/mark.png") }
         get("/web/favicon.png") { resource("web/favicon.png") }
@@ -171,6 +206,11 @@ class Admin(
             setupCode.used()
             startSession()
             call.respondRedirect("/apps")
+        }
+        post("/setup.json") {
+            if (!sameOrigin()) return@post forbidden()
+            val answer = unattended.handle(call.receiveText(), client())
+            call.respondText(answer.body.toString(), ContentType.Application.Json, answer.status)
         }
         get("/sign-in") {
             if (settings.get().account == null) return@get call.respondRedirect("/welcome")
@@ -1198,6 +1238,7 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
     }
 
     companion object {
+        private val log = org.slf4j.LoggerFactory.getLogger(Admin::class.java)
         const val COOKIE = "relayarr_session"
 
         /**

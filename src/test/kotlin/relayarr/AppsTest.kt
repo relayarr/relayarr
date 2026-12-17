@@ -184,6 +184,22 @@ class AppsTest {
     }
 
     @Test
+    fun `setup says when an app's recipe ran with nothing failed, and not when it failed`() = runBlocking {
+        val told = mutableListOf<String>()
+        var fails = true
+        val recipe = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Sonarr"
+            override suspend fun steps() = if (fails) throw java.io.IOException("not answering") else emptyList<relayarr.setup.Step>()
+        }
+        val setup = relayarr.setup.Setup(listOf(recipe), retryEvery = 1.milliseconds, attempts = 1, setUp = { told += it })
+        setup.run()
+        assertEquals(emptyList(), told)
+        fails = false
+        setup.run()
+        assertEquals(listOf("Sonarr"), told)
+    }
+
+    @Test
     fun `the loop's checks start each app on its own, never waiting for one slow to answer`() = runBlocking {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         var fast = 0
@@ -362,6 +378,61 @@ class AppsTest {
         trying.cancel()
         assertTrue((wrong.state as AppFetch.State.Failed).why.contains("aren't the build pinned"))
         assertFalse(wrong.isReady())
+    }
+
+    @Test
+    fun `Relayarrs sharing a folder of apps fetch each version once between them, and never let one go`() = runBlocking {
+        val archive = "the archive".toByteArray()
+        var downloads = 0
+        val http = HttpClient(MockEngine { downloads++; respond(ByteReadChannel(archive), HttpStatusCode.OK) })
+        val build = AppBuild("1.0", "s", "App/LICENSE", "App/App", mapOf("any" to Download(listOf("https://a.example/a"), sha(archive), archive.size.toLong(), treeOf())))
+        val shared = Files.createTempDirectory("relayarr-shared")
+        // An earlier version, there for another Relayarr still pinning it.
+        Files.createDirectories(shared.resolve("app-0.9/App"))
+        val fetching = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val secondAsked = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val first = AppFetch("app", build, null, shared, http, shared = true, unpack = { _, into ->
+            fetching.complete(Unit)
+            runBlocking { secondAsked.await() }
+            fakeApp(into)
+        })
+        val second = AppFetch("app", build, null, shared, http, shared = true, unpack = { _, _ -> error("the second never unpacks") })
+        val one = async(Dispatchers.IO) { first.fetch() }
+        fetching.await()
+        // The second asks while the first is still fetching.
+        val two = async(Dispatchers.IO) { secondAsked.complete(Unit); second.fetch() }
+        withTimeout(10.seconds) { one.await(); two.await() }
+        assertEquals(1, downloads, "downloaded once between them")
+        assertEquals(AppFetch.State.Ready, second.state)
+        assertEquals(first.installed, second.installed)
+        assertTrue(Files.isDirectory(shared.resolve("app-0.9")), "nothing in a shared folder is let go")
+        // One whose files were changed isn't used: moved aside, as another may be running it, and fetched again.
+        first.run.toFile().setWritable(true)
+        Files.writeString(first.run, "something else")
+        AppFetch("app", build, null, shared, http, shared = true, unpack = { _, into -> fakeApp(into) }).fetch()
+        assertEquals(2, downloads)
+        assertEquals(null, second.verify())
+        assertEquals("something else", Files.readString(shared.resolve("app-1.0.bad-1/App/App")))
+        // An OwnApps given the folder fetches there; its keys stay in its own data.
+        val data = Files.createTempDirectory("relayarr-data")
+        val scope = CoroutineScope(SupervisorJob())
+        val own = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", sharedApps = shared)
+        assertTrue(own.fetchOf(OwnApp.SONARR)!!.installed.startsWith(shared))
+        own.key(OwnApp.SONARR)
+        assertTrue(Files.exists(data.resolve("apps/keys.json")))
+        // Builds fetched into its own apps/ before are let go at start; its keys stay.
+        Files.createDirectories(data.resolve("apps/sonarr-4.0.0/Sonarr"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = shared).start()
+        assertFalse(Files.exists(data.resolve("apps/sonarr-4.0.0")))
+        assertTrue(Files.exists(data.resolve("apps/keys.json")))
+        // Unless the shared folder is that very folder: then they're the shared builds.
+        Files.createDirectories(data.resolve("apps/sonarr-4.0.0/Sonarr"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = data.resolve("./apps")).start()
+        assertTrue(Files.exists(data.resolve("apps/sonarr-4.0.0")))
+        val link = Files.createSymbolicLink(Files.createTempDirectory("relayarr-link").resolve("apps"), data.resolve("apps"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = link).start()
+        assertTrue(Files.exists(data.resolve("apps/sonarr-4.0.0")), "nor through a link to it")
+        scope.cancel()
     }
 
     @Test

@@ -66,6 +66,66 @@ is taken only for an address whoever runs Relayarr names whole in `RELAYARR_COUC
 Afterwards: **Sign in**, with "Forgot password?" pointing to `relayarr reset-password` (run in the container, or on
 Windows from an Administrator's window).
 
+## Unattended install
+
+With no one at a browser (a script, a NAS package, configuration management, a test environment that starts a fresh
+Relayarr many times a day), the first run is one request, `POST /setup.json`, which saves what the page's steps save
+and counts the first run done: opening the page afterwards goes to the home page.
+
+```bash
+curl -fsS http://localhost:8789/setup.json -H 'Content-Type: application/json' -d @- <<'JSON'
+{
+  "code": "ABCD-EFGH-JKMN",
+  "account": { "username": "admin", "password": "…" },
+  "name": "Relayarr",
+  "run": ["sonarr", "radarr", "prowlarr", "sabnzbd"],
+  "usenet": { "host": "news.example.com", "port": 563, "ssl": true, "username": "…", "password": "…", "connections": 20 },
+  "indexers": [ { "name": "NZBgeek", "apiKey": "…" }, { "name": "Generic Newznab", "url": "https://indexer.example.com", "apiKey": "…" } ],
+  "quick": { "sabnzbd": { "removefailed": true, "speed": { "limit": 5, "scheduled": true, "fullFrom": 1, "fullUntil": 7 } },
+             "sonarr": { "x265": true, "profile": "" } }
+}
+JSON
+```
+
+- **Only before the account exists, and only with the setup code** (`RELAYARR_SETUP_CODE`, or the one Relayarr logs):
+  without it, or with a wrong one, 401, the wrong ones counted with the page's (ten an hour from one address, then
+  429). Once an account exists, 409, but for the same body that made it (below).
+- **Every part but `account` is optional.** `run` lists the apps Relayarr installs, `apps` the household's own it uses
+  (`{"sonarr": {"url": "http://192.0.2.10:8989", "apiKey": "…"}}`), each tested as the page's Continue tests it; an
+  app in neither is chosen as the page presets it (the household's, where the installer found one, else installed).
+  `usenet` is only for a SABnzbd Relayarr installs, `indexers` only for a Prowlarr it installs.
+- **`quick`** holds Quick settings, by app and setting, as `POST /settings/app/{app}/{setting}` names them: Sonarr's
+  and Radarr's `profile` (a profile's name, `""` for Automatic), `language` and `x265` (`true` or `false`); SABnzbd's
+  `removefailed` (`true` or `false`) and `speed` (`limit` in MB/s, left out for none; `scheduled` with `fullFrom` and
+  `fullUntil`, the hours it downloads at full speed; `replace` to replace a speed schedule of its own). Each waits
+  until its app can take it (one Relayarr installs, once it's fetched and set up; the household's, as soon as Relayarr
+  uses it), and the log says how it went; one the app didn't answer for is tried again the next time. Giving one for the household's app is allowing Relayarr to change it, as
+  Allow does on the page. Settings left out keep their defaults.
+- **The answer says how each part went**: `{"account": "made", "apps": {"sonarr": "fetching", "radarr": "connected",
+  …}, "usenet": {"ok": true, "said": "…"}, "indexers": [{"name": "NZBgeek", "tested": false, "said": "…"}, {"name":
+  "Generic Newznab", "ok": false, "said": "Generic Newznab turned down the API key."}], "quick": {"sabnzbd":
+  {"speed": "waiting"}}}`. An indexer without its own address is tested by Relayarr's Prowlarr once it runs, as on the
+  page. Fetching goes on in the background, followed with `GET /apps/status` once signed in, as the page does.
+- **A field that can't be used** is a 422 naming it, `{"field": "usenet.port", "said": "…"}`, and nothing is saved;
+  so is one of the household's apps that doesn't answer. A body that isn't JSON is a 400.
+- **Sending the same body again** is answered as the first time and changes nothing, so a script can retry after a
+  timeout without knowing whether the first try landed. A retry sent while the first is still under way waits for it.
+  A body naming the same username that isn't the same body is a 409, counted with wrong codes.
+- Passwords and keys are never in the answer or the log.
+
+**Fetched apps shared between installs**: with `RELAYARR_APPS_DIR` set, Relayarr fetches the apps' builds into that
+folder rather than `apps/` in its data folder, and several Relayarrs on one machine, each with its own data folder,
+may share it. An app already there is used once it passes its tree hash, checked before every start as always; one
+that doesn't is moved aside (`<app>-<version>.bad-<n>`) and fetched again. One not there is fetched into it as usual,
+holding its lock file there (`<app>-<version>.lock`) meanwhile, so a second Relayarr fetching the same version waits
+and uses the first's copy. Nothing in it is deleted while another install may use it: pruning old versions is left to
+whoever manages the folder. Builds fetched into the data folder's own `apps/` before it are let go at start. With
+a shared folder, an app left running by an earlier Relayarr is ended at start only when its arguments name this
+Relayarr's data folder; on Windows, where they can't be read, it isn't (there the apps end with Relayarr however it
+ends). The Relayarrs sharing it run as the same user (`PUID` and `PGID`). In a container, mount
+the folder too (a `compose.override.yaml` adding a volume at the path `RELAYARR_APPS_DIR` names); an empty one is given
+to that user at start, as the media folder is.
+
 ## Using apps a household already runs
 
 - Relayarr only adds what it needs beside theirs, each named Relayarr; it never edits their settings. What it would
@@ -86,7 +146,8 @@ How each part works, and what isn't done yet:
 
 - **The apps:** Relayarr fetches upstream's builds (`src/main/resources/apps.json`: each app's version, its source, its
   licence and what runs, and per platform its download's addresses, sha256, size and tree hash; SABnzbd's source runs
-  anywhere its Python does; RARLAB's unrar beside it on linux-x64) into `apps/<app>-<version>/` in its data folder,
+  anywhere its Python does; RARLAB's unrar beside it on linux-x64) into `apps/<app>-<version>/` in its data folder (or
+  `RELAYARR_APPS_DIR`, shared: [Unattended install](#unattended-install)),
   checked, unpacked beside their place, made read-only and moved in once whole, a failed download tried again by
   itself; and runs them as supervised children, each with its own data in `<app>/` in the data folder (its output
   in `relayarr-run.log` there, rotated at 10 MB; the highest version run on it in `relayarr-version`), checked against

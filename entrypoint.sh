@@ -23,6 +23,10 @@ if [ "$(id -u)" = 0 ]; then
   if [ -d /data ] && [ "$(stat -c %u:%g /data)" != "$PUID:$PGID" ] && [ -z "$(ls -A /data)" ]; then
     chown "$PUID:$PGID" /data || true
   fi
+  # A folder of apps shared with other Relayarrs (RELAYARR_APPS_DIR): likewise, only when it's empty.
+  if [ -n "$RELAYARR_APPS_DIR" ] && [ -d "$RELAYARR_APPS_DIR" ] && [ "$(stat -c %u:%g "$RELAYARR_APPS_DIR")" != "$PUID:$PGID" ] && [ -z "$(ls -A "$RELAYARR_APPS_DIR")" ]; then
+    chown "$PUID:$PGID" "$RELAYARR_APPS_DIR" || true
+  fi
   exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi
 exec "$@"

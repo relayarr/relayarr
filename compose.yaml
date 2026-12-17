@@ -29,6 +29,8 @@ services:
       RELAYARR_MDNS: ${RELAYARR_MDNS:-}
       # The one-time code making the first account needs (install.sh makes it; otherwise Relayarr logs its own).
       RELAYARR_SETUP_CODE: ${RELAYARR_SETUP_CODE:-}
+      # Where the apps' builds are fetched, when shared with other Relayarrs (mount it too): apps/ in its data by default.
+      RELAYARR_APPS_DIR: ${RELAYARR_APPS_DIR:-}
       # Where your own apps' containers reach Relayarr's apps, when you mix them: this service's name by default.
       RELAYARR_ADDRESS: ${RELAYARR_ADDRESS:-}
       # The apps the installer found (install.sh): offered as "Use mine" on the page.

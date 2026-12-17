@@ -75,6 +75,10 @@ class Runtime(
     private val lock = Mutex()
     private var job: Job? = null
 
+    /** Told an app's name ("Sonarr") each time its setup ends with nothing failed or refused ([Setup]). */
+    @Volatile
+    var whenSetUp: suspend (app: String) -> Unit = {}
+
     @Volatile
     lateinit var core: Core
         private set
@@ -160,7 +164,7 @@ class Runtime(
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {
             log.warn("RELAYARR_HOOKS_URL isn't set: Sonarr and Radarr can't tell Relayarr what happens, so only their history is followed")
         }
-        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), record = relayarr.setup.SetUpRecord.of(config.data))
+        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), record = relayarr.setup.SetUpRecord.of(config.data), setUp = { whenSetUp(it) })
         val events = Events(eventLog, delivery, { pairings.pairings }, config.paths, Seen(eventsFolder))
         val catchUp = HistoryCatchUp(
             listOfNotNull(sonarr?.let { HistoryCatchUp.Watched(it, "shows", films = false) }, radarr?.let { HistoryCatchUp.Watched(it, "films", films = true) }),

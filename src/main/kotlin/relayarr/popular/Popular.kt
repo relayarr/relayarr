@@ -50,9 +50,12 @@ suspend fun apply(app: String, setting: String, changes: suspend () -> List<Chan
     return Applied(app, setting, done)
 }
 
+/** How [reason] begins when the app didn't answer, rather than refused. */
+const val NO_ANSWER = "it didn't answer"
+
 /** An app's reason for a refusal, or that it didn't answer. */
 fun reason(e: Exception): String = when (e) {
     is relayarr.arr.ApiException -> e.said
-    is java.io.IOException -> "it didn't answer (${e.message ?: e::class.simpleName})"
+    is java.io.IOException -> "$NO_ANSWER (${e.message ?: e::class.simpleName})"
     else -> e.message ?: e::class.simpleName.orEmpty()
 }
