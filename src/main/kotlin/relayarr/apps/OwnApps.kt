@@ -218,6 +218,8 @@ class OwnApps(
      */
     fun once(app: OwnApp, recipe: Recipe, needs: List<OwnApp> = emptyList(), first: Recipe? = null): Recipe = object : Recipe, relayarr.setup.Owned {
         override val app: String = recipe.app
+        override fun managed(): Map<String, String> = first?.managed().orEmpty() + recipe.managed()
+        override fun migrated(): Set<String> = first?.migrated().orEmpty() + recipe.migrated()
         override suspend fun steps(): List<Step> {
             awaitStarted(app)
             // Its sign-in before anything else ([first]): the rest waits for the apps it needs.
@@ -225,6 +227,16 @@ class OwnApps(
             needs.filter(::runs).forEach { awaitAnswering(it) }
             return recipe.steps()
         }
+    }
+
+    /** Where SABnzbd, when Relayarr runs it, keeps its settings file. */
+    val sabnzbdIni: Path get() = data.resolve(OwnApp.SABNZBD.key).resolve("sabnzbd.ini")
+
+    /** Starts [app] (one Relayarr runs) again, and waits until it answers: what's written before it starts is written again. */
+    suspend fun restartAndWait(app: OwnApp) {
+        running[app] = CompletableDeferred()
+        supervisor.restart(app.key)
+        awaitAnswering(app)
     }
 
     /** Waits until [app] (one Relayarr runs) answers on its address: started, then its own `/ping` (or SABnzbd's page). */
@@ -443,6 +455,13 @@ class OwnApps(
         /** The name other containers reach Relayarr by: its service in `compose.yaml` (`RELAYARR_ADDRESS` to change). */
         const val DEFAULT_ADDRESS = "relayarr"
 
+        /**
+         * Where the household's apps reach Relayarr's unless `RELAYARR_ADDRESS` says: in a container, by its compose
+         * service's name; run on the machine itself (the Windows install), on that machine, where it finds the
+         * household's apps.
+         */
+        fun defaultAddress(inContainer: Boolean): String = if (inContainer) DEFAULT_ADDRESS else "127.0.0.1"
+
         /** Whether something on this machine has [port]: it answers there, or it can't be listened on. */
         fun portTaken(port: Int): Boolean {
             val answers = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), PORT_CHECK_MS) } }.isSuccess
@@ -455,7 +474,7 @@ class OwnApps(
         /** Why [app] isn't started when another program has its port. */
         fun portRefusal(app: OwnApp): String =
             "Port ${app.port} on this PC is in use by another program, so Relayarr's ${app.title} can't start. Close that " +
-                "program, or choose Use mine for ${app.title} if it's your own ${app.title}."
+                "program, or choose I have one for ${app.title} if it's your own ${app.title}."
 
         private const val PORT_CHECK_MS = 500
 

@@ -157,10 +157,19 @@ class ActionsTest {
         val other = sonarr()
         SonarrActions(other.client, null, profile = "Gone").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
         assertEquals(4, other.items.getValue("/series").single()["qualityProfileId"].int())
-        // Relayarr's own Sonarr: Relayarr's profile, whatever's chosen for the household's.
+    }
+
+    @Test
+    fun `Relayarr's own Sonarr gives new shows the profile chosen there, else Relayarr's 1080p one`() = runTest {
         val own = sonarr()
-        SonarrActions(own.client, null, owns = true, profile = "Ultra-HD").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
-        assertEquals(7, own.items.getValue("/series").single()["qualityProfileId"].int())
+        SonarrActions(own.client, null, owns = true, profile = "ultra-hd").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(5, own.items.getValue("/series").single()["qualityProfileId"].int(), "one the household made there")
+        val gone = sonarr()
+        SonarrActions(gone.client, null, owns = true, profile = "Gone").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(7, gone.items.getValue("/series").single()["qualityProfileId"].int(), "one it doesn't have: Relayarr's 1080p")
+        val unchosen = sonarr()
+        SonarrActions(unchosen.client, null, owns = true).get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(7, unchosen.items.getValue("/series").single()["qualityProfileId"].int(), "none chosen: Relayarr's 1080p")
     }
 
     @Test

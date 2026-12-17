@@ -119,11 +119,125 @@ class AppsTest {
     }
 
     @Test
-    fun `an app Relayarr runs is set up as its own, whatever RELAYARR_SETUP says for the household's`() = runBlocking {
+    fun `a refused Add keeps saying why, and what's needed, through the checks after it`() = runBlocking {
+        val theirs = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps() = listOf(relayarr.setup.Step("add SABnzbd as its download client", need = "its link to SABnzbd") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        val setup = relayarr.setup.Setup(listOf(theirs), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        setup.run()
+        assertTrue(setup.refusalsOf("Radarr").isEmpty())
+        assertFalse(setup.repair("Radarr"))
+        assertEquals(mapOf("add SABnzbd as its download client" to "Radarr: Category does not exist"), setup.refusalsOf("Radarr"))
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"), "still needed")
+        setup.run()
+        assertEquals(1, setup.refusalsOf("Radarr").size, "a check after it keeps why")
+        assertNotNull(setup.detailsOf("Radarr"))
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"))
+    }
+
+    @Test
+    fun `in an app Relayarr installed, a step changing the household's app waits for their Add`() = runBlocking {
+        val made = mutableListOf<String>()
+        val prowlarr = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Prowlarr"
+            override suspend fun steps() = listOfNotNull(
+                relayarr.setup.Step("add Sonarr", need = "its connection to Sonarr", theirs = true) { made += "sonarr" }.takeIf { "sonarr" !in made },
+                relayarr.setup.Step("add Radarr", need = "its connection to Radarr") { made += "radarr" }.takeIf { "radarr" !in made },
+            )
+        }
+        val setup = relayarr.setup.Setup(listOf(prowlarr))
+        setup.run()
+        assertEquals(listOf("radarr"), made, "its own Radarr's connection made by itself, never the household's Sonarr's")
+        assertEquals(listOf("its connection to Sonarr"), setup.repairsOf("Prowlarr"))
+        assertEquals(listOf("its connection to Sonarr"), setup.asksOf("Prowlarr"))
+        assertTrue(setup.repair("Prowlarr"))
+        assertEquals(listOf("radarr", "sonarr"), made)
+        assertTrue(setup.asksOf("Prowlarr").isEmpty())
+    }
+
+    @Test
+    fun `a refused Repair of an app Relayarr installed keeps saying why through the checks after it`() = runBlocking {
+        var removed = true
+        val record = relayarr.setup.SetUpRecord()
+        val radarr = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Radarr"
+            override fun managed() = mapOf("client" to "sab")
+            override suspend fun steps() = if (!removed) emptyList() else listOf(relayarr.setup.Step("add SABnzbd as its download client", keys = setOf("client"), need = "its link to SABnzbd") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        record.record("Radarr", mapOf("client" to "sab"))
+        val setup = relayarr.setup.Setup(listOf(radarr), retryEvery = kotlin.time.Duration.ZERO, attempts = 1, record = record)
+        setup.run()
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"), "set up once, then removed: a repair")
+        assertFalse(setup.repair("Radarr"))
+        assertEquals(1, setup.refusalsOf("Radarr").size)
+        setup.run()
+        assertEquals(1, setup.refusalsOf("Radarr").size, "a check after it keeps why")
+        assertNotNull(setup.detailsOf("Radarr"))
+        removed = false
+        setup.run()
+        assertTrue(setup.refusalsOf("Radarr").isEmpty() && setup.detailsOf("Radarr") == null, "once it's there again, nothing to say")
+    }
+
+    @Test
+    fun `the loop's checks start each app on its own, never waiting for one slow to answer`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fast = 0
+        val slow = object : relayarr.setup.Recipe {
+            override val app = "Sonarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { gate.await(); return emptyList() }
+        }
+        val quick = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { fast++; return emptyList() }
+        }
+        val setup = relayarr.setup.Setup(listOf(slow, quick))
+        val loop = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        repeat(3) {
+            setup.start(loop)
+            kotlinx.coroutines.withTimeout(5_000) { while (fast < it + 1) kotlinx.coroutines.delay(5) }
+        }
+        assertEquals(3, fast, "Radarr checked each time while Sonarr's first check still waits")
+        gate.complete(Unit)
+        loop.cancel()
+    }
+
+    @Test
+    fun `an app slow to answer never holds up the others' checks`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fast = 0
+        val slow = object : relayarr.setup.Recipe {
+            override val app = "Sonarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { gate.await(); return emptyList() }
+        }
+        val quick = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { fast++; return emptyList() }
+        }
+        val setup = relayarr.setup.Setup(listOf(slow, quick))
+        val first = launch { setup.run() }
+        kotlinx.coroutines.withTimeout(5_000) { while (fast < 1) kotlinx.coroutines.delay(5) }
+        kotlinx.coroutines.withTimeout(5_000) { setup.run() }
+        assertEquals(2, fast, "checked again while Sonarr's first check is still waiting")
+        gate.complete(Unit)
+        first.join()
+    }
+
+    @Test
+    fun `an app Relayarr installed is set up by itself, the household's gets only what's needed, and only when asked`() = runBlocking {
         val done = mutableListOf<String>()
         fun recipe(name: String, owned: Boolean): relayarr.setup.Recipe {
-            var left = true
-            val steps = { if (left) listOf(relayarr.setup.Step("set $name") { done += name; left = false }) else emptyList() }
+            val left = mutableSetOf("link", "prefer")
+            val steps = {
+                listOfNotNull(
+                    relayarr.setup.Step("add $name's link", need = "its link to Relayarr") { done += "$name link"; left -= "link" }.takeIf { "link" in left },
+                    relayarr.setup.Step("set $name's preference") { done += "$name prefer"; left -= "prefer" }.takeIf { "prefer" in left },
+                )
+            }
             return if (owned) object : relayarr.setup.Recipe, relayarr.setup.Owned {
                 override val app = name
                 override suspend fun steps() = steps()
@@ -132,11 +246,15 @@ class AppsTest {
                 override suspend fun steps() = steps()
             }
         }
-        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.PLAN).run()
-        assertEquals(listOf("Sonarr"), done, "its own set up; the household's only planned")
+        val setup = relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)))
+        setup.run()
+        assertEquals(listOf("Sonarr link", "Sonarr prefer"), done, "its own set up; the household's untouched")
+        assertEquals(listOf("its link to Relayarr"), setup.repairsOf("Theirs"))
+        assertTrue(setup.installed("Sonarr") && !setup.installed("Theirs"))
         done.clear()
-        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.OFF).run()
-        assertEquals(listOf("Sonarr"), done, "off is for the household's")
+        assertTrue(setup.repair("Theirs"))
+        assertEquals(listOf("Theirs link"), done, "what's needed added when asked; its preference never")
+        assertTrue(setup.repairsOf("Theirs").isEmpty())
     }
 
     @Test
@@ -161,6 +279,43 @@ class AppsTest {
         assertTrue(setUp)
         assertEquals(3, pings, "asked again until it answered")
         scope.cancel()
+    }
+
+    @Test
+    fun `Relayarr's Sonarr is set up once its SABnzbd answers, as it tests SABnzbd while adding it as its download client`() = kotlinx.coroutines.test.runTest {
+        val data = Files.createTempDirectory("own")
+        val env = mapOf("RELAYARR_RUN" to "sonarr,sabnzbd", "RELAYARR_DATA" to data.toString())
+        val scope = CoroutineScope(SupervisorJob())
+        var sabPings = 0
+        var readBeforeSab = false
+        var read = false
+        var host = """{"authenticationMethod":"forms","authenticationRequired":"enabled","username":""}"""
+        val json = io.ktor.http.headersOf("Content-Type", "application/json")
+        val http = HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                request.url.port == OwnApp.SABNZBD.port && path == "/" -> if (++sabPings < 3) respondError(HttpStatusCode.ServiceUnavailable) else respond("SABnzbd")
+                request.url.port != OwnApp.SONARR.port -> respondError(HttpStatusCode.NotFound)
+                path == "/ping" -> respond("""{"status":"OK"}""", HttpStatusCode.OK, json)
+                // Its sign-in comes first, whatever it waits for.
+                path.endsWith("/config/host") -> {
+                    if (request.method == io.ktor.http.HttpMethod.Put) host = (request.body as io.ktor.http.content.TextContent).text
+                    respond(host, HttpStatusCode.OK, json)
+                }
+                else -> { read = true; if (sabPings < 3) readBeforeSab = true; respondError(HttpStatusCode.NotFound) }
+            }
+        })
+        // One fake for both: Relayarr waits on SABnzbd through its own client.
+        val own = relayarr.apps.OwnApps(Config(env).run, data, http, Supervisor(scope), "python3")
+        own.chosen.forEach(own::started)
+        val config = Config(env + relayarr.ownSettings(env, own))
+        val sonarr = relayarr.arr.ApiClient(http, "Sonarr", config.sonarr!!.url, config.sonarr!!.apiKey)
+        val recipes = relayarr.recipes(config, http, sonarr, null, relayarr.Hooks(config, own, "hooksecret"), own).filter { it.app == "Sonarr" }
+        relayarr.setup.Setup(recipes, retryEvery = kotlin.time.Duration.ZERO, attempts = 1).run()
+        scope.cancel()
+        assertEquals(3, sabPings, "SABnzbd asked until it answered")
+        assertTrue(read, "then Sonarr was read")
+        assertFalse(readBeforeSab, "nothing of Sonarr's but its sign-in before SABnzbd answered")
     }
 
     @Test

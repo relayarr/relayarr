@@ -10,8 +10,10 @@ import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * What's done before the apps start, by Relayarr as their user: the library's folders on its one disk, so imports are hardlinks, owned by the apps' user; and
- * SABnzbd's `sabnzbd.ini` ([SabnzbdFile]), as SABnzbd has no environment to set it by. Every start, only for apps that
- * are Relayarr's own: what it sets in the file is set again, everything else in it stays.
+ * SABnzbd's `sabnzbd.ini` ([SabnzbdFile]), as SABnzbd has no environment to set it by. Only for apps that are
+ * Relayarr's own. The file is written in full when it isn't there yet; after that, as [record] has it, a setting is
+ * written only when it never was, when Relayarr's value for it changed, or, when a repair asked for it, when it's one
+ * Relayarr needs: what the household changed in it otherwise stays, as everything else in it does.
  */
 class Prepare(
     /** The media folder as mounted here, and where it is in the apps ([appMedia], their `/data`). */
@@ -23,6 +25,7 @@ class Prepare(
     private val sabnzbd: SabnzbdFile?,
     private val uid: Int,
     private val gid: Int,
+    private val record: SetUpRecord? = null,
 ) {
     fun run() {
         for (folder in folders) {
@@ -48,7 +51,12 @@ class Prepare(
             Files.createDirectories(sabnzbdConfig)
             val file = sabnzbdConfig.resolve("sabnzbd.ini")
             val before = if (Files.exists(file)) Files.readString(file) else ""
-            val after = sabnzbd.applyTo(SabnzbdIni(before)).toString()
+            val repairing = record?.takeRepair(APP) == true
+            val ini = sabnzbd.applyTo(SabnzbdIni(before)) { setting ->
+                before.isEmpty() || record == null || record.state(APP, setting.key, setting.value) != SetUpRecord.State.SET_UP ||
+                    (repairing && setting.said != null)
+            }
+            val after = ini.toString()
             if (after != before) {
                 // Written in a folder SABnzbd can write to: a file of its own, made new (never through a link
                 // left there), readable by its owner alone (it holds the keys, and later the provider's password).
@@ -61,6 +69,7 @@ class Prepare(
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
                 log.info("{} SABnzbd's settings in {}", if (before.isEmpty()) "Wrote" else "Set", file)
             }
+            record?.record(APP, sabnzbd.settings.filter { it.matches(ini) }.associate { it.key to it.value })
         }
     }
 
@@ -82,7 +91,10 @@ class Prepare(
         }
     }
 
-    private companion object {
-        val log = LoggerFactory.getLogger(Prepare::class.java)
+    companion object {
+        private val log = LoggerFactory.getLogger(Prepare::class.java)
+
+        /** SABnzbd's name in the record, as its recipe's ([SabnzbdRecipe.app]). */
+        const val APP = "SABnzbd"
     }
 }

@@ -3,6 +3,8 @@ package relayarr
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,7 +51,9 @@ class Core(
 ) {
     /** Its work, in [scope]: ended with [Job.cancel] when the next one takes over. */
     fun start(scope: CoroutineScope): Job = scope.launch {
-        launch { setup.run() }
+        // Again now and then too, so what was removed in an app shows as needing a repair without a restart: each app on
+        // its own, never waiting for one slow to answer.
+        launch { while (true) { setup.start(this); delay(RECHECK_EVERY) } }
         launch { catchUp.run() }
         watch?.let { launch { it.run() } }
     }
@@ -127,6 +131,16 @@ class Runtime(
         CoroutineScope(scope.coroutineContext + current).launch { setup.run() }
     }
 
+    /**
+     * Reads the apps again now, as setup does (what was changed that needs a repair, what was never set up), and waits
+     * for it: the home page shows them as they are. In the current core's work, so a caller giving up leaves it going.
+     */
+    suspend fun recheck() {
+        val current = job ?: return
+        val setup = core.setup
+        CoroutineScope(scope.coroutineContext + current).launch { setup.run() }.join()
+    }
+
     private fun coreOf(config: Config): Core {
         val sonarr = config.sonarr?.let { ApiClient(http, "Sonarr", it.url, it.apiKey) }
         val radarr = config.radarr?.let { ApiClient(http, "Radarr", it.url, it.apiKey) }
@@ -134,11 +148,11 @@ class Runtime(
         val control = config.sabnzbd?.let { SabnzbdControl(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey) }
         // Which profile what Relayarr adds gets: worked out at setup, kept for the adds.
         val profiles = AddProfiles(
-            sonarr?.let { AddProfile(it, "/api/v3/series", owns = config.setup.owns || own.runs(OwnApp.SONARR), config.sonarrProfile) },
-            radarr?.let { AddProfile(it, "/api/v3/movie", owns = config.setup.owns || own.runs(OwnApp.RADARR), config.radarrProfile) },
+            sonarr?.let { AddProfile(it, "/api/v3/series", owns = own.runs(OwnApp.SONARR), config.sonarrProfile) },
+            radarr?.let { AddProfile(it, "/api/v3/movie", owns = own.runs(OwnApp.RADARR), config.radarrProfile) },
         )
         val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = config.setup.owns || own.runs(OwnApp.SONARR), addProfile = profiles.shows!!))) }
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!))) }
             radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!))) }
         }
         val pairings = pairings()
@@ -146,7 +160,7 @@ class Runtime(
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {
             log.warn("RELAYARR_HOOKS_URL isn't set: Sonarr and Radarr can't tell Relayarr what happens, so only their history is followed")
         }
-        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), config.setup)
+        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), record = relayarr.setup.SetUpRecord.of(config.data))
         val events = Events(eventLog, delivery, { pairings.pairings }, config.paths, Seen(eventsFolder))
         val catchUp = HistoryCatchUp(
             listOfNotNull(sonarr?.let { HistoryCatchUp.Watched(it, "shows", films = false) }, radarr?.let { HistoryCatchUp.Watched(it, "films", films = true) }),
@@ -165,3 +179,6 @@ class Runtime(
             OwnApp.entries.filter { it !in run && !env["${it.name}_URL"].isNullOrBlank() }.toSet()
     }
 }
+
+/** How often the apps are read again as setup does, so what was removed in one shows as needing a repair. */
+private val RECHECK_EVERY = 10.minutes

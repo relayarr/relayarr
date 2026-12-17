@@ -1,7 +1,6 @@
 package relayarr
 
 import relayarr.setup.Indexer
-import relayarr.setup.SetupMode
 import relayarr.setup.Usenet
 import relayarr.source.PathMap
 import java.net.URI
@@ -25,7 +24,7 @@ data class App(val url: String, val apiKey: String) {
  *   `RELAYARR_COUCHDOG_ADDRESSES`, `RELAYARR_BEHIND_FORWARDING`: the adapter itself.
  * - `SONARR_URL` and `SONARR_API_KEY`, likewise `RADARR_`, `PROWLARR_`, `SABNZBD_` (with `SABNZBD_NZB_KEY`): the apps,
  *   each only when it's there. Their addresses are also where they reach each other, on one network.
- * - `RELAYARR_SETUP`: how the apps are set up ([SetupMode]); `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE`: the
+ * - `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE`: the
  *   household's profile for what Relayarr adds to their apps; `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`,
  *   `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER`: where, in the apps.
  * - `USENET_HOST` (and `_PORT`, `_SSL`, `_USERNAME`, `_PASSWORD`, `_CONNECTIONS`), `INDEXER`, `INDEXER_API_KEY`,
@@ -136,7 +135,8 @@ class Config(env: Map<String, String>) {
      */
     val behindForwarding: relayarr.pairing.Forwarding.Mode = relayarr.pairing.Forwarding.parse(env[relayarr.pairing.Forwarding.SETTING])
 
-    val setup: SetupMode = SetupMode.parse(env["RELAYARR_SETUP"])
+    /** Set by an older Relayarr's install (`RELAYARR_SETUP`), no longer read: the apps Relayarr installed are its own, and only they. */
+    val retiredSetup: Boolean = !env["RELAYARR_SETUP"].isNullOrBlank()
 
     /** The apps Relayarr runs itself (`RELAYARR_RUN`: sonarr, radarr, prowlarr, sabnzbd, or all). */
     val run: Set<relayarr.apps.OwnApp> = relayarr.apps.OwnApp.parse(env["RELAYARR_RUN"])

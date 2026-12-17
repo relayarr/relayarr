@@ -63,10 +63,12 @@ class AdminTest {
         env: Map<String, String> = emptyMap(),
         platform: Admin.Platform = Admin.Platform.CONTAINER,
         apps: HttpClient = HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) }),
-        setup: relayarr.setup.Setup = relayarr.setup.Setup(emptyList(), relayarr.setup.SetupMode.PLAN),
+        setup: relayarr.setup.Setup = relayarr.setup.Setup(emptyList()),
         retry: () -> Unit = {},
         release: ReleaseCheck.Release? = null,
         certificateCheck: String? = null,
+        run: Set<OwnApp> = emptySet(),
+        recheck: suspend () -> Unit = {},
         block: suspend Page.() -> Unit,
     ) = testApplication {
         val dir = Files.createTempDirectory("relayarr-page")
@@ -75,11 +77,11 @@ class AdminTest {
         val pairings = Pairings(StateStore(dir), sources)
         val connector = Connector(pairings, sources, certificateCheck, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
-        val own = OwnApps(emptySet(), dir, apps, Supervisor(scope), "python3", scope = scope)
+        val own = OwnApps(run, dir, apps, Supervisor(scope), "python3", scope = scope)
         val events = eventsOf(dir)
         val core = Core(Config(env + ("RELAYARR_DATA" to dir.toString())), null, null, sources, setup,
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
-        val admin = Admin(settings, connector, own, env, apps, runtime = { core }, platform = platform, setupCode = relayarr.server.SetupCode(dir, CODE), retry = retry,
+        val admin = Admin(settings, connector, own, env, apps, runtime = { core }, platform = platform, setupCode = relayarr.server.SetupCode(dir, CODE), retry = retry, recheck = recheck,
             release = { release }, releaseCheckOn = { settings.get().releaseCheck ?: true })
         application { connector(connector, page = false) { with(admin) { routes() } } }
         // No following redirects: where each answer sends the browser is what's checked.
@@ -148,14 +150,24 @@ class AdminTest {
 
     private fun HttpResponse.to(): String? = headers["Location"]
 
+    /** One app's row on the home page. */
+    private fun row(page: String, app: String) = page.substringAfter("<div class=\"approw\" data-app=\"$app\">").substringBefore("<div class=\"approw\"").substringBefore("</section>")
+
+    /** The household's apps, all answering: Sonarr, Radarr and Prowlarr their version, SABnzbd its own; nothing at "nothing". */
+    private val answering = HttpClient(MockEngine { request ->
+        if (request.url.host == "nothing") throw java.io.IOException("no route")
+        respond("""{"version":"4.0.20.3014","queue":{}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+    })
+
     @Test
     fun `the first visit makes the account, which then signs in, and nothing else opens without it`() = withPage {
         assertEquals("/welcome", get("/").to())
         assertEquals("/welcome", get("/connect").to(), "no page before the account")
-        assertTrue("Create your account" in get("/welcome?code=$CODE").bodyAsText(), "from the installer's link: the form")
+        assertTrue("Create your sign-in" in get("/welcome?code=$CODE").bodyAsText(), "from the installer's link: the form")
         // The page's own rule and its own words on a short password, never the browser's bubble (no validation of its own).
         val form = get("/welcome?code=$CODE").bodyAsText()
-        assertTrue("<form method=\"post\" class=\"card\" novalidate>" in form && "minlength" !in form)
+        assertTrue("<form method=\"post\" class=\"stack\" novalidate>" in form && "minlength" !in form)
+        assertTrue("Step 2 of 6 · Sign-in" in form, "the first run's steps")
         // Any password but an empty one; what's wrong is said under its field.
         val empty = post("/welcome", "username" to "me", "password" to "", "confirm" to "")
         assertEquals(HttpStatusCode.BadRequest, empty.status)
@@ -181,6 +193,83 @@ class AdminTest {
         assertTrue(first != cookie)
         post("/sign-out")
         assertEquals("/sign-in", get("/connect").to(), "signed out")
+    }
+
+    @Test
+    fun `the first run walks its six steps to the home page, which opens from then on`() = withPage(apps = answering) {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        assertEquals(false, settings.get().firstRunDone)
+        assertEquals("/apps", get("/").to())
+        assertEquals("/setup", post("/apps", "sonarr.mode" to "own", "radarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own").to())
+        val downloads = get("/setup").bodyAsText()
+        assertTrue("Step 4 of 6 · Downloads" in downloads && "href=\"/apps\">Back</a>" in downloads, downloads)
+        assertEquals("/connect", post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563", "usenet.connections" to "20").to())
+        val connect = get("/connect").bodyAsText()
+        assertTrue("Step 5 of 6 · Couchdog" in connect && "href=\"/quick\">Continue</a>" in connect, connect)
+        assertTrue("Settings › Sources › Add a source" in connect)
+        val quick = get("/quick").bodyAsText()
+        assertTrue("Step 6 of 6 · Quick settings" in quick && "action=\"/quick/done\"" in quick, quick)
+        assertEquals("/", post("/quick/done").to())
+        assertEquals(true, settings.get().firstRunDone)
+        val home = get("/")
+        assertEquals(HttpStatusCode.OK, home.status)
+        val page = home.bodyAsText()
+        assertTrue(listOf("id=\"apps\"", "id=\"couchdog\"", "id=\"quick\"", "id=\"relayarr\"").all { it in page }, page)
+        assertTrue("Step " !in page && "Not connected" in page)
+        // An install from before the first run's steps counts as done.
+        settings.update { it.copy(firstRunDone = null) }
+        assertEquals(HttpStatusCode.OK, get("/").status)
+        // Disconnect, with nothing connected, changes nothing, and says it's done.
+        assertEquals("/?saved=disconnected#couchdog", post("/couchdog/disconnect").to())
+        assertTrue("Disconnected. Couchdog no longer gets shows and films from here." in get("/?saved=disconnected").bodyAsText())
+    }
+
+    @Test
+    fun `the home page says what Relayarr's SABnzbd and Prowlarr still need before anything downloads, until it's given`() =
+        withPage(run = setOf(OwnApp.SABNZBD, OwnApp.PROWLARR)) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            settings.update { it.copy(firstRunDone = true) }
+            val before = get("/").bodyAsText()
+            assertTrue("Relayarr has no Usenet provider yet, so nothing can download." in before, before)
+            assertTrue("Relayarr has no indexers yet, so searches find nothing." in before)
+            assertTrue("href=\"/setup\">Add one</a>" in before)
+            settings.update { it.copy(usenet = UsenetSettings("news.example.com", 563, true, "me", "pw", 20), indexers = listOf(IndexerSettings("NZBgeek", "k"))) }
+            val after = get("/").bodyAsText()
+            assertFalse("no Usenet provider yet" in after || "no indexers yet" in after, after)
+        }
+
+    @Test
+    fun `opening the home page reads the apps again first, at most every 30 seconds`() {
+        var rechecks = 0
+        withPage(recheck = { rechecks++ }) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            settings.update { it.copy(firstRunDone = true) }
+            assertEquals(HttpStatusCode.OK, get("/").status)
+            assertEquals(1, rechecks)
+            get("/")
+            assertEquals(1, rechecks, "not again so soon")
+        }
+    }
+
+    @Test
+    fun `the home page has no such banner where the household's own SABnzbd and Prowlarr do the downloading`() = withPage {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        settings.update { it.copy(firstRunDone = true) }
+        val page = get("/").bodyAsText()
+        assertFalse("no Usenet provider yet" in page || "no indexers yet" in page, page)
+    }
+
+    @Test
+    fun `the password is changed on its own page, from the home page's Relayarr section`() = withPage {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        settings.update { it.copy(firstRunDone = true) }
+        assertTrue("href=\"/settings/password\">Change</a>" in get("/").bodyAsText())
+        assertTrue("Signed in as <b>me</b>" in get("/settings/password").bodyAsText())
+        val wrong = post("/settings/password", "current" to "wrong", "password" to "a newer password", "confirm" to "a newer password")
+        assertEquals(HttpStatusCode.BadRequest, wrong.status)
+        assertTrue("Your current password isn&#39;t right." in wrong.bodyAsText())
+        assertEquals("/?saved=password#relayarr", post("/settings/password", "current" to "a long password", "password" to "a newer password", "confirm" to "a newer password").to())
+        assertTrue("Password changed." in get("/?saved=password").bodyAsText())
     }
 
     @Test
@@ -222,19 +311,29 @@ class AdminTest {
     }
 
     @Test
-    fun `your apps are preset from what the installer found, and saving keeps each choice`() = withPage(
+    fun `your apps are preset from what the installer found, Continue tests the household's own, and saving keeps each choice`() = withPage(
         env = mapOf("SONARR_URL" to "http://sonarr:8989", "SONARR_API_KEY" to "found", "SONARR_FOUND" to "Docker container sonarr"),
+        apps = answering,
     ) {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val page = get("/apps").bodyAsText()
-        assertTrue("Found at http://sonarr:8989 (Docker container sonarr) · Key read from your config" in page, page)
-        assertTrue("Nothing is installed until you save." in page)
-        assertTrue("Not found on this machine." in page)
-        post(
+        assertTrue("Found at sonarr:8989 · key filled in from its config" in page, page)
+        assertTrue("Step 3 of 6 · Apps" in page && "Continue tests the apps you have." in page)
+        assertTrue("Not found on this computer" in page)
+        assertTrue("""value="mine" checked>I have one""" in page.substringAfter("data-app=\"sonarr\"").substringBefore("data-app=\"radarr\""), "found: I have one")
+        assertTrue("""value="own" checked>Install it""" in page.substringAfter("data-app=\"radarr\"").substringBefore("data-app=\"prowlarr\""), "not found: Install it")
+        assertTrue("found" !in page.substringAfter("name=\"sonarr.apiKey\"").substringBefore(">"), "the key is never shown")
+        // One of the household's that doesn't answer: the step stays, said why, and nothing is saved.
+        val blocked = post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "radarr.mode" to "mine", "radarr.url" to "http://nothing:7878", "radarr.apiKey" to "k")
+        assertEquals(HttpStatusCode.BadRequest, blocked.status)
+        assertTrue("Relayarr couldn&#39;t reach Radarr. Fix it, or choose Install it." in blocked.bodyAsText(), blocked.bodyAsText())
+        assertEquals(emptyMap(), settings.get().apps)
+        val saved = post(
             "/apps",
             "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989/", "sonarr.apiKey" to "",
             "radarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "mine", "sabnzbd.url" to "http://sab:8080", "sabnzbd.apiKey" to "sabkey",
         )
+        assertEquals("/setup", saved.to(), "Relayarr installs Prowlarr: the downloads step is next")
         val apps = settings.get().apps
         assertEquals(AppChoice(AppChoice.MINE, "http://sonarr:8989", "found"), apps["sonarr"], "a blank key keeps the one found")
         assertEquals(AppChoice.OWN, apps["radarr"]?.mode)
@@ -242,51 +341,16 @@ class AdminTest {
         // Switched to Relayarr's own: the household's address and key are kept, to copy its setup from.
         post("/apps", "sabnzbd.mode" to "own")
         assertEquals(AppChoice(AppChoice.OWN, "http://sab:8080", "sabkey"), settings.get().apps["sabnzbd"])
-        assertEquals("/connect", get("/").to(), "set up: home is Connect")
+        assertEquals("/connect", get("/").to(), "in the first run, once the apps are chosen: the Couchdog step")
+        // With none of the downloading apps Relayarr's own, the downloads step is skipped.
+        assertEquals("/connect", post("/apps", "prowlarr.mode" to "mine", "prowlarr.url" to "http://prowlarr:9696", "prowlarr.apiKey" to "k", "sabnzbd.mode" to "mine").to())
+        // After the first run, Save goes home.
+        settings.update { it.copy(firstRunDone = true) }
+        assertEquals("/?saved=apps", post("/apps", "radarr.mode" to "own").to())
+        assertTrue("Step " !in get("/apps").bodyAsText(), "no steps once the first run is done")
     }
 
-    @Test
-    fun `the household's Sonarr and Radarr each choose the quality profile for what Relayarr adds, the page winning`() = withPage(
-        env = mapOf("RELAYARR_RADARR_PROFILE" to "Ultra-HD"),
-        apps = HttpClient(MockEngine { request ->
-            when (request.url.encodedPath) {
-                "/api/v3/qualityprofile" -> respond("""[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"},{"id":7,"name":"Relayarr HD-1080p"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
-                "/api/v3/system/status" -> respond("""{"version":"4.0.20.3014"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
-                else -> respondError(HttpStatusCode.NotFound)
-            }
-        }),
-    ) {
-        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
-        post(
-            "/apps",
-            "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "sonarr.apiKey" to "k1",
-            "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k2",
-            "prowlarr.mode" to "own", "sabnzbd.mode" to "own",
-        )
-        assertNull(settings.get().apps["sonarr"]?.profile, "never chosen: as the environment says")
-        val page = get("/apps").bodyAsText()
-        fun dropdown(app: String) = page.substringAfter("<select name=\"$app.profile\">", "").substringBefore("</select>")
-        assertTrue("""<option value="" selected>Automatic: the one most of your shows use</option>""" in dropdown("sonarr"), page)
-        assertTrue("""<option value="HD-1080p">HD-1080p</option>""" in dropdown("sonarr"))
-        assertTrue("""<option value="Ultra-HD" selected>Ultra-HD</option>""" in dropdown("radarr"), "the environment's choice, until one's saved")
-        assertEquals("", dropdown("prowlarr"), "only Sonarr and Radarr have profiles")
-        assertFalse("Relayarr HD-1080p" in dropdown("sonarr"), "Relayarr's own is never one to choose")
-        // Saved as shown, touching neither dropdown: nothing pinned, so the environment keeps applying.
-        post("/apps", "sonarr.profile" to "", "sonarr.profileShown" to "", "radarr.profile" to "Ultra-HD", "radarr.profileShown" to "Ultra-HD", "sonarr.url" to "http://sonarr:8989")
-        assertNull(settings.get().apps["sonarr"]?.profile)
-        assertNull(settings.get().apps["radarr"]?.profile)
-        assertTrue("""<input type="hidden" name="radarr.profileShown" value="Ultra-HD">""" in get("/apps").bodyAsText())
-        post("/apps", "sonarr.profile" to "HD-1080p", "sonarr.profileShown" to "", "radarr.profile" to "", "radarr.profileShown" to "Ultra-HD")
-        val apps = settings.get().apps
-        assertEquals("HD-1080p", apps["sonarr"]?.profile)
-        assertEquals("", apps["radarr"]?.profile)
-        val config = Config(settings.get().asEnv(mapOf("RELAYARR_RADARR_PROFILE" to "Ultra-HD")))
-        assertEquals("HD-1080p", config.sonarrProfile)
-        assertNull(config.radarrProfile, "the page's Automatic wins over the environment's name")
-        // A name Sonarr no longer has stays listed, said so.
-        settings.update { s -> s.copy(apps = s.apps + ("sonarr" to s.apps.getValue("sonarr").copy(profile = "Gone"))) }
-        assertTrue("""<option value="Gone" selected>Gone (not in Sonarr)</option>""" in get("/apps").bodyAsText())
-    }
+
 
     @Test
     fun `setup keeps the provider and indexers, a blank password or key keeping the one saved`() = withPage {
@@ -300,22 +364,22 @@ class AdminTest {
         assertEquals(UsenetSettings("news.example.com", 563, false, "me", "pw", 100), s.usenet, "SSL off as unticked; connections at most 100; the password kept")
         assertEquals(listOf(IndexerSettings("NZBgeek", "k1"), IndexerSettings("Generic Newznab", "k2", "https://ix.example")), s.indexers)
         val page = get("/setup").bodyAsText()
-        assertTrue("Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr doesn't sell or recommend any." in page)
-        assertTrue("pw" !in page.substringAfter("<main>").replace("password", ""), "never shown again")
+        assertTrue("You need an account with a Usenet provider and at least one indexer. Relayarr doesn't sell or recommend any." in page, page)
+        assertTrue("pw" !in page.substringAfter("<main").replace("password", ""), "never shown again")
         assertTrue("k1" !in page && "k2" !in page)
     }
 
     @Test
-    fun `a saved key or password is never sent to an address it wasn't saved for, and the page asks for one`() = withPage {
+    fun `a saved key or password is never sent to an address it wasn't saved for, and the page asks for one`() = withPage(apps = answering) {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         // An app of one's own: its key, then a new address with the key left blank.
         post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "sonarr.apiKey" to "sonarr-key")
         post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "sonarr.apiKey" to "")
         assertEquals("sonarr-key", settings.get().apps["sonarr"]?.apiKey, "kept for the same address")
-        post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://elsewhere:8989", "sonarr.apiKey" to "")
-        assertEquals(null, settings.get().apps["sonarr"]?.apiKey, "not taken to the new one")
-        val apps = get("/apps").bodyAsText()
-        assertTrue("Key needed" in apps && "Relayarr needs Sonarr&#39;s API key for this address." in apps, apps.substringAfter("<main>").take(400))
+        val moved = post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://elsewhere:8989", "sonarr.apiKey" to "")
+        assertEquals(HttpStatusCode.BadRequest, moved.status, "not taken to the new one, so there's no key to test with")
+        assertTrue("Give Sonarr&#39;s API key" in moved.bodyAsText())
+        assertEquals("http://sonarr:8989", settings.get().apps["sonarr"]?.url)
         // The provider's password and an indexer's key, the same way.
         post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563", "usenet.username" to "me", "usenet.password" to "pw", "usenet.connections" to "20",
             "indexers" to "1", "indexer.name" to "Generic Newznab", "indexer.apiKey" to "k", "indexer.url" to "https://ix.example")
@@ -332,15 +396,16 @@ class AdminTest {
         release = ReleaseCheck.Release("0.2.0", "https://github.com/relayarr/relayarr/releases/tag/v0.2.0"),
     ) {
         post("/welcome", "username" to "me", "password" to "pw", "confirm" to "pw")
-        val apps = get("/apps").bodyAsText()
-        assertTrue("Relayarr 0.2.0 is out (this is ${ReleaseCheck.thisVersion})." in apps && "href=\"https://github.com/relayarr/relayarr/releases/tag/v0.2.0\"" in apps)
-        val page = get("/settings").bodyAsText()
-        assertTrue("name=\"releaseCheck\" checked" in page, "on unless turned off")
-        assertEquals("/settings?saved=releases", post("/settings/releases").to())
+        settings.update { it.copy(firstRunDone = true) }
+        val page = get("/").bodyAsText()
+        assertTrue("0.2.0 is out: <a href=\"https://github.com/relayarr/relayarr/releases/tag/v0.2.0\">what's new</a>" in page, page.substringAfter("id=\"relayarr\""))
+        assertTrue("aria-label=\"Look for updates\" checked" in page, "on unless turned off")
+        assertEquals("/#relayarr", post("/settings/releases").to())
         assertEquals(false, settings.get().releaseCheck)
-        assertTrue("name=\"releaseCheck\" checked" !in get("/settings").bodyAsText())
+        assertTrue("aria-label=\"Look for updates\" checked" !in get("/").bodyAsText())
         post("/settings/releases", "releaseCheck" to "on")
         assertEquals(true, settings.get().releaseCheck)
+        assertEquals("/#relayarr", get("/settings").to(), "the old Settings tab is the home page's Relayarr section")
     }
 
     @Test
@@ -402,15 +467,19 @@ class AdminTest {
         val handshake = client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", handshake)
         val pairing = kotlinx.serialization.json.Json.parseToJsonElement(handshake).let { it as kotlinx.serialization.json.JsonObject }["pairing"].toString()
-        assertEquals("""{"page":"/connect","said":"Sign in to Relayarr's page; the code is on its Connect tab, under Pairing code."}""", pairing)
+        assertEquals("""{"page":"/connect","said":"Sign in to Relayarr's page; the code is under Couchdog."}""", pairing)
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val code = connector.pairings.currentCode().first
         val page = get("/connect").bodyAsText()
         // In the page as text, not only drawn by its script; and how long it lasts.
         assertTrue(Regex(""">\s*${code.take(3)}\s*${code.drop(3)}\s*<""").containsMatchIn(page), page)
-        assertTrue("It changes every 10 minutes: this one's good for 10 more." in page, page)
+        assertTrue("New code in 10 min" in page, page)
         // With HTTPS on, the certificate's check beside it (spec §5, step 1). The conformance kit can't sign in to see any of this.
-        assertTrue("Certificate check <b class=\"mono\">4OYMIQUY</b>" in page, page)
+        assertTrue("it must be <b class=\"mono\">4OYMIQUY</b>" in page, page)
+        // After the first run, the code is on the home page, and Connect goes there.
+        settings.update { it.copy(firstRunDone = true) }
+        assertEquals("/#couchdog", get("/connect").to())
+        assertTrue(Regex(""">\s*${code.take(3)}\s*${code.drop(3)}\s*<""").containsMatchIn(get("/").bodyAsText()))
         cookie = null
         // Signed out: a browser is sent to sign in, a script told 401; never a 403, never a 200 showing something else.
         assertEquals("/sign-in", get("/connect").to())
@@ -427,7 +496,7 @@ class AdminTest {
                 throw relayarr.arr.ApiException("Prowlarr", 400, "Indexer returned result for RSS URL, Credentials appears to be invalid. Response: Invalid API Key")
             })
         }
-        val setup = relayarr.setup.Setup(listOf(refusing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        val setup = relayarr.setup.Setup(listOf(refusing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         kotlinx.coroutines.runBlocking { setup.run() }
         withPage(
             setup = setup,
@@ -435,27 +504,86 @@ class AdminTest {
         ) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             post("/apps", "prowlarr.mode" to "mine", "prowlarr.url" to "http://prowlarr:9696", "prowlarr.apiKey" to "k", "sonarr.mode" to "own", "radarr.mode" to "own", "sabnzbd.mode" to "own")
-            val page = get("/apps").bodyAsText()
-            val card = page.substringAfter("data-app=\"prowlarr\"").substringBefore("</section>")
-            assertTrue("Indexer key refused" in card, card)
-            assertTrue("Running" !in card && "Connected</span>" !in card, "never a green pill while it refused")
-            assertTrue("NZBgeek turned down the API key. Check it on your NZBgeek account page." in card)
-            assertTrue("href=\"/setup?fix=indexer:NZBgeek#indexers\">Fix indexer key</a>" in card, card)
-            // The app's own words, kept below, never as the main words.
-            assertTrue(card.indexOf("<details>") > card.indexOf("Fix indexer key"))
-            assertTrue("Credentials appears to be invalid" in card.substringAfter("<details>"))
-            // The pill on its own line, under the name and who runs it.
-            assertTrue(card.indexOf("<h2>Prowlarr</h2>") < card.indexOf("data-status") && card.indexOf("data-status") < card.indexOf("data-state"))
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            val row = row(page, "prowlarr")
+            assertTrue("Indexer key refused" in row, row)
+            assertTrue("Working" !in row, "never working while it refused")
+            // The banner at the top: one sentence, and the one fix.
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("NZBgeek turned down its API key, so searches skip it." in banner, banner)
+            assertTrue("href=\"/setup?fix=indexer:NZBgeek#indexers\">Fix key</a>" in banner, banner)
+            // The app's own words, kept on its row, under a disclosure.
+            assertTrue("<summary>What Prowlarr says</summary>" in row && "Credentials appears to be invalid" in row.substringAfter("<details"))
+            assertTrue("Credentials appears to be invalid" !in banner)
         }
     }
 
     @Test
-    fun `a key turned down is Key refused, no answer is Can't connect, and setup left incomplete is tried again from its card`() {
+    fun `the household's app lacking what Relayarr needs says so in a few words, and Add puts in only that`() {
+        val added = mutableListOf<String>()
+        val theirs = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps() = listOfNotNull(
+                relayarr.setup.Step("add the webhook", need = "its link to Relayarr") { added += "webhook" }.takeIf { "webhook" !in added },
+                relayarr.setup.Step("add SABnzbd as its download client", need = "its link to SABnzbd") { added += "sab" }.takeIf { "sab" !in added },
+                relayarr.setup.Step("use hardlinks") { added += "hardlinks" },
+            )
+        }
+        val setup = relayarr.setup.Setup(listOf(theirs), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        kotlinx.coroutines.runBlocking { setup.run() }
+        assertTrue(added.isEmpty(), "never changed by itself")
+        withPage(
+            setup = setup,
+            apps = HttpClient(MockEngine { respond("""{"version":"5.14.0.9383"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }),
+        ) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k", "sonarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own")
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("Radarr needs its link to Relayarr and its link to SABnzbd." in banner, banner)
+            assertTrue("action=\"/apps/radarr/repair\"><button class=\"primary\">Add</button>" in banner, banner)
+            assertTrue("Needs setup" in row(page, "radarr"))
+            val done = post("/apps/radarr/repair")
+            assertEquals("/?saved=added&app=radarr", done.headers["Location"])
+            assertEquals(listOf("webhook", "sab"), added, "only what's needed")
+            assertTrue("Added to Radarr." in get("/?saved=added&app=radarr").bodyAsText())
+        }
+    }
+
+    @Test
+    fun `the household's SABnzbd without Radarr's category says which to add there`() {
+        val refusing = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Radarr"
+            override suspend fun steps() = listOf(relayarr.setup.Step("add SABnzbd at 192.0.2.4:8080 as its download client") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        val setup = relayarr.setup.Setup(listOf(refusing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        kotlinx.coroutines.runBlocking { setup.run() }
+        withPage(
+            setup = setup,
+            apps = HttpClient(MockEngine { respond("""{"version":"7.0.3.10918"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }),
+        ) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k", "sonarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own")
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("Your SABnzbd has no category named movies, which Radarr downloads into." in banner, banner)
+            assertTrue("action=\"/apps/retry\"><button>Try again</button>" in banner, banner)
+            assertTrue("Setup incomplete" in row(page, "radarr"))
+        }
+    }
+
+    @Test
+    fun `a key turned down is Key refused, no answer is Can't connect, and setup left incomplete is tried again from the banner`() {
         val failing = object : relayarr.setup.Recipe, relayarr.setup.Owned {
             override val app = "Prowlarr"
             override suspend fun steps(): List<relayarr.setup.Step> = throw java.io.IOException("not answering")
         }
-        val setup = relayarr.setup.Setup(listOf(failing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        val setup = relayarr.setup.Setup(listOf(failing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         kotlinx.coroutines.runBlocking { setup.run() }
         withPage(
             setup = setup,
@@ -468,32 +596,46 @@ class AdminTest {
             }),
         ) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
-            post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "wrong",
+            val refused = post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "wrong",
                 "sonarr.mode" to "mine", "sonarr.url" to "http://nothing:8989", "sonarr.apiKey" to "k",
                 "prowlarr.mode" to "mine", "prowlarr.url" to "http://prowlarr:9696", "prowlarr.apiKey" to "good", "sabnzbd.mode" to "own")
-            val page = get("/apps").bodyAsText()
-            fun card(app: String) = page.substringAfter("data-app=\"$app\"").substringBefore("</section>")
-            assertTrue("Key refused" in card("radarr") && "Can&#39;t connect" !in card("radarr"), card("radarr"))
-            assertTrue("Enter the key" in card("radarr"))
-            assertTrue("Can&#39;t connect" in card("sonarr") && "Check the address" in card("sonarr"), card("sonarr"))
-            val prowlarr = card("prowlarr")
-            assertTrue("Setup incomplete" in prowlarr, prowlarr)
-            assertTrue("action=\"/apps/retry\"><button>Try again</button>" in prowlarr, prowlarr)
-            assertTrue("See what Prowlarr says" !in prowlarr, "the disclosure below says it: never twice")
-            assertTrue("<summary>What Prowlarr says</summary>" in prowlarr)
-            assertEquals("/apps?retried=1", post("/apps/retry").headers["Location"])
+            assertEquals(HttpStatusCode.BadRequest, refused.status)
+            assertTrue("Relayarr couldn&#39;t reach Sonarr, Radarr. Fix it, or choose Install it." in refused.bodyAsText())
+            assertTrue("Radarr turned down the key." in refused.bodyAsText(), "each app's own result under its Test button")
+            // Saved before, and stopped answering since: the home page says so.
+            settings.update {
+                it.copy(
+                    firstRunDone = true,
+                    apps = mapOf(
+                        "radarr" to AppChoice(AppChoice.MINE, "http://radarr:7878", "wrong"),
+                        "sonarr" to AppChoice(AppChoice.MINE, "http://nothing:8989", "k"),
+                        "prowlarr" to AppChoice(AppChoice.MINE, "http://prowlarr:9696", "good"),
+                        "sabnzbd" to AppChoice(AppChoice.OWN),
+                    ),
+                )
+            }
+            val page = get("/").bodyAsText()
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("Key refused" in row(page, "radarr") && "Can&#39;t connect" !in row(page, "radarr"), row(page, "radarr"))
+            assertTrue("href=\"/apps#radarr\">Fix key</a>" in banner, banner)
+            assertTrue("Can&#39;t connect" in row(page, "sonarr") && "href=\"/apps#sonarr\">Check it</a>" in banner, row(page, "sonarr"))
+            assertTrue("Your Sonarr didn&#39;t answer at http://nothing:8989. Check that it&#39;s running, and its address." in banner, banner)
+            assertTrue("Setup incomplete" in row(page, "prowlarr"), row(page, "prowlarr"))
+            assertTrue("Relayarr couldn&#39;t finish setting up Prowlarr." in banner && "action=\"/apps/retry\"><button>Try again</button>" in banner, banner)
+            assertTrue("<summary>What Prowlarr says</summary>" in row(page, "prowlarr"))
+            assertEquals("/?saved=retried", post("/apps/retry").headers["Location"])
         }
     }
 
     @Test
     fun `making the account needs the setup code, asked for when the link didn't carry it, tried a limited number of times, used once`() = withPage {
         val asked = get("/welcome").bodyAsText()
-        assertTrue("enter the setup code from the installer's last lines or Relayarr's log" in asked, asked)
+        assertTrue("Enter the setup code" in asked && "Step 1 of 6 · Setup code" in asked, asked)
         assertTrue("docker compose logs relayarr" in asked)
-        assertTrue("Create your account" !in asked)
+        assertTrue("Create your sign-in" !in asked)
         assertEquals(HttpStatusCode.Unauthorized, get("/welcome?code=WRONG-CODE-0000").status)
         // Typed with spaces or in lower case, it's the same code.
-        assertTrue("Create your account" in get("/welcome?code=test code 2345".replace(" ", "%20")).bodyAsText())
+        assertTrue("Create your sign-in" in get("/welcome?code=test code 2345".replace(" ", "%20")).bodyAsText())
         // Making it without the code, or with a wrong one: refused, and nothing made.
         assertEquals(HttpStatusCode.Unauthorized, post("/welcome", "code" to "", "username" to "me", "password" to "a long password", "confirm" to "a long password").status)
         assertEquals(HttpStatusCode.Unauthorized, post("/welcome", "code" to "WRONG", "username" to "me", "password" to "a long password", "confirm" to "a long password").status)
@@ -603,7 +745,7 @@ class AdminTest {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val page = get("/connect").bodyAsText()
         assertTrue("<code id=\"address\">https://localhost:18790</code>" in page, page.substringAfter("In Couchdog"))
-        assertTrue("Couchdog on this same machine can use <code>http://localhost:" in page)
+        assertTrue("Couchdog on this same computer can use <code>http://localhost:" in page)
     }
 
     @Test
@@ -613,7 +755,7 @@ class AdminTest {
             val page = get("/connect").bodyAsText()
             assertTrue("https://" !in page.substringAfter("In Couchdog"), page.substringAfter("In Couchdog"))
             assertTrue("<code id=\"address\">http://localhost" in page)
-            assertTrue("Couchdog on this same machine can use" !in page, "the plain address is the address")
+            assertTrue("Couchdog on this same computer can use" !in page, "the plain address is the address")
         }
 
     @Test

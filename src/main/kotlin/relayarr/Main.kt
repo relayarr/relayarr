@@ -31,9 +31,10 @@ import relayarr.setup.Recipe
 import relayarr.setup.SabTarget
 import relayarr.setup.SabnzbdFile
 import relayarr.setup.SabnzbdRecipe
+import relayarr.setup.SabnzbdSettingsFile
+import relayarr.setup.SetUpRecord
 import relayarr.setup.Secrets
 import relayarr.setup.Setup
-import relayarr.setup.SetupMode
 import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.apps.Supervisor
@@ -135,7 +136,7 @@ fun main(args: Array<String>) {
         bare.run, data, fetching, supervisor, bare.python,
         writeSabnzbd = { folder -> prepareOwn(runtime.core.config, own, folder) },
         household = Runtime.householdOf(effective(), bare.run),
-        address = env["RELAYARR_ADDRESS"]?.takeIf { it.isNotBlank() } ?: OwnApps.DEFAULT_ADDRESS,
+        address = env["RELAYARR_ADDRESS"]?.takeIf { it.isNotBlank() } ?: OwnApps.defaultAddress(relayarr.pairing.Forwarding.runningInContainer()),
         scope = background,
         trusted = { what -> launcher?.awaitTrusted(what) },
     )
@@ -181,7 +182,8 @@ fun main(args: Array<String>) {
     val config = runtime.core.config
     // How it listens, and where it's published: said once at start, loudly where the two don't match.
     config.portsSaid().forEach { (warn, said) -> if (warn) log.warn(said) else log.info(said) }
-    log.info("Relayarr {} ({}) with {}, setting the apps up: {}", pairings.instance, config.name, runtime.core.sources.joinToString { it.name }.ifEmpty { "no sources" }, config.setup.name.lowercase())
+    log.info("Relayarr {} ({}) with {}", pairings.instance, config.name, runtime.core.sources.joinToString { it.name }.ifEmpty { "no sources" })
+    if (config.retiredSetup) log.warn("RELAYARR_SETUP is no longer used: Relayarr sets up only the apps it installed, and adds what it needs to yours when you ask on its page")
     // Advertised on the network by mDNS (spec §5), as its name: again when the name changes.
     val ports = Advertise.portsOf(config)
     var advertised: Advertise? = null
@@ -206,6 +208,7 @@ fun main(args: Array<String>) {
         platform = if (config.windows) Admin.Platform.WINDOWS else Admin.Platform.CONTAINER,
         setupCode = setupCode,
         retry = runtime::retry,
+        recheck = runtime::recheck,
         lastFailure = { runtime.lastFailure },
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
@@ -311,8 +314,6 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
         else SabTarget(it.host, it.port, it.https, it.apiKey)
     }
     val secrets = Secrets(config.data)
-    // An app Relayarr runs is its own whatever RELAYARR_SETUP says, and set up once it's started.
-    fun modeOf(app: OwnApp) = if (own.runs(app)) SetupMode.OWN else config.setup
     // An app Relayarr runs signs in first (ArrSignIn; SABnzbd's is in its ini).
     fun ownOrNot(app: OwnApp, recipe: Recipe, needs: List<OwnApp> = emptyList(), client: ApiClient? = null) = if (own.runs(app)) {
         val signIn = client?.let { ArrSignIn(it, if (app == OwnApp.PROWLARR) "v1" else "v3", OwnApps.USERNAME, own.password(app), secrets) }
@@ -320,21 +321,31 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
     } else {
         recipe
     }
-    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.join(config.recycleFolder, "tv"), sabFor(OwnApp.SONARR), modeOf(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR), profiles.shows), client = it)) }
-    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.join(config.recycleFolder, "movies"), sabFor(OwnApp.RADARR), modeOf(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR), profiles.films), client = it)) }
+    // Sonarr and Radarr add SABnzbd as their download client, which they test as they add it: Relayarr's waits until it answers.
+    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.join(config.recycleFolder, "tv"), sabFor(OwnApp.SONARR), own.runs(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR), profiles.shows), needs = listOf(OwnApp.SABNZBD), client = it)) }
+    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.join(config.recycleFolder, "movies"), sabFor(OwnApp.RADARR), own.runs(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR), profiles.films), needs = listOf(OwnApp.SABNZBD), client = it)) }
     config.prowlarr?.let { prowlarr ->
         // Each side given the other where it reaches it: Prowlarr the app's address, the app Prowlarr's.
         fun urlOf(app: OwnApp, given: String, from: OwnApp) = if (own.runs(app)) own.handedUrl(app, from) else given
         val apps = listOfNotNull(
-            config.sonarr?.let { PushedTo("Sonarr", urlOf(OwnApp.SONARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.SONARR)) },
-            config.radarr?.let { PushedTo("Radarr", urlOf(OwnApp.RADARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.RADARR)) },
+            config.sonarr?.let { PushedTo("Sonarr", urlOf(OwnApp.SONARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.SONARR), theirs = !own.runs(OwnApp.SONARR)) },
+            config.radarr?.let { PushedTo("Radarr", urlOf(OwnApp.RADARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.RADARR), theirs = !own.runs(OwnApp.RADARR)) },
         )
         val client = ApiClient(http, "Prowlarr", prowlarr.url, prowlarr.apiKey)
-        add(ownOrNot(OwnApp.PROWLARR, needs = listOf(OwnApp.SONARR, OwnApp.RADARR), recipe = ProwlarrRecipe(client, prowlarr.url, apps, config.indexers, modeOf(OwnApp.PROWLARR), secrets), client = client))
+        add(ownOrNot(OwnApp.PROWLARR, needs = listOf(OwnApp.SONARR, OwnApp.RADARR), recipe = ProwlarrRecipe(client, prowlarr.url, apps, config.indexers, own.runs(OwnApp.PROWLARR), secrets), client = client))
     }
-    // SABnzbd is set up only where it's Relayarr's own: adopting, it's the household's download client's business.
-    if (config.setup.owns || own.runs(OwnApp.SABNZBD)) {
-        config.sabnzbd?.let { add(ownOrNot(OwnApp.SABNZBD, SabnzbdRecipe(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, config.usenet, secrets))) }
+    // SABnzbd is set up only where Relayarr installed it: the household's is theirs alone.
+    if (own.runs(OwnApp.SABNZBD)) {
+        // Its settings file, where Relayarr runs it: put back by starting it again, the file written before it starts.
+        val file = if (own.runs(OwnApp.SABNZBD)) {
+            SabnzbdSettingsFile(own.sabnzbdIni, sabnzbdFileOf(config, own)) {
+                SetUpRecord.of(config.data).askRepair(Prepare.APP)
+                own.restartAndWait(OwnApp.SABNZBD)
+            }
+        } else {
+            null
+        }
+        config.sabnzbd?.let { add(ownOrNot(OwnApp.SABNZBD, SabnzbdRecipe(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, config.usenet, secrets, file))) }
     }
 }
 
@@ -343,15 +354,15 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
  * Given in its install settings for now (`USENET_*`, `INDEXER*`); Couchdog never asks for them.
  */
 internal fun stillMissing(config: Config, own: OwnApps): List<String> {
-    val provider = config.sabnzbd != null && config.usenet == null && (config.setup.owns || own.runs(OwnApp.SABNZBD))
-    val indexer = config.prowlarr != null && config.indexers.isEmpty() && (config.setup.owns || own.runs(OwnApp.PROWLARR))
+    val provider = config.sabnzbd != null && config.usenet == null && own.runs(OwnApp.SABNZBD)
+    val indexer = config.prowlarr != null && config.indexers.isEmpty() && own.runs(OwnApp.PROWLARR)
     // One plain line, whatever's missing (Couchdog shows it as the source's own words); and an app found whose key
     // couldn't be read.
-    return config.keyless.filter { it !in own.chosen }.map { "Give ${it.title}'s API key on Relayarr's Your apps page." } + listOfNotNull(
+    return config.keyless.filter { it !in own.chosen }.map { "Give ${it.title}'s API key on Relayarr's page, under Apps." } + listOfNotNull(
         when {
-            provider && indexer -> "Add an indexer and a Usenet provider on Relayarr's Setup page."
-            provider -> "Add a Usenet provider on Relayarr's Setup page."
-            indexer -> "Add an indexer on Relayarr's Setup page."
+            provider && indexer -> "Add an indexer and a Usenet provider on Relayarr's page."
+            provider -> "Add a Usenet provider on Relayarr's page."
+            indexer -> "Add an indexer on Relayarr's page."
             else -> null
         },
     )
@@ -377,13 +388,7 @@ internal fun ownSettings(env: Map<String, String>, own: OwnApps): Map<String, St
  */
 internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?) {
     val usenet = config.usenetFolder
-    val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) {
-        // Reached by name from the household's apps too, when it listens beyond Relayarr's container.
-        val hosts = listOf("127.0.0.1", "localhost") + listOfNotNull(own.address.takeIf { OwnApp.SABNZBD in own.outside })
-        SabnzbdFile(own.key(OwnApp.SABNZBD), own.sabnzbdNzbKey, hosts, config.join(usenet, "incomplete"), config.join(usenet, "complete"), OwnApps.USERNAME, own.password(OwnApp.SABNZBD))
-    } else {
-        null
-    }
+    val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) sabnzbdFileOf(config, own) else null
     Prepare(
         media = config.media,
         appMedia = config.appMedia,
@@ -392,7 +397,16 @@ internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.fi
         sabnzbd = sabnzbd,
         uid = config.puid,
         gid = config.pgid,
+        record = SetUpRecord.of(config.data),
     ).run()
+}
+
+/** What Relayarr writes in the settings file of the SABnzbd it runs. */
+internal fun sabnzbdFileOf(config: Config, own: OwnApps): SabnzbdFile {
+    val usenet = config.usenetFolder
+    // Reached by name from the household's apps too, when it listens beyond Relayarr's container.
+    val hosts = listOf("127.0.0.1", "localhost") + listOfNotNull(own.address.takeIf { OwnApp.SABNZBD in own.outside })
+    return SabnzbdFile(own.key(OwnApp.SABNZBD), own.sabnzbdNzbKey, hosts, config.join(usenet, "incomplete"), config.join(usenet, "complete"), OwnApps.USERNAME, own.password(OwnApp.SABNZBD))
 }
 
 /** Relayarr's data folder, written to once at start: when it can't be, it says plainly which user it runs as, and stops. */

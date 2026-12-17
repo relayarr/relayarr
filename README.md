@@ -13,7 +13,7 @@ It's two things:
   builds (pinned with their sha256 in `src/main/resources/apps.json`, never rebuilt or patched) and runs them itself,
   in its one container; or it uses the ones you already run. It reaches them only through what they already offer
   (their environment, SABnzbd's settings file, their APIs).
-- **The adapter**, a small Kotlin program in this repository, which sets them up from outside on every start and speaks
+- **The adapter**, a small Kotlin program in this repository, which sets them up from outside and speaks
   the protocol over them: a show source (Sonarr) and a film source (Radarr), each offered only when its app is there.
 
 How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/setup.md).
@@ -43,7 +43,7 @@ taken (a folder on it is), nor a mapped network drive (the service can't see tho
 `\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
 write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
 Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
-**Install for me** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
+**Install it** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
 its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
 frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
 another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
@@ -54,15 +54,17 @@ Then, in the browser:
 1. **Create your account**, from the link the installer prints: it carries a one-time setup code, so no one else on
    your network can make the account first. Relayarr logs the same link at start until the account exists
    (`docker compose logs relayarr`); opened without the code, the page asks for it.
-2. **Your apps.** For each app, **Use mine** (preset where the installer found it, with its address and key) or
-   **Install for me**. Saving takes effect at once, and can be changed any time.
-3. **Setup.** For the apps Relayarr runs: your Usenet provider and at least one indexer, each with its own Test button.
-   You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own SABnzbd or Prowlarr
-   to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or keys, so you give
-   those again).
-4. **Connect.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's in
-   the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
+2. **Sign in.**
+3. **Apps.** For each app, **I have one** (preset where the installer found it, with its address and key, and
+   tested as you continue) or **Install it**. It can be changed any time from the home page.
+4. **Downloads.** For the apps Relayarr installs: your Usenet provider and at least one indexer, each with its own
+   Test button. You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own
+   SABnzbd or Prowlarr to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or
+   keys, so you give those again).
+5. **Couchdog.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's
+   in the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
    `/connect`), so Couchdog can link to it while you pair.
+6. **Quick settings**, then **Done**: the home page, with each app, Couchdog, the same settings and Relayarr's own.
 
 A saved key or password is never shown again, and is kept, when its box is left blank, only for the address it was
 saved with: change an app's or indexer's address (or the provider's server) and give its key again.
@@ -70,7 +72,7 @@ saved with: change an app's or indexer's address (or the provider's server) and 
 Forgot the password? On the machine Relayarr runs on: `docker compose exec relayarr relayarr reset-password`, or on
 Windows, Start › Relayarr › Reset password. Everyone signed in is signed out.
 
-An app chosen as **Install for me** is fetched as you save (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
+An app chosen as **Install it** is fetched as you continue (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
 5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
 checked against the sha256 it pins and the tree hash of what it unpacks, its progress shown on the page. Then Relayarr
 runs it: started and stopped with it, started again after a crash, its output kept in its data folder
@@ -161,35 +163,39 @@ it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr 
 
 ## How it sets the apps up
 
-On every start, the same way each time. An app Relayarr runs itself is its own; one of yours is set up as
-`RELAYARR_SETUP` says:
+Relayarr looks at the apps on every start, and every few minutes. The apps it installed are its own, and it sets them
+up; yours it only checks:
 
-- **Its own** (the apps chosen as "Install for me", or all of them with `RELAYARR_SETUP=own`). Before they first start, Relayarr
+- **Its own** (the apps chosen as "Install it"). Before they first start, Relayarr
   makes the library's folders on its one disk (`tv`, `movies`, `usenet`, `recycle`), and writes SABnzbd's own settings
   into its `sabnzbd.ini` (its keys, its folders, the `tv` and `movies` categories, the names it's reached by, and
   nothing reachable from outside its machine without the key), changing nothing else in it. Then, through their APIs:
-  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's own
-    profile, "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
-    cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p; SABnzbd as their download client.
+  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's two
+    profiles: "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
+    cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p, and "Relayarr 4K", the same with 2160p
+    first, upgrading until WEB 2160p; in both, only the title's original language and prefer smaller files (x265)
+    (below); SABnzbd as their download client.
   - Prowlarr: Sonarr and Radarr as its applications, so the indexer you enter once reaches both; and your indexer.
-  - SABnzbd: your Usenet provider.
+  - SABnzbd: your Usenet provider; failed downloads removed by themselves; no speed limit.
 
-  Each of these is set back to the recipe's value if it's been changed; anything else you change in the apps stays.
-  A key or password changed in `.env` is set again where it's used.
-- **`plan`** (the default, for apps already running, such as your own Sonarr and Radarr): it changes nothing, and says
-  in its log what `adopt` would add and what it suggests (never as a problem in its sources' health: apps that work
-  are fine).
-- **`adopt`**, once you've seen the plan: by itself it never edits anything of yours (only a setting you apply
-  yourself on its page does: [Your apps' settings](#your-apps-settings)). It only adds what's missing, beside what's
-  there, each addition its own and named so: a root folder where there's none at all, "Relayarr SABnzbd" where
-  there's no download client at all, "Relayarr Sonarr" and "Relayarr Radarr" in Prowlarr where it has none of that
-  kind. What it would change of yours (hardlinks, a recycle bin) it only suggests, in the log. It adds no quality
-  profile: what Relayarr adds gets one of yours (below). A "Relayarr HD-1080p" profile an older Relayarr added is
-  removed, unless something still uses it (a show or film, an import list, a Radarr collection): then the app keeps
-  it, the log says why, and it's tried again on a later start. That's an optional clean-up, never a problem in health.
+  That's done once, the first time each app is set up. After that, Relayarr never changes by itself what you change
+  in the apps: it only adds what it has never set up there before (something a newer Relayarr adds, say), and sets
+  again what you change on its own page or in `.env` (a Usenet provider, an indexer, a key). It keeps a note of what
+  it has set up, `setup.json` in its data folder; an install from before that note has its apps kept as they are, and
+  only Relayarr's 4K profile is added. What Relayarr needs to work (the apps' links to each other, to SABnzbd and to
+  Relayarr, their library folder, your indexers and Usenet provider, SABnzbd's keys, folders and categories, the
+  apps' sign-in), when it's been changed or removed in an app, is said on Relayarr's page ("Radarr lost its link to
+  SABnzbd.") and in its health, and the app's **Repair** puts back that alone. The rest (quality profiles,
+  formats and scores, hardlinks, the recycle bin, SABnzbd's schedule) stays as you set it.
+- **Yours** (the apps chosen as "I have one"): Relayarr never changes them by itself. What it needs there and they
+  lack (its link to Relayarr, a download client where there's none at all, a library folder where there's none at all,
+  in Prowlarr Sonarr and Radarr where it has none of that kind) is said on its page ("Sonarr needs its link to
+  Relayarr.") and in its health, and the app's **Add** adds that alone, each addition named Relayarr's, beside yours.
+  Nothing of yours is edited, and no quality profile is added: what Relayarr adds gets one of yours (below). What an
+  older Relayarr added to yours stays as it is. Your settings
+  change only when you allow it, on its page: [Your apps' settings](#your-apps-settings).
   A "Relayarr Opus audio" custom format an older Relayarr added stays: Sonarr and Radarr list every custom format in
   every profile (at score 0 in yours), so removing it would change your profiles too.
-- **`off`**: it doesn't touch them.
 
 **Quality profiles in your own Sonarr and Radarr.** The shows and films Relayarr adds to yours get one of your own
 profiles, never one of Relayarr's:
@@ -206,11 +212,15 @@ profiles, never one of Relayarr's:
 A name the app doesn't have is said in the log, and Automatic is used. Automatic is worked out when Relayarr sets the
 apps up, and again every few hours, or at once when that profile is gone: adding a title doesn't read your library. Everything else about adding stays as it was:
 the first root folder, only the seasons asked for (later ones aren't got by themselves), a film wanted once it's
-released. The apps Relayarr runs itself keep its own "Relayarr HD-1080p" profile.
+released.
+
+**Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
+app: "Relayarr HD-1080p" (1080p) or "Relayarr 4K" (4K when there is one), or any profile you made in the app yourself.
+Unchosen, or when the app no longer has the one chosen, they get "Relayarr HD-1080p".
 
 **`RELAYARR_AVOID_OPUS=true`** adds the custom format "Relayarr Opus audio" (release titles with `OPUS`), scored
--10000 in Relayarr's own profile, so releases with Opus audio are turned down. It applies only to the apps Relayarr
-runs itself (or all of them with `RELAYARR_SETUP=own`): your own Sonarr and Radarr keep your profiles as they are, so
+-10000 in Relayarr's own profiles, so releases with Opus audio are turned down. It applies only to the apps Relayarr
+installed: your own Sonarr and Radarr keep your profiles as they are, so
 turn Opus down in them yourself if you need to. Turn it on if a TV device you watch on can't play Opus: some
 streaming sticks pass it through to a TV that can't decode it, and playback stops at once.
 
@@ -220,15 +230,16 @@ never asks for them.
 
 ## Your apps' settings
 
-Relayarr's page (Settings, **Your apps' settings**) has the settings people most often look for, for the apps it uses,
-yours or its own. Each shows its value as read from the app now, and changes only when you press its **Apply**:
-Relayarr never changes one by itself. After applying, the page reads the app again to show what it has; an app that
-refuses says why, in its own words. While `RELAYARR_SETUP` is `plan` (or `off`), Apply on your own apps only says what
-it would change, and changes nothing; on the apps Relayarr runs itself it always applies.
+Relayarr's home page (**Quick settings**) has the settings people most often look for, for the apps it uses, yours or
+its own. Each shows its value as read from the app now, and changes the app as soon as you change it: Relayarr never
+changes one by itself. After applying, the page reads the app again to show what it has; an app that
+refuses says why, in its own words. Your own apps' settings are locked until you press **Allow** for that app, once:
+from then on, a change there overwrites what you set in the app. Which profile what Relayarr adds gets is never locked.
 
 - **Sonarr and Radarr**:
   - **Quality profile for new shows / films**: the profile the titles Relayarr adds to yours get (the same choice as on
-    Your apps; Relayarr's own apps keep its own profile). The two settings below are scored in this profile.
+    Your apps; in Relayarr's own apps, one of its two or one of yours there). The two settings below are scored in this
+    profile.
   - **Only the title's original language**: turns down releases in any other language (a dubbed film, say). It uses a
     custom format matching "language is not Original" (adding one, "Not original language", where there's none like
     it), scored -10000. Applied off, its score goes back to 0.
@@ -289,14 +300,13 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_RUN` | Where the apps Relayarr runs itself start, before they're chosen on its page: some of `sonarr`, `radarr`, `prowlarr`, `sabnzbd`, or `all`; unset, none. Its page's choice wins. |
 | `RELAYARR_NAME` | Its name, as Couchdog shows it (at most 40 characters; "Relayarr" by default). Also set on its page, which wins. |
 | `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
-| `RELAYARR_ADDRESS` | Where your own apps' containers reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default. |
-| `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "Use mine" from these. With no Sonarr, there's no show source. |
+| `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows install). |
+| `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "I have one" from these. With no Sonarr, there's no show source. |
 | `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the film source. |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |
 | `RELAYARR_PYTHON` | The Python SABnzbd runs on when Relayarr runs it (its image's own, with SABnzbd's requirements). |
-| `RELAYARR_SETUP` | `own`, `plan` (the default), `adopt` or `off`: see above. |
-| `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profile, so only in the apps Relayarr runs itself (off by default): see above. |
+| `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profiles, so only in the apps Relayarr runs itself (off by default): see above. |
 | `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and films Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
@@ -365,7 +375,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
   coming, its health.
-- Setting the apps up from outside on every start, its own or the household's (above).
+- Setting up the apps it installed, once, and repairing what they need; adding what it needs to yours when you ask
+  (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
   with progress from SABnzbd's own queue, and what's wrong when one is stuck.
 - Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds

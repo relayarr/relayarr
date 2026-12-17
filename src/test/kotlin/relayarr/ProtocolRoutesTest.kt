@@ -378,12 +378,19 @@ class ProtocolRoutesTest {
     }
 
     @Test
-    fun `several Couchdogs pair apart`() = withConnector {
-        val household = pair()
-        val test = pair(request(code(), instance = "test-server"))
-        read(household.token, "titles", "TitlePage")
-        read(test.token, "titles", "TitlePage")
-        assertEquals(2, connector.pairings.pairings.size)
+    fun `one Couchdog at a time, another refused until the first is disconnected, and the same one pairs again`() = withConnector {
+        val first = pair()
+        val other = pairRaw(request(code(), instance = "test-server"))
+        refused(other, HttpStatusCode.Conflict, "cannot")
+        assertTrue("Disconnect that one on Relayarr's page first." in other.bodyAsText())
+        val again = pair()
+        read(again.token, "titles", "TitlePage")
+        assertEquals(1, connector.pairings.pairings.size)
+        // Disconnected on Relayarr's page: its token is refused, and another Couchdog may pair.
+        assertTrue(connector.pairings.disconnect())
+        refused(call(again.token, "titles"), HttpStatusCode.Unauthorized, "unauthorized")
+        read(pair(request(code(), instance = "test-server")).token, "titles", "TitlePage")
+        assertTrue(first.token != again.token)
     }
 
     @Test

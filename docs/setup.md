@@ -33,8 +33,8 @@ Couchdog connects to it.
    installer's last lines or Relayarr's log", with how to see the log on that platform. The code is used once (gone
    with the account) and has its own limit on wrong tries.
 2. **Your apps.** One row per app with what the installer found ("Found at http://sonarr:8989 · Key read from your
-   config", or "Not found") and **Use mine / Install for me**, preset from that. "Install for me" downloads that app
-   there, with its progress, retried by itself. Changeable any time in Settings › Apps; switching is instant. An app
+   config", or "Not found") and **I have one / Install it**, preset from that. "Install it" downloads that app
+   there, with its progress, retried by itself. Changeable any time from the home page's Change; switching is instant. An app
    found without a readable key asks for it, saying where to copy it from.
 3. **Setup.** "Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr
    doesn't sell or recommend any." Each box explains what it is, with a neutral "Compare providers ↗" or "Compare

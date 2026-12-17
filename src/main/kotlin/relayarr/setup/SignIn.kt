@@ -25,6 +25,8 @@ class ArrSignIn(
 
     private val secret get() = "$app:signin:password"
 
+    override fun managed(): Map<String, String> = mapOf(KEY to "$username $password")
+
     override suspend fun steps(): List<Step> {
         val host = client.get("/api/$api/config/host").jsonObject
         val set = host["authenticationMethod"].str().equals(METHOD, ignoreCase = true) &&
@@ -32,7 +34,7 @@ class ArrSignIn(
             host["username"].str() == username && secrets.isSet(secret, password)
         if (set) return emptyList()
         return listOf(
-            Step("require signing in, as $username with the password Relayarr made") {
+            Step("require signing in, as $username with the password Relayarr made", keys = setOf(KEY), need = "its sign-in", blocking = true) {
                 client.put(
                     "/api/$api/config/host",
                     JsonObject(
@@ -51,6 +53,7 @@ class ArrSignIn(
     }
 
     companion object {
+        private const val KEY = "signin"
         const val METHOD = "forms"
         const val REQUIRED = "enabled"
     }
