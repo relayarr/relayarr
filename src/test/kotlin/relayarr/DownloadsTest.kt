@@ -122,19 +122,25 @@ class DownloadsTest {
 
     @Test
     fun `with SABnzbd unread, the app's own record is downloading once begun, paused or not`() = runTest {
-        fun radarr(status: String, left: Int) = app("Radarr", mapOf(
+        fun radarr(status: String, size: Int?, left: Int, tracked: String = "downloading") = app("Radarr", mapOf(
             "/api/v3/movie/4" to movie,
             "/api/v3/history/movie" to "[]",
             "/api/v3/queue" to """{"records":[{"id":12,"movieId":4,"downloadId":"SAB_1","title":"Inception.2010.1080p","status":"$status",
-                |"size":1000,"sizeleft":$left,"timeleft":"00:00:00","trackedDownloadState":"downloading","trackedDownloadStatus":"ok"}]}""".trimMargin(),
+                |${size?.let { "\"size\":$it," } ?: ""}"sizeleft":$left,"timeleft":"00:00:00","trackedDownloadState":"$tracked","trackedDownloadStatus":"ok"}]}""".trimMargin(),
         ))
         // Part of it downloaded is downloading whatever the app calls it, so pausing a record waiting its turn changes nothing.
-        for ((status, left, state) in listOf(
-            listOf("paused", 600, "downloading"), listOf("paused", 1000, "queued"), listOf("queued", 1000, "queued"),
-            listOf("queued", 600, "downloading"), listOf("downloading", 1000, "queued"),
+        // By the app's word without a size; never one failed or ignored, with nothing left; importing wins.
+        for (case in listOf(
+            listOf("paused", 1000, 600, "downloading", "downloading"), listOf("paused", 1000, 1000, "downloading", "queued"),
+            listOf("queued", 1000, 1000, "downloading", "queued"), listOf("queued", 1000, 600, "downloading", "downloading"),
+            listOf("downloading", 1000, 1000, "downloading", "queued"), listOf("downloading", null, 0, "downloading", "downloading"),
+            listOf("queued", 0, 0, "downloading", "queued"), listOf("failed", 1000, 0, "failedPending", "queued"),
+            listOf("completed", 1000, 0, "ignored", "queued"), listOf("downloading", 1000, 400, "importPending", "importing"),
         )) {
-            val answer = RadarrDownloads(radarr(status as String, left as Int), null, clock).status(listOf(DownloadRef(title = 4))).single()
-            assertEquals(state, answer.state, "$status, $left left")
+            val (status, size, left, tracked, state) = case
+            val answer = RadarrDownloads(radarr(status as String, size as Int?, left as Int, tracked as String), null, clock)
+                .status(listOf(DownloadRef(title = 4))).single()
+            assertEquals(state, answer.state, case.toString())
             if (status == "paused") assertNull(answer.secondsLeft)
         }
     }
