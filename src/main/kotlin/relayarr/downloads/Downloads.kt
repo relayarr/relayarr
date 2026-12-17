@@ -115,9 +115,6 @@ abstract class ArrDownloads(
     /** Each show card's episodes as shares of its progress, as of its last [status]. */
     private val sharesOf = ConcurrentHashMap<Card, Shares>()
 
-    /** The downloads ([downloadOf]) behind each card as of its last [status], so [progress] can list their items as they are now. */
-    private val heldOf = ConcurrentHashMap<Card, Set<String>>()
-
     /** Sonarr's or Radarr's address of [id]'s series or movie. */
     protected abstract fun itemPath(id: Int): String
 
@@ -126,6 +123,9 @@ abstract class ArrDownloads(
 
     /** Whether a queue record is of [ref]'s series or movie. */
     protected abstract fun ofTitle(ref: DownloadRef, record: JsonElement): Boolean
+
+    /** Whether a queue record is part of what [ref] follows, from the record alone: [status] and [progress] choose alike. */
+    protected open fun queuedFor(ref: DownloadRef, record: JsonElement): Boolean = ofTitle(ref, record)
 
     /** One card's status, given its app's [queue] and SABnzbd's [sab] jobs. */
     protected abstract suspend fun one(ref: DownloadRef, queue: List<JsonElement>, sab: Sabnzbd.Jobs): DownloadStatus
@@ -153,27 +153,29 @@ abstract class ArrDownloads(
     }
 
     override suspend fun progress(statuses: List<DownloadStatus>): List<DownloadStatus> = coroutineScope {
-        val holding = statuses.any { !heldOf[it.ref.card].isNullOrEmpty() }
-        val following = statuses.any { !jobsOf[it.ref.card].isNullOrEmpty() }
-        // The items as they are now (spec §6.3), whatever items the statuses were sent with.
-        val queue = async { if (holding) runCatching { queue() }.getOrNull() else emptyList() }
-        val jobs = async { if (following || holding) sab?.queue() else null }
+        if (statuses.isEmpty()) return@coroutineScope statuses
+        // The items there are now (spec §6.3), chosen as status chooses them, whatever items the statuses were sent with.
+        val queue = async { runCatching { queue() }.getOrNull() }
+        val jobs = async { sab?.queue() }
         val records = queue.await()
         val now = jobs.await()
         statuses.map { status ->
             val card = status.ref.card
-            val items = records?.let { all -> items(held(status.ref, all, heldOf[card].orEmpty()), now ?: Sabnzbd.Jobs()) }
             val queued = if (now == null) emptyList() else jobsOf[card].orEmpty().mapNotNull { now.queued[it] }
             val moved = if (queued.isEmpty()) status else {
                 status.withSabnzbd(queued).copy(progress = sharesOf[card]?.progress { job -> now?.queued?.get(job)?.let(::fraction) })
             }
+            // With the app's queue unread, the items as they were sent.
+            val items = if (records == null) status.items else items(behind(status.ref, records), now ?: Sabnzbd.Jobs())
             moved.copy(items = items)
         }
     }
 
-    /** [ref]'s records in [queue] of the downloads [held]: every record of each, whichever episodes the card is about. */
-    private fun held(ref: DownloadRef, queue: List<JsonElement>, held: Set<String>): List<JsonElement> =
-        queue.filter { ofTitle(ref, it) && downloadOf(it) in held }
+    /** Every record in [queue] of the downloads behind [ref]: all of each download's records, whichever episodes [ref] is about. */
+    private fun behind(ref: DownloadRef, queue: List<JsonElement>): List<JsonElement> {
+        val downloads = queue.filter { queuedFor(ref, it) }.map(::downloadOf).toSet()
+        return queue.filter { ofTitle(ref, it) && downloadOf(it) in downloads }
+    }
 
     /**
      * The queue items behind a status (spec §6.3), from every queue record of its downloads ([records]): each download
@@ -272,9 +274,7 @@ abstract class ArrDownloads(
             wanted -> SEARCHING
             else -> STOPPED
         }
-        val downloads = active.map(::downloadOf).toSet()
-        heldOf[ref.card] = downloads
-        val withState = copy(state = state, problem = problem, retrying = retrying, items = items(held(ref, queue, downloads), sab))
+        val withState = copy(state = state, problem = problem, retrying = retrying, items = items(behind(ref, queue), sab))
         return when {
             queued.isNotEmpty() -> withState.withSabnzbd(queued, keepState = true)
             active.isNotEmpty() -> withState.copy(
@@ -365,6 +365,13 @@ abstract class ArrDownloads(
 class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.systemUTC()) : ArrDownloads(sonarr, sab, clock) {
     override fun itemPath(id: Int) = "/api/v3/series/$id"
     override fun ofTitle(ref: DownloadRef, record: JsonElement) = record["seriesId"].int() == ref.title
+
+    /** Of [ref]'s show, and of its episodes, else of its seasons; a card for the whole show takes any of the show's. */
+    override fun queuedFor(ref: DownloadRef, record: JsonElement): Boolean = ofTitle(ref, record) && when {
+        ref.episodes.isNotEmpty() -> episodeOf(record) in ref.episodes
+        ref.seasons.isNotEmpty() -> (record["episode"]["seasonNumber"].int() ?: record["seasonNumber"].int()) in ref.seasons
+        else -> true
+    }
     override suspend fun queue() = readQueue("includeEpisode" to true)
 
     override fun episodesOf(record: JsonElement): List<EpisodeNumber> {
@@ -390,7 +397,7 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
         val ready = aired.count { it["hasFile"].bool() == true }
         val missing = aired.filter { it["hasFile"].bool() != true }
         val wanted = missing.filter { it["monitored"].bool() == true }
-        val active = queue.filter { it["seriesId"].int() == ref.title && scoped(it) }
+        val active = queue.filter { queuedFor(ref, it) }
         val records = history.await().filter(::scoped)
         val jobs = pendingJobs(records)
         DownloadStatus(
@@ -459,7 +466,7 @@ class RadarrDownloads(radarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
         val history = async { found { arr.get("/api/v3/history/movie", "movieId" to ref.title) }.arr() }
         val movie = found.await() ?: return@coroutineScope gone(ref)
         val records = history.await()
-        val active = queue.filter { it["movieId"].int() == ref.title }
+        val active = queue.filter { queuedFor(ref, it) }
         DownloadStatus(
             ref = ref,
             name = movie["title"].str()?.takeIf { it.isNotBlank() } ?: ref.name ?: "Title ${ref.title}",

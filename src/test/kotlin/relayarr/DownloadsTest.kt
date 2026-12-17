@@ -149,7 +149,7 @@ class DownloadsTest {
     }
 
     /** Sonarr with Severance's episodes (S01E01-02, S02E01-02, none on disk) and a queue of [records], its pages noted in [pagesRead]. */
-    private fun sonarr(records: () -> List<String>, pagesRead: MutableList<Int> = mutableListOf()) = ApiClient(HttpClient(MockEngine { request ->
+    private fun sonarr(records: () -> List<String>?, pagesRead: MutableList<Int> = mutableListOf()) = ApiClient(HttpClient(MockEngine { request ->
         fun ok(body: String) = respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         when (request.url.encodedPath) {
             "/api/v3/series/1" -> ok("""{"id":1,"title":"Severance","tvdbId":371980,"path":"/tv/Severance"}""")
@@ -160,7 +160,7 @@ class DownloadsTest {
             "/api/v3/queue" -> {
                 val page = request.url.parameters["page"]!!.toInt()
                 pagesRead += page
-                val all = records()
+                val all = records() ?: return@MockEngine respondError(HttpStatusCode.ServiceUnavailable)
                 ok("""{"totalRecords":${all.size},"records":${all.drop((page - 1) * 200).take(200).joinToString(",", "[", "]")}}""")
             }
             else -> respondError(HttpStatusCode.NotFound)
@@ -243,8 +243,29 @@ class DownloadsTest {
         check(listOf(sentWithout))
         assertEquals(listOf(QueueItem(77, "Severance.S01-S02.1080p", listOf(EpisodeNumber(1, 1, 1), EpisodeNumber(1, 2, 2)), paused = true)), sentWithout.items)
 
+        // Another release of the season joins: one item more, with no status asked since.
+        queue = listOf(record(77, 1), record(78, 2), record(90, 2, job = "SAB_Q", title = "Severance.S01E02.720p"))
+        assertEquals(listOf(77, 90), downloads.progress(listOf(status)).single().items!!.map { it.id })
+
+        // After a restart, before any status: the same items.
+        assertEquals(listOf(77, 90), SonarrDownloads(sonarr({ queue }), sab, clock).progress(listOf(status.copy(items = null))).single().items!!.map { it.id })
+
+        // The queue unread: the items as sent.
+        val unread: List<String>? = null
+        assertEquals(status.items, SonarrDownloads(sonarr({ unread }), sab, clock).progress(listOf(status)).single().items)
+
         queue = emptyList()
         assertNull(downloads.progress(listOf(status)).single().items, "gone from the queue since")
+    }
+
+    @Test
+    fun `a copy grabbed after a failed one is listed by progress, though the status had no items`() = runTest {
+        var queue = emptyList<String>()
+        val downloads = SonarrDownloads(sonarr({ queue }), sab("[]"), clock)
+        val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
+        assertNull(status.items)
+        queue = listOf(record(91, 1, job = "SAB_R"))
+        assertEquals(listOf(91), downloads.progress(listOf(status)).single().items!!.map { it.id })
     }
 
     @Test
