@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # v1.r7 with its clarifications (couchdog-source-protocol#19 and #20), which have no tag of their own.
-      PROTOCOL_REF: 34a7917bda51c4ed08ba52d893e36ab62daf0a58
+      PROTOCOL_REF: 8ac947f9ccc1186cde372fdcb70cf0849cfee485
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

@@ -408,7 +408,7 @@ windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit
 ```
 
 The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r7`'s. Its conformance kit (the
-[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at `v1.r7` with its clarifications, commit `34a7917`) runs in CI
+[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at `v1.r7` with its clarifications, commit `8ac947f`) runs in CI
 against `./gradlew kitTarget --args=8789`: Relayarr's protocol over two sources kept in memory, which prints its code:
 
 ```sh
