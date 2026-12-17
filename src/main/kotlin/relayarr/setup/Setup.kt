@@ -162,20 +162,26 @@ class Setup(
      * left to it, so one that's slow to come up, or refuses a step, never holds up the others, now or next time.
      */
     suspend fun run() {
-        coroutineScope {
-            for (recipe in recipes) {
-                val lock = locks.computeIfAbsent(recipe.app) { Mutex() }
-                if (!lock.tryLock()) continue
-                launch {
-                    try {
-                        runLocked(recipe, repairing = false, tries = attempts)
-                    } finally {
-                        lock.unlock()
-                    }
+        coroutineScope { start(this) }
+    }
+
+    /** Starts every app's run in [scope], as [run] does, without waiting for any: what a loop calls, so none holds it up. */
+    fun start(scope: kotlinx.coroutines.CoroutineScope) {
+        for (recipe in recipes) {
+            val lock = locks.computeIfAbsent(recipe.app) { Mutex() }
+            if (!lock.tryLock()) continue
+            scope.launch {
+                try {
+                    runLocked(recipe, repairing = false, tries = attempts)
+                } finally {
+                    lock.unlock()
                 }
             }
         }
     }
+
+    /** The apps whose last Add or Repair didn't work: what it was told is kept, through the checks after it, until the next. */
+    private val toldByRepair: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private suspend fun runOne(recipe: Recipe, repairing: Boolean = false, tries: Int = attempts) =
         locks.computeIfAbsent(recipe.app) { Mutex() }.withLock { runLocked(recipe, repairing, tries) }
@@ -185,9 +191,10 @@ class Setup(
         // asking again won't change its mind, and may ask a third party (an indexer) each time.
         val refused = mutableMapOf<String, String>()
         val refusedKeys = mutableSetOf<String>()
-        // Asked afresh: what it refused last time is said again only if it's refused again. The household's app is only
-        // asked by an Add: a check in between keeps what that Add was told, so the page still says why.
-        val asks = repairing || recipe is Owned
+        // Asked afresh: what it refused last time is said again only if it's refused again. After an Add or Repair that
+        // didn't work, a check in between keeps what it was told, so the page still says why, until the next one.
+        if (repairing) toldByRepair -= recipe.app
+        val asks = repairing || (recipe is Owned && recipe.app !in toldByRepair)
         if (asks) refusedSteps.remove(recipe.app)
         var attempt = 0
         try {
@@ -195,6 +202,7 @@ class Setup(
                 try {
                     apply(recipe, refused, refusedKeys, repairing)
                     if (refused.isEmpty() && (asks || repairsOf(recipe.app).isEmpty())) {
+                        toldByRepair -= recipe.app
                         failed.remove(recipe.app)
                         details.remove(recipe.app)
                         refusedSteps.remove(recipe.app)
@@ -203,11 +211,13 @@ class Setup(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Final) {
+                    if (repairing) toldByRepair += recipe.app
                     failed[recipe.app] = "Relayarr couldn't finish setting up ${recipe.app}. Relayarr's page has the details."
                     details[recipe.app] = "${recipe.app}: ${e.message}"
                     log.warn("{}: {}", recipe.app, e.message)
                     return
                 } catch (e: Exception) {
+                    if (repairing) toldByRepair += recipe.app
                     failed[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}. Relayarr's page has the details."
                     else "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
                     details[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}: ${said(e)}" else "Relayarr couldn't set ${recipe.app} up: ${said(e)}"

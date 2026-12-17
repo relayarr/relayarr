@@ -51,8 +51,9 @@ class Core(
 ) {
     /** Its work, in [scope]: ended with [Job.cancel] when the next one takes over. */
     fun start(scope: CoroutineScope): Job = scope.launch {
-        // Again now and then too, so what was removed in an app shows as needing a repair without a restart.
-        launch { while (true) { setup.run(); delay(RECHECK_EVERY) } }
+        // Again now and then too, so what was removed in an app shows as needing a repair without a restart: each app on
+        // its own, never waiting for one slow to answer.
+        launch { while (true) { setup.start(this); delay(RECHECK_EVERY) } }
         launch { catchUp.run() }
         watch?.let { launch { it.run() } }
     }

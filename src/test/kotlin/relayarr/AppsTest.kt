@@ -159,6 +159,54 @@ class AppsTest {
     }
 
     @Test
+    fun `a refused Repair of an app Relayarr installed keeps saying why through the checks after it`() = runBlocking {
+        var removed = true
+        val record = relayarr.setup.SetUpRecord()
+        val radarr = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Radarr"
+            override fun managed() = mapOf("client" to "sab")
+            override suspend fun steps() = if (!removed) emptyList() else listOf(relayarr.setup.Step("add SABnzbd as its download client", keys = setOf("client"), need = "its link to SABnzbd") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        record.record("Radarr", mapOf("client" to "sab"))
+        val setup = relayarr.setup.Setup(listOf(radarr), retryEvery = kotlin.time.Duration.ZERO, attempts = 1, record = record)
+        setup.run()
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"), "set up once, then removed: a repair")
+        assertFalse(setup.repair("Radarr"))
+        assertEquals(1, setup.refusalsOf("Radarr").size)
+        setup.run()
+        assertEquals(1, setup.refusalsOf("Radarr").size, "a check after it keeps why")
+        assertNotNull(setup.detailsOf("Radarr"))
+        removed = false
+        setup.run()
+        assertTrue(setup.refusalsOf("Radarr").isEmpty() && setup.detailsOf("Radarr") == null, "once it's there again, nothing to say")
+    }
+
+    @Test
+    fun `the loop's checks start each app on its own, never waiting for one slow to answer`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fast = 0
+        val slow = object : relayarr.setup.Recipe {
+            override val app = "Sonarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { gate.await(); return emptyList() }
+        }
+        val quick = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { fast++; return emptyList() }
+        }
+        val setup = relayarr.setup.Setup(listOf(slow, quick))
+        val loop = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        repeat(3) {
+            setup.start(loop)
+            kotlinx.coroutines.withTimeout(5_000) { while (fast < it + 1) kotlinx.coroutines.delay(5) }
+        }
+        assertEquals(3, fast, "Radarr checked each time while Sonarr's first check still waits")
+        gate.complete(Unit)
+        loop.cancel()
+    }
+
+    @Test
     fun `an app slow to answer never holds up the others' checks`() = runBlocking {
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         var fast = 0

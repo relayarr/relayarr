@@ -802,8 +802,8 @@ ${appDetails(app)}
      */
     private fun adds(app: OwnApp): Boolean = runtime().setup.let { !it.installed(app.title) || it.asksOf(app.title).isNotEmpty() }
 
-    /** Tries again what didn't work: setup, for the apps Relayarr installed; the Add, for the household's. */
-    private fun tryAgain(app: OwnApp) = if (runtime().setup.installed(app.title)) """<form method="post" action="/apps/retry"><button>Try again</button></form>"""
+    /** Tries again what didn't work: the Add or Repair, where something's needed; else setup, in an app Relayarr installed. */
+    private fun tryAgain(app: OwnApp) = if (runtime().setup.let { it.installed(app.title) && it.repairsOf(app.title).isEmpty() }) """<form method="post" action="/apps/retry"><button>Try again</button></form>"""
         else """<form method="post" action="/apps/${app.key}/repair"><button>Try again</button></form>"""
 
     private fun link(words: String, href: String) = """<a class="button" href="${esc(href)}">${esc(words)}</a>"""
