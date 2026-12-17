@@ -48,6 +48,8 @@ class ArrRecipe(
     private val avoidOpus: Boolean = false,
     private val secrets: Secrets = Secrets(),
     private val hook: HookTarget? = null,
+    /** Which of the household's profiles what Relayarr adds gets: worked out here, adopting, so adds needn't read the library. */
+    private val addProfile: relayarr.arr.AddProfile? = null,
 ) : Recipe {
     override val app: String get() = client.name
 
@@ -121,23 +123,48 @@ class ArrRecipe(
         }
     }
 
-    /** Adopting, Relayarr's own profile, left by an older Relayarr, removed once no title uses it: never one of theirs. */
-    private suspend fun unusedProfile(): Step? {
-        val ours = client.get("/api/v3/qualityprofile").arr().firstOrNull { it["name"].str() == PROFILE } ?: return null
-        val id = ours["id"].int() ?: return null
-        val using = client.get(if (films) "/api/v3/movie" else "/api/v3/series").arr().count { it["qualityProfileId"].int() == id }
-        if (using == 0) return Step("remove the profile \"$PROFILE\", which no title uses") { client.delete("/api/v3/qualityprofile/$id") }
-        if (saidKept != using) {
-            saidKept = using
-            val titles = if (films) (if (using == 1) "film uses" else "films use") else (if (using == 1) "show uses" else "shows use")
-            log.info("{}: keeping the profile \"{}\", as {} {} it: Relayarr removes it once none does", app, PROFILE, using, titles)
+    /**
+     * Adopting, Relayarr's own profile, left by an older Relayarr, removed: never one of theirs. Whether anything still
+     * uses it (titles, an import list, a Radarr collection) the app checks itself, refusing to remove it: an optional
+     * clean-up, so a refusal, or any failure, is only said in the log, once, and not asked again this start. Once it's
+     * gone, or kept, it isn't looked for again.
+     */
+    private suspend fun oldProfile(): Step? {
+        if (oldProfileSettled) return null
+        val ours = client.get("/api/v3/qualityprofile").arr().firstOrNull { it["name"].str() == PROFILE }
+        val id = ours?.get("id").int()
+        if (id == null) {
+            oldProfileSettled = true
+            return null
         }
-        return null
+        return Step("remove the profile \"$PROFILE\", unless something still uses it") {
+            oldProfileSettled = true
+            try {
+                client.delete("/api/v3/qualityprofile/$id")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.info("{}: keeping the profile \"{}\" an older Relayarr added ({}): change what uses it to one of yours, and it's removed on a later start", app, PROFILE, said(e))
+            }
+        }
     }
 
-    @Volatile private var saidKept: Int? = null
+    @Volatile private var oldProfileSettled = false
 
-    private suspend fun formatAndProfile(): List<Step> = if (mode.owns) ownFormatAndProfile() else listOfNotNull(unusedProfile())
+    private suspend fun formatAndProfile(): List<Step> {
+        if (mode.owns) return ownFormatAndProfile()
+        // The household's profile for what Relayarr adds, worked out now: a failure leaves it to the first add.
+        addProfile?.let { picker ->
+            try {
+                picker.warm()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.info("{}: couldn't work out which profile what Relayarr adds gets yet ({})", app, said(e))
+            }
+        }
+        return listOfNotNull(oldProfile())
+    }
 
     /** Owning, Relayarr's own profile as the recipe has it, and Opus's format and score in it as [avoidOpus] says. */
     private suspend fun ownFormatAndProfile(): List<Step> = buildList {

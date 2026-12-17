@@ -426,8 +426,11 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
         val url = form["${app.key}.url"]?.trim()?.trimEnd('/')?.ifEmpty { null } ?: before.url
         // A key left blank keeps the one saved only for the address it was saved with: never sent to a new one.
         val key = form["${app.key}.apiKey"]?.trim()?.ifEmpty { null } ?: before.apiKey?.takeIf { url == before.url }
-        // The profile as the dropdown has it ("" for Automatic); with no dropdown (its profiles couldn't be read), as before.
-        val profile = form["${app.key}.profile"]?.trim() ?: before.profile
+        // The profile as the dropdown has it ("" for Automatic), kept only when it was changed from what it showed: a
+        // save that didn't touch it leaves it as before, so the environment's setting keeps applying. With no dropdown
+        // (its profiles couldn't be read), as before too.
+        val picked = form["${app.key}.profile"]?.trim()
+        val profile = if (picked == null || picked == form["${app.key}.profileShown"]?.trim()) before.profile else picked
         return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, profile)
     }
 
@@ -435,7 +438,8 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
     private suspend fun profilesOf(app: OwnApp, choice: AppChoice?): List<String>? {
         if (app !in PROFILED || choice?.mode != AppChoice.MINE || choice.url.isNullOrBlank() || choice.apiKey.isNullOrBlank()) return null
         return withTimeoutOrNull(CARD_CHECK) {
-            runCatching { ApiClient(httpClient, app.title, choice.url, choice.apiKey).get("/api/v3/qualityprofile").arr().mapNotNull { it["name"].str() } }.getOrNull()
+            // Relayarr's own, left by an older Relayarr, is never one of theirs to choose.
+            runCatching { ApiClient(httpClient, app.title, choice.url, choice.apiKey).get("/api/v3/qualityprofile").arr().mapNotNull { it["name"].str() }.filter { it != relayarr.setup.ArrRecipe.PROFILE } }.getOrNull()
         }
     }
 
@@ -445,12 +449,14 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
      */
     private fun profileField(app: OwnApp, choice: AppChoice, profiles: List<String>?): String {
         if (profiles == null) return ""
-        val chosen = choice.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] }?.trim().orEmpty()
+        val chosen = (choice.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] }?.trim().orEmpty())
+            .takeUnless { it.equals(relayarr.setup.ArrRecipe.PROFILE, ignoreCase = true) }.orEmpty()
         val titles = if (app == OwnApp.RADARR) "films" else "shows"
         val options = listOf("" to "Automatic: the one most of your $titles use") + profiles.map { it to it } +
             listOfNotNull(chosen.takeIf { it.isNotEmpty() && profiles.none { p -> p.equals(it, ignoreCase = true) } }?.let { it to "$it (not in ${app.title})" })
         val selected = profiles.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: chosen
-        return Ui.select("Quality profile", "${app.key}.profile", options, selected, hint = "The $titles Relayarr adds to your ${app.title} get this profile.")
+        return Ui.select("Quality profile", "${app.key}.profile", options, selected, hint = "The $titles Relayarr adds to your ${app.title} get this profile.") +
+            """<input type="hidden" name="${app.key}.profileShown" value="${esc(selected)}">"""
     }
 
     private suspend fun apps(): String = coroutineScope {

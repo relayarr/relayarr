@@ -184,20 +184,26 @@ On every start, the same way each time. An app Relayarr runs itself is its own; 
   there's no download client at all, "Relayarr Sonarr" and "Relayarr Radarr" in Prowlarr where it has none of that
   kind. What it would change of yours (hardlinks, a recycle bin) it only suggests, in the log. It adds no quality
   profile: what Relayarr adds gets one of yours (below). A "Relayarr HD-1080p" profile an older Relayarr added is
-  removed once no show or film uses it; while one does, it's kept, and the log says how many.
+  removed, unless something still uses it (a show or film, an import list, a Radarr collection): then the app keeps
+  it, the log says why, and it's tried again on a later start. That's an optional clean-up, never a problem in health.
+  A "Relayarr Opus audio" custom format an older Relayarr added stays: Sonarr and Radarr list every custom format in
+  every profile (at score 0 in yours), so removing it would change your profiles too.
 - **`off`**: it doesn't touch them.
 
 **Quality profiles in your own Sonarr and Radarr.** The shows and films Relayarr adds to yours get one of your own
 profiles, never one of Relayarr's:
 
 1. the one chosen on Relayarr's page (Your apps, the app's Quality profile), or by name in
-   `RELAYARR_SONARR_PROFILE` / `RELAYARR_RADARR_PROFILE` (the page's choice wins, its Automatic included);
+   `RELAYARR_SONARR_PROFILE` / `RELAYARR_RADARR_PROFILE`. A choice changed on the page wins, its Automatic included;
+   saving the page without changing it leaves the setting to apply. "Relayarr HD-1080p" is never one to choose: named,
+   it's ignored, and the log says so;
 2. else, Automatic: the profile most of your shows (in Sonarr) or films (in Radarr) use, a tie going to the one the
    app lists first;
 3. with no shows or films yet, your "HD-1080p" (the profile Sonarr and Radarr start with), else the first profile
    the app lists.
 
-A name the app doesn't have is said in the log, and Automatic is used. Everything else about adding stays as it was:
+A name the app doesn't have is said in the log, and Automatic is used. Automatic is worked out when Relayarr sets the
+apps up, and again every few hours, or at once when that profile is gone: adding a title doesn't read your library. Everything else about adding stays as it was:
 the first root folder, only the seasons asked for (later ones aren't got by themselves), a film wanted once it's
 released. The apps Relayarr runs itself keep its own "Relayarr HD-1080p" profile.
 

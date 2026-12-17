@@ -48,8 +48,9 @@ class SonarrActions(
     private val owns: Boolean = false,
     /** The household's profile for new shows, by name, as chosen (`RELAYARR_SONARR_PROFILE`); null for [AddProfile]'s own pick. */
     profile: String? = null,
+    /** Which profile new shows get: shared with setup, which works it out first. */
+    private val addProfile: AddProfile = AddProfile(sonarr, "/api/v3/series", owns, profile),
 ) : ArrActions(sonarr, sab), Actions {
-    private val addProfile = AddProfile(sonarr, "/api/v3/series", owns, profile)
 
     override val pieces: List<String> = listOf(
         "replaces_copies", "searches_again", "deletes", "changes_quality", "chooses_episodes", "finds_titles",

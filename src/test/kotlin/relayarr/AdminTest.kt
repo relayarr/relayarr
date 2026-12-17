@@ -250,7 +250,7 @@ class AdminTest {
         env = mapOf("RELAYARR_RADARR_PROFILE" to "Ultra-HD"),
         apps = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
-                "/api/v3/qualityprofile" -> respond("""[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                "/api/v3/qualityprofile" -> respond("""[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"},{"id":7,"name":"Relayarr HD-1080p"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
                 "/api/v3/system/status" -> respond("""{"version":"4.0.20.3014"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
                 else -> respondError(HttpStatusCode.NotFound)
             }
@@ -270,7 +270,13 @@ class AdminTest {
         assertTrue("""<option value="HD-1080p">HD-1080p</option>""" in dropdown("sonarr"))
         assertTrue("""<option value="Ultra-HD" selected>Ultra-HD</option>""" in dropdown("radarr"), "the environment's choice, until one's saved")
         assertEquals("", dropdown("prowlarr"), "only Sonarr and Radarr have profiles")
-        post("/apps", "sonarr.profile" to "HD-1080p", "radarr.profile" to "")
+        assertFalse("Relayarr HD-1080p" in dropdown("sonarr"), "Relayarr's own is never one to choose")
+        // Saved as shown, touching neither dropdown: nothing pinned, so the environment keeps applying.
+        post("/apps", "sonarr.profile" to "", "sonarr.profileShown" to "", "radarr.profile" to "Ultra-HD", "radarr.profileShown" to "Ultra-HD", "sonarr.url" to "http://sonarr:8989")
+        assertNull(settings.get().apps["sonarr"]?.profile)
+        assertNull(settings.get().apps["radarr"]?.profile)
+        assertTrue("""<input type="hidden" name="radarr.profileShown" value="Ultra-HD">""" in get("/apps").bodyAsText())
+        post("/apps", "sonarr.profile" to "HD-1080p", "sonarr.profileShown" to "", "radarr.profile" to "", "radarr.profileShown" to "Ultra-HD")
         val apps = settings.get().apps
         assertEquals("HD-1080p", apps["sonarr"]?.profile)
         assertEquals("", apps["radarr"]?.profile)

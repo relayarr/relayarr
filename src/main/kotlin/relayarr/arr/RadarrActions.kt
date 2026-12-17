@@ -29,8 +29,14 @@ import relayarr.protocol.StopRequest
  * (Relayarr's own in its own Radarr, the household's in theirs: [owns], [profile] as `RELAYARR_RADARR_PROFILE` chose),
  * in its first root folder, looked for at once.
  */
-class RadarrActions(radarr: ApiClient, sab: SabnzbdControl?, owns: Boolean = false, profile: String? = null) : ArrActions(radarr, sab), Actions {
-    private val addProfile = AddProfile(radarr, "/api/v3/movie", owns, profile)
+class RadarrActions(
+    radarr: ApiClient,
+    sab: SabnzbdControl?,
+    owns: Boolean = false,
+    profile: String? = null,
+    /** Which profile new films get: shared with setup, which works it out first. */
+    private val addProfile: AddProfile = AddProfile(radarr, "/api/v3/movie", owns, profile),
+) : ArrActions(radarr, sab), Actions {
 
     override val pieces: List<String> = listOf(
         "replaces_copies", "searches_again", "deletes", "changes_quality", "finds_titles", "fixes_stuck", "renames",

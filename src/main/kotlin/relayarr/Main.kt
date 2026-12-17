@@ -281,11 +281,14 @@ internal class Hooks(private val config: Config, private val own: OwnApps, priva
     }
 }
 
+/** The profile pickers for what Relayarr adds to Sonarr ([shows]) and Radarr ([films]), shared by setup and the adds. */
+internal data class AddProfiles(val shows: relayarr.arr.AddProfile?, val films: relayarr.arr.AddProfile?)
+
 /**
  * Each app's recipe, for the apps it has. What one app is given of another is where that one reaches it: in
  * Relayarr's container between apps Relayarr runs, at its address when one is the household's ([OwnApps.handedUrl]).
  */
-internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radarr: ApiClient?, hooks: Hooks, own: OwnApps): List<Recipe> = buildList {
+internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radarr: ApiClient?, hooks: Hooks, own: OwnApps, profiles: AddProfiles = AddProfiles(null, null)): List<Recipe> = buildList {
     fun sabFor(arr: OwnApp) = config.sabnzbd?.let {
         if (own.runs(OwnApp.SABNZBD)) SabTarget(java.net.URI(own.handedUrl(OwnApp.SABNZBD, arr)).host, OwnApp.SABNZBD.port, false, it.apiKey)
         else SabTarget(it.host, it.port, it.https, it.apiKey)
@@ -300,8 +303,8 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
     } else {
         recipe
     }
-    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.join(config.recycleFolder, "tv"), sabFor(OwnApp.SONARR), modeOf(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR)), client = it)) }
-    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.join(config.recycleFolder, "movies"), sabFor(OwnApp.RADARR), modeOf(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR)), client = it)) }
+    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.join(config.recycleFolder, "tv"), sabFor(OwnApp.SONARR), modeOf(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR), profiles.shows), client = it)) }
+    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.join(config.recycleFolder, "movies"), sabFor(OwnApp.RADARR), modeOf(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR), profiles.films), client = it)) }
     config.prowlarr?.let { prowlarr ->
         // Each side given the other where it reaches it: Prowlarr the app's address, the app Prowlarr's.
         fun urlOf(app: OwnApp, given: String, from: OwnApp) = if (own.runs(app)) own.handedUrl(app, from) else given

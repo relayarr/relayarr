@@ -42,6 +42,8 @@ class ActionsTest {
         /** Its quality profiles: stock ones, and Relayarr's. */
         var profiles = """[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"},{"id":7,"name":"Relayarr HD-1080p"}]"""
         val items = mutableMapOf<String, MutableList<JsonObject>>()
+        /** How many times its whole library was read. */
+        var libraryReads = 0
         val commands = mutableListOf<String>()
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
@@ -62,6 +64,7 @@ class ActionsTest {
                 }
                 request.method == HttpMethod.Get && parts.size > 1 && path in items -> ok(JsonArray(items.getValue(path)))
                 request.method == HttpMethod.Get && parts.size == 1 -> {
+                    if (request.url.parameters.isEmpty()) libraryReads++
                     var list = items[path].orEmpty()
                     if (!ignoresFilters) request.url.parameters.names().forEach { k ->
                         val v = request.url.parameters[k]!!
@@ -158,6 +161,35 @@ class ActionsTest {
         val own = sonarr()
         SonarrActions(own.client, null, owns = true, profile = "Ultra-HD").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
         assertEquals(7, own.items.getValue("/series").single()["qualityProfileId"].int())
+    }
+
+    @Test
+    fun `Relayarr's own profile is never taken as the household's choice, named in any case`() = runTest {
+        val app = sonarr()
+        SonarrActions(app.client, null, profile = "relayarr hd-1080p").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(4, app.items.getValue("/series").single()["qualityProfileId"].int(), "the automatic pick: their stock HD-1080p")
+    }
+
+    @Test
+    fun `the most-used pick is kept for hours, read again once that's passed or its profile is gone`() = runTest {
+        val app = radarr()
+        app.items["/movie"] = mutableListOf(Json.parseToJsonElement("""{"id":1,"title":"Theirs","tmdbId":1,"qualityProfileId":5,"monitored":true}""").jsonObject)
+        val time = kotlin.time.TestTimeSource()
+        val picker = relayarr.arr.AddProfile(app.client, "/api/v3/movie", owns = false, time = time)
+        picker.warm()
+        assertEquals(1, app.libraryReads)
+        // The household moves everything to HD-1080p: kept as it was, for now.
+        app.items.getValue("/movie").replaceAll { JsonObject(it + ("qualityProfileId" to JsonPrimitive(4))) }
+        repeat(3) { assertEquals(5, picker.id()) }
+        assertEquals(1, app.libraryReads, "an add reads the profiles alone")
+        time += relayarr.arr.AddProfile.KEPT_FOR
+        assertEquals(4, picker.id())
+        assertEquals(2, app.libraryReads)
+        // Its profile gone: worked out again at once.
+        app.items.getValue("/movie").replaceAll { JsonObject(it + ("qualityProfileId" to JsonPrimitive(5))) }
+        app.profiles = """[{"id":1,"name":"Any"},{"id":5,"name":"Ultra-HD"}]"""
+        assertEquals(5, picker.id())
+        assertEquals(3, app.libraryReads)
     }
 
     @Test
