@@ -78,6 +78,15 @@ services:
       RELAYARR_HTTPS: ${RELAYARR_HTTPS:-on}
       RELAYARR_HTTPS_PORT: ${RELAYARR_HTTPS_PORT:-8790}
       RELAYARR_PUBLISH_HTTPS: ${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}
+      # The apps' own pages, opened from Relayarr's page, each on a port of its own (Sonarr, Radarr, Prowlarr, SABnzbd
+      # from the first): plain HTTP from RELAYARR_APPS_PORT, HTTPS from RELAYARR_APPS_HTTPS_PORT while HTTPS is on.
+      # Compose can't work a range out from one port, so moving them means setting RELAYARR_PUBLISH_APPS (and
+      # RELAYARR_PUBLISH_APPS_HTTPS) to match: Relayarr links to the ports published here, and warns at start where the
+      # two don't match.
+      RELAYARR_APPS_PORT: ${RELAYARR_APPS_PORT:-8791}
+      RELAYARR_APPS_HTTPS_PORT: ${RELAYARR_APPS_HTTPS_PORT:-8795}
+      RELAYARR_PUBLISH_APPS: ${RELAYARR_PUBLISH_APPS:-8791-8794:8791-8794}
+      RELAYARR_PUBLISH_APPS_HTTPS: ${RELAYARR_PUBLISH_APPS_HTTPS:-8795-8798:8795-8798}
     # This machine as host.docker.internal, for a Couchdog on it (RELAYARR_COUCHDOG_ADDRESSES above): Docker 20.10 or
     # later, or Podman 4.7 or later.
     # extra_hosts:
@@ -90,8 +99,12 @@ services:
       # RELAYARR_COUCHDOG_ADDRESSES names.
       - "${RELAYARR_PUBLISH:-8789:8789}"
       # Couchdog on another machine pairs over HTTPS (8790), with a certificate of Relayarr's own whose check the
-      # Connect page shows. The apps' own pages are reached on its machine alone.
+      # Connect page shows.
       - "${RELAYARR_PUBLISH_HTTPS:-${RELAYARR_HTTPS_PORT:-8790}:${RELAYARR_HTTPS_PORT:-8790}}"
+      # The apps' own pages, through Relayarr behind its sign-in, each on its own port: 8791-8794 over plain HTTP,
+      # 8795-8798 over HTTPS. Moved with RELAYARR_APPS_PORT and RELAYARR_APPS_HTTPS_PORT, set these to match.
+      - "${RELAYARR_PUBLISH_APPS:-8791-8794:8791-8794}"
+      - "${RELAYARR_PUBLISH_APPS_HTTPS:-8795-8798:8795-8798}"
 
 volumes:
   relayarr-data:

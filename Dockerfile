@@ -55,7 +55,7 @@ ENV LAUNCHER_APP=relayarr LAUNCHER_HOME=/relayarr/launcher LAUNCHER_RUN=/tmp/rel
     LAUNCHER_RUNTIME=1 LAUNCHER_PUBLIC_KEY=/etc/relayarr/update-key.pem LAUNCHER_COMMAND="java -jar relayarr.jar" \
     LAUNCHER_HEALTH_CHECK="curl -fsS -o /dev/null --max-time 5 http://\${RELAYARR_HOST:-127.0.0.1}:\${RELAYARR_PORT:-8789}/couchdog/source"
 VOLUME /relayarr
-EXPOSE 8789 8790
+EXPOSE 8789 8790 8791-8798
 # tini is PID 1: it reaps what the apps' own children (par2, unrar, ffprobe) leave behind when one of them ends, and
 # passes the stop on to the launcher, which passes it on to Relayarr, which stops the apps.
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/relayarr-entrypoint"]

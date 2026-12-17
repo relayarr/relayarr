@@ -223,9 +223,11 @@ class SettingsStore(private val folder: Path, private val clock: Clock = Clock.s
         return token
     }
 
-    fun signedIn(token: String?): Boolean {
+    fun signedIn(token: String?): Boolean = live(Passwords.sha256(token ?: return false))
+
+    /** Whether the session whose token's hash is [hash] is signed in still. */
+    fun live(hash: String): Boolean {
         val account = get().account ?: return false
-        val hash = Passwords.sha256(token ?: return false)
         return account.sessions.any { MessageDigest.isEqual(it.tokenHash.toByteArray(), hash.toByteArray()) && live(it) }
     }
 

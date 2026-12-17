@@ -19,7 +19,8 @@
 ;      "Library folder" page (relayarr.env). Makes the library folder if it's new, writable by the service, readable by
 ;      the PC's users, and changeable by no one else; an existing one only gets the service's write added.
 ;   5. Lets other devices on private and work networks reach it through Windows Firewall: its java.exe, on its page's
-;      and HTTPS ports (8789 and 8790, or relayarr.env's), and mDNS (UDP 5353).
+;      and HTTPS ports (8789 and 8790, or relayarr.env's), the apps' own pages' ports (8791-8794, and 8795-8798 over
+;      HTTPS), and mDNS (UDP 5353).
 ;   6. Starts it, waits until it answers, and offers to open its page, with the setup code Relayarr made in the link.
 ; The Start menu gets Relayarr › Open, Show log and Reset password (the last two ask Windows for an administrator's say).
 ; Uninstalling removes the service, the firewall rule and the program, and keeps the data folder (with the versions it
@@ -42,6 +43,8 @@
 #define Service "Relayarr"
 #define Port "8789"
 #define HttpsPort "8790"
+#define AppsPort "8791"
+#define AppsHttpsPort "8795"
 
 [Setup]
 ; Never change: Windows knows an installed Relayarr by it, so a new version updates it rather than installing beside it.
@@ -671,15 +674,32 @@ begin
     Run(Sys('sc.exe'), 'config {#Service} start= demand');
 end;
 
-{ Its page's port and HTTPS's, as relayarr.env has them (HTTPS's left out when it's off). }
+{ The four apps' ports from the first, as a range (none when it's off or not a port). }
+function AppRange(First: String): String;
+var
+  N: Integer;
+begin
+  N := StrToIntDef(First, 0);
+  if N > 0 then
+    Result := ',' + IntToStr(N) + '-' + IntToStr(N + 3)
+  else
+    Result := '';
+end;
+
+{ Its page's port and HTTPS's, and the apps' own pages' ports, as relayarr.env has them (HTTPS's left out when it's off). }
 function Ports: String;
 var
   Https: String;
+  HttpsOn: Boolean;
 begin
   Result := EnvValue('RELAYARR_PORT', '{#Port}');
   Https := Lowercase(EnvValue('RELAYARR_HTTPS_PORT', '{#HttpsPort}'));
-  if (Pos(',' + Lowercase(EnvValue('RELAYARR_HTTPS', 'on')) + ',', ',off,false,no,none,0,') = 0) and (StrToIntDef(Https, 0) > 0) then
+  HttpsOn := (Pos(',' + Lowercase(EnvValue('RELAYARR_HTTPS', 'on')) + ',', ',off,false,no,none,0,') = 0) and (StrToIntDef(Https, 0) > 0);
+  if HttpsOn then
     Result := Result + ',' + Https;
+  Result := Result + AppRange(EnvValue('RELAYARR_APPS_PORT', '{#AppsPort}'));
+  if HttpsOn then
+    Result := Result + AppRange(EnvValue('RELAYARR_APPS_HTTPS_PORT', '{#AppsHttpsPort}'));
 end;
 
 { Other devices on private and work networks (never public ones: a café's Wi-Fi) reach its java.exe on its own ports
@@ -691,7 +711,7 @@ var
 begin
   Rule := ExpandConstant('advfirewall firewall add rule name="Relayarr" dir=in action=allow profile=private,domain enable=yes program="{app}\runtime\bin\java.exe"');
   Run(Sys('netsh.exe'), 'advfirewall firewall delete rule name="Relayarr"');
-  Run(Sys('netsh.exe'), Rule + ' protocol=TCP localport=' + Ports + ' description="Relayarr: its page and Couchdog over HTTPS."');
+  Run(Sys('netsh.exe'), Rule + ' protocol=TCP localport=' + Ports + ' description="Relayarr: its page, Couchdog over HTTPS, and the apps opened from its page."');
   Run(Sys('netsh.exe'), Rule + ' protocol=UDP localport=5353 description="Relayarr: found on the network by mDNS."');
 end;
 

@@ -106,6 +106,7 @@ class PopularSettingsTest {
                     json(made)
                 }
                 path == "/api/v3/customformat" -> json(JsonArray(formats))
+                path == "/api/v3/system/status" || path == "/api/v1/system/status" -> json(buildJsonObject { put("version", "4.0.20.3014") })
                 path == "/api/v3/series" || path == "/api/v3/movie" -> json(buildJsonArray { add(buildJsonObject { put("qualityProfileId", 4) }) })
                 else -> respondError(HttpStatusCode.NotFound)
             }
@@ -155,6 +156,7 @@ class PopularSettingsTest {
                     json(buildJsonObject { put("status", true) })
                 }
                 "queue" -> json(buildJsonObject { put("queue", buildJsonObject { put("speedlimit_abs", "0") }) })
+                "version" -> json(buildJsonObject { put("version", "5.1.3") })
                 else -> respondError(HttpStatusCode.NotFound)
             }
         }

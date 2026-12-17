@@ -150,6 +150,8 @@ private val log = LoggerFactory.getLogger("relayarr.server")
 
 /** The protocol's routes (spec §2, §5, §6), its errors as the spec's `Error`, and the connector's own small page. */
 fun Application.connector(connector: Connector, page: Boolean = true, more: io.ktor.server.routing.Route.() -> Unit = {}) {
+    // The apps' pages opened through Relayarr keep their live updates (Sonarr's and Radarr's SignalR).
+    install(io.ktor.server.websocket.WebSockets)
     install(StatusPages) {
         exception<Refusal> { call, e ->
             e.retryAfterSeconds?.let { call.response.header("Retry-After", it.toString()) }
