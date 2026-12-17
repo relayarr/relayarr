@@ -270,9 +270,10 @@ abstract class ArrDownloads(
         val withState = copy(state = state, problem = problem, retrying = retrying, items = items(behind(ref, active, queue), sab))
         return when {
             queued.isNotEmpty() -> withState.withSabnzbd(queued, sab.paused == true, keepState = true)
+            // Each download once: Sonarr gives each of a pack's records the whole pack's size.
             active.isNotEmpty() -> withState.copy(
-                sizeBytes = active.sumOf { it["size"].double() ?: 0.0 }.toLong().takeIf { it > 0 },
-                leftBytes = active.sumOf { it["sizeleft"].double() ?: 0.0 }.toLong(),
+                sizeBytes = active.distinctBy(::downloadOf).sumOf { it["size"].double() ?: 0.0 }.toLong().takeIf { it > 0 },
+                leftBytes = active.distinctBy(::downloadOf).sumOf { it["sizeleft"].double() ?: 0.0 }.toLong(),
                 secondsLeft = active.takeIf { records -> records.none { it["status"].str() == "paused" } }
                     ?.mapNotNull { seconds(it["timeleft"].str()) }?.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
             )
@@ -282,8 +283,8 @@ abstract class ArrDownloads(
 
     /**
      * Its progress from SABnzbd's own figures (in MB) for its [queued] jobs ([allPaused]: all of SABnzbd is paused); and
-     * whether it's downloading or waiting, unless [keepState]. With a job paused, no time left: it won't finish while
-     * paused, and SABnzbd says 0.
+     * whether it's downloading or waiting, unless [keepState]. With a job paused, its time left is left out: it won't
+     * finish while paused (SABnzbd says 0 for it).
      */
     private fun DownloadStatus.withSabnzbd(queued: List<JsonElement>, allPaused: Boolean, keepState: Boolean = false): DownloadStatus = copy(
         state = when {
@@ -304,11 +305,15 @@ abstract class ArrDownloads(
      */
     private fun downloading(job: JsonElement): Boolean = fraction(job) > 0
 
-    /** Whether an app's queue record is downloading (SABnzbd unread): moving, or paused once part of it is downloaded. */
+    /**
+     * Whether an app's queue record is downloading (SABnzbd unread): once part of it is, paused or not, as [downloading]
+     * has it for a SABnzbd job; by the app's word only while it doesn't say the size. Never one that failed or that it
+     * ignores, which it may keep in its queue with nothing left.
+     */
     private fun begun(record: JsonElement): Boolean {
-        val size = record["size"].double() ?: 0.0
-        return record["status"].str() == "downloading" ||
-            record["status"].str() == "paused" && size > 0 && (record["sizeleft"].double() ?: size) < size
+        if (record["status"].str() == "failed" || record["trackedDownloadState"].str().let { it != null && it != "downloading" }) return false
+        val size = record["size"].double()?.takeIf { it > 0 } ?: return record["status"].str() == "downloading"
+        return (record["sizeleft"].double() ?: size) < size
     }
 
     /** How much of a SABnzbd job is downloaded, 0–1 (0 when it doesn't say its size). */
