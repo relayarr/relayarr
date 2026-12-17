@@ -37,7 +37,15 @@ data class Settings(
     val indexers: List<IndexerSettings>? = null,
     /** Whether Relayarr looks for its own new releases once a day ([relayarr.ReleaseCheck]); null as its environment says. */
     val releaseCheck: Boolean? = null,
+    /**
+     * Whether the first run's steps are finished: false from making the account until Done on its last step. Null
+     * for a Relayarr set up before there were steps, which counts as finished.
+     */
+    val firstRunDone: Boolean? = null,
 ) {
+    /** Whether the page still walks through the first run's steps. */
+    val inFirstRun: Boolean get() = firstRunDone == false
+
     /** The environment these settings stand for, laid over Relayarr's own ([env]): what [relayarr.Config] reads. */
     fun asEnv(env: Map<String, String>): Map<String, String> = buildMap {
         putAll(env)

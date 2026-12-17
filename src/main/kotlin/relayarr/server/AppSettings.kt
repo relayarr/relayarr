@@ -89,8 +89,11 @@ internal class AppSettings(
                     return Applied(app.title, setting, listOf(if (picked.isEmpty()) "give what it adds the profile most of your titles use" else "give what it adds the profile \"$picked\""), planned = false)
                 }
                 val format = ArrSettings.Format.entries.firstOrNull { it.key == setting } ?: return Applied(app.title, setting, emptyList(), plan, refused = "there's no such setting")
-                // Only an explicit On or Off changes it: the household's own score stays unless one is picked.
-                when (form["choice"]) {
+                // A rule the household made itself is changed in its own app: a switch sent anyway leaves it as it is.
+                if (form["choice"] == null && arr(app, client).read(format).own) {
+                    return Applied(app.title, setting, emptyList(), plan, kept = "Your ${app.title} has its own rule for this, so nothing was changed. Change it in ${app.title}.")
+                }
+                when (form["choice"] ?: if (form["on"] != null) "on" else "off") {
                     "on" -> apply(app.title, setting, plan) { arr(app, client).changes(format, true) }
                     "off" -> apply(app.title, setting, plan) { arr(app, client).changes(format, false) }
                     "keep" -> Applied(app.title, setting, emptyList(), plan, kept = "Your own score stays as it is, so nothing was changed. Pick On or Off to change it.")
@@ -107,7 +110,7 @@ internal class AppSettings(
                         val until = form["fullUntil"]?.toIntOrNull()?.takeIf { scheduled && it in HOURS }
                         // A speed schedule of the household's own shape is replaced only when that's asked for.
                         val keeps = form["replace"] == null && runCatching { sab.read().speed.custom.isNotEmpty() }.getOrDefault(false)
-                        if (keeps) Applied(app.title, setting, emptyList(), plan, kept = "Your own speed schedule is kept, so nothing was changed. Tick Replace to use this limit instead.")
+                        if (keeps) Applied(app.title, setting, emptyList(), plan, kept = "Your SABnzbd has its own speed schedule, so nothing was changed. Change it in SABnzbd.")
                         else apply(app.title, setting, plan) { sab.speedChanges(limit, from, until) }
                     }
                     REMOVE_FAILED -> apply(app.title, setting, plan) { sab.removeFailedChanges(form["on"] != null) }
@@ -121,122 +124,103 @@ internal class AppSettings(
         return result
     }
 
-    /** The section: a card for each app Relayarr uses that has popular settings, each read from the app now. */
-    suspend fun section(applied: Applied?): String = coroutineScope {
-        val apps = listOfNotNull(
-            OwnApp.SONARR.takeIf { arrClient(it) != null },
-            OwnApp.RADARR.takeIf { arrClient(it) != null },
-            OwnApp.SABNZBD.takeIf { runtime().config.sabnzbd != null },
-        )
-        if (apps.isEmpty()) {
-            return@coroutineScope """<h2 class="group" id="apps">Your apps' settings</h2><section class="card"><p class="quiet">Once Relayarr uses Sonarr, Radarr or SABnzbd (<a href="/apps">Your apps</a>), their most-asked-for settings are here.</p></section>"""
+    /**
+     * Quick settings: Finding (a box for each of Sonarr and Radarr in use, as Shows and Films) and Downloading
+     * (SABnzbd), each value read from the app now. A setting the household set up its own way in its own app is
+     * named there ([open] its page), never shown as a switch. Each control applies on its own, at once.
+     */
+    suspend fun section(applied: Applied?, open: (OwnApp) -> String? = { null }): String = coroutineScope {
+        val finders = listOfNotNull(OwnApp.SONARR.takeIf { arrClient(it) != null }, OwnApp.RADARR.takeIf { arrClient(it) != null })
+        val sab = OwnApp.SABNZBD.takeIf { runtime().config.sabnzbd != null }
+        if (finders.isEmpty() && sab == null) {
+            return@coroutineScope """<p class="quiet">Once Relayarr uses Sonarr, Radarr or SABnzbd, their most-asked-for settings are here.</p>"""
         }
-        val cards = apps.map { app -> async { withTimeoutOrNull(READ) { card(app, applied?.takeIf { it.app == app.title }) } ?: unread(app, "it didn't answer in time", applied) } }
-        """<h2 class="group" id="apps">Your apps' settings</h2>
-<p class="quiet">Each shows what the app has now. Nothing changes until you press its Apply.</p>
-${cards.map { it.await() }.joinToString("")}"""
+        val boxes = finders.map { app -> async { withTimeoutOrNull(READ) { arrBox(app, applied, open) } ?: unread(app, "it didn't answer in time") } }
+        val downloading = sab?.let { async { withTimeoutOrNull(READ) { sabRows(applied, open) } ?: unread(it, "it didn't answer in time") } }
+        val finding = boxes.map { it.await() }.joinToString("")
+        val more = { apps: List<OwnApp> -> apps.mapNotNull { a -> open(a)?.let { """<a href="${esc(it)}" target="_blank" rel="noopener">${a.title}</a>""" } } }
+        """<div class="grid2">
+<div>${if (finding.isNotEmpty()) """<p class="group">Finding</p>$finding${more(finders).takeIf { it.isNotEmpty() }?.let { """<p class="quiet">More options in ${it.joinToString(" and ")}.</p>""" } ?: ""}""" else ""}</div>
+<div>${downloading?.let { """<p class="group">Downloading</p>${it.await()}${more(listOf(OwnApp.SABNZBD)).firstOrNull()?.let { l -> """<p class="quiet">More options in $l.</p>""" } ?: ""}""" } ?: ""}</div>
+</div>"""
     }
 
-    private fun unread(app: OwnApp, why: String, applied: Applied?) = """
-<section class="card" id="${app.key}-settings"><h2>${app.title}</h2>${applied?.takeIf { it.app == app.title }?.let(::notice) ?: ""}<p class="tested error">Relayarr couldn't read ${app.title}'s settings: ${esc(why)}.</p></section>"""
+    private fun unread(app: OwnApp, why: String) = """<p class="tested error">Relayarr couldn't read ${app.title}'s settings: ${esc(why)}.</p>"""
 
-    private suspend fun card(app: OwnApp, applied: Applied?): String = try {
-        val body = when (app) {
-            OwnApp.SONARR, OwnApp.RADARR -> arrCard(app, arrClient(app)!!)
-            else -> sabCard(sab()!!)
-        }
-        val whose = if (own.runs(app)) "Relayarr's own" else "Yours"
-        """
-<section class="card" id="${app.key}-settings">
-<h2>${app.title} <span class="pill quiet">$whose</span></h2>
-${if (plans(app)) """<p class="quiet">Relayarr only plans changes to your ${app.title} (<code>RELAYARR_SETUP=${runtime().config.setup.name.lowercase()}</code>): Apply says what it would change, and changes nothing.</p>""" else ""}
-${applied?.let(::notice) ?: ""}
-$body
-</section>"""
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        unread(app, reason(e), applied)
+    /** What an Apply said, under its row: only when it didn't simply do what was asked. */
+    private fun said(applied: Applied?, app: OwnApp, key: String): String {
+        val a = applied?.takeIf { it.app == app.title && it.setting == key } ?: return """<p class="said tested" data-said></p>"""
+        val kind = if (a.refused != null) "error" else if (a.planned) "" else "ok"
+        return """<p class="said tested $kind" data-said>${esc(a.said())}</p>"""
     }
 
-    private fun notice(applied: Applied) = Ui.notice(
-        when {
-            applied.refused != null -> "error"
-            applied.planned -> "quiet"
-            else -> "ok"
-        },
-        applied.said(),
-    ).replace("<p class=\"notice", "<p data-applied=\"${esc(applied.setting)}\" class=\"notice")
+    /** One setting's form: posted on its own when changed ([AppSettings.apply]), its rows inside. */
+    private fun form(app: OwnApp, key: String, rows: String, applied: Applied?) =
+        """<form method="post" action="/settings/app/${app.key}/$key#quick" class="setting" data-setting="${app.key}.$key" novalidate>$rows${said(applied, app, key)}<noscript><button>Save</button></noscript></form>"""
 
-    private suspend fun arrCard(app: OwnApp, client: ApiClient): String {
+    private fun setIn(app: OwnApp, open: (OwnApp) -> String?) =
+        open(app)?.let { """<a href="${esc(it)}" target="_blank" rel="noopener">Set in ${app.title}</a>""" } ?: """<span class="quiet">Set in ${app.title}</span>"""
+
+    private suspend fun arrBox(app: OwnApp, applied: Applied?, open: (OwnApp) -> String?): String = try {
+        val client = arrClient(app)!!
         val profiles = client.get("/api/v3/qualityprofile").arr()
-        // Worked out once for the card: its formats are read in this profile.
         val picked = picker(app, client).id()
         val pickedName = profiles.firstOrNull { it["id"].toString() == picked.toString() }?.get("name").str().orEmpty()
         val titles = if (app == OwnApp.RADARR) "films" else "shows"
         val settings = ArrSettings(client) { picked }
+        val plan = plans(app)
         val profileRow = if (owns(app)) {
-            setting(app, PROFILE, "Quality profile for new $titles", "<b>${esc(pickedName)}</b>", esc(if (own.runs(app)) "Relayarr's own ${app.title} gives what it adds Relayarr's own profile." else "With RELAYARR_SETUP=own, what Relayarr adds gets Relayarr's own profile."), null)
+            Ui.row("Quality", "Relayarr's own ${app.title} uses its own profile.", """<span class="quiet">${esc(pickedName)}</span>""")
         } else {
             val chosen = chosenProfile(app).orEmpty()
             val names = profiles.mapNotNull { it["name"].str() }.filter { it != ArrRecipe.PROFILE }
-            val options = listOf("" to "Automatic: the one most of your $titles use") + names.map { it to it }
+            val options = listOf("" to "Automatic ($pickedName)".takeIf { chosen.isEmpty() }.orEmpty().ifEmpty { "Automatic" }) + names.map { it to it }
             val selected = names.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: ""
-            setting(app, PROFILE, "Quality profile for new $titles", "<b>${esc(pickedName)}</b>${if (selected.isEmpty()) " (Automatic)" else ""}",
-                esc("The $titles Relayarr adds to your ${app.title} get this profile. The settings below are scored in it."),
-                """<select name="profile" aria-label="Quality profile">${options.joinToString("") { (v, w) -> """<option value="${esc(v)}"${if (v == selected) " selected" else ""}>${esc(w)}</option>""" }}</select>""")
+            form(app, PROFILE, Ui.row("Profile", "Automatic picks the one most of your $titles use.",
+                """<select name="profile" aria-label="Profile for new $titles"${if (plan) " disabled" else ""}>${Ui.options(options, selected)}</select>"""), applied)
         }
-        val formats = ArrSettings.Format.entries.map { format ->
-            val state = settings.read(format)
-            val profile = "<span class=\"nowrap\">&quot;${esc(state.profile)}&quot;</span>"
-            val now = when {
-                state.own -> "Your own score (${state.score})"
-                state.on -> "On"
-                else -> "Off"
-            } + (state.format?.let { " · the custom format &quot;${esc(it)}&quot;, scored ${state.score} in $profile" } ?: " · no custom format for it yet")
-            val hint = when (format) {
-                ArrSettings.Format.LANGUAGE -> "Turns down releases in any language but the title's own (a dubbed film, say). On adds the custom format &quot;${format.formatName}&quot; where there's none like it, and scores it ${ArrSettings.LANGUAGE_SCORE} in $profile; Off scores it 0."
-                ArrSettings.Format.X265 -> "Among releases otherwise alike, prefers x265 (HEVC), which is often half the size. On adds the custom format &quot;${format.formatName}&quot; where there's none like it, and scores it +${ArrSettings.X265_SCORE} in $profile; Off scores it 0."
+        val states = ArrSettings.Format.entries.associateWith { settings.read(it) }
+        val formats = ArrSettings.Format.entries.joinToString("") { format ->
+            val state = states.getValue(format)
+            val (title, hint) = when (format) {
+                ArrSettings.Format.LANGUAGE -> "Only the original language" to "Skips dubbed releases."
+                ArrSettings.Format.X265 -> "Prefer smaller files" to "Picks x265 when releases are otherwise alike."
             }
-            fun choice(value: String, words: String, checked: Boolean) = """<label class="check"><input type="radio" name="choice" value="$value"${if (checked) " checked" else ""}> $words</label>"""
-            val controls = """<div class="choices">""" + (if (state.own) choice("keep", "Keep your own score (${state.score})", true) else "") +
-                choice("on", "On", state.on) + choice("off", "Off", !state.on && !state.own) + "</div>"
-            setting(app, format.key, format.title, now, hint, controls)
-        }.joinToString("")
-        return profileRow + formats
-    }
-
-    private suspend fun sabCard(sab: SabSettings): String {
-        val state = sab.read()
-        val speed = state.speed
-        val now = when {
-            speed.custom.isNotEmpty() -> "Your own speed schedule: ${speed.custom.joinToString("; ", transform = SabSettings::describe)}"
-            speed.limit == null && speed.nowBytes > 0 -> "${SabSettings.mb(speed.nowBytes / BYTES_PER_MB)} MB/s for now (not kept across a restart)"
-            speed.limit == null -> "No limit"
-            speed.fullFrom != null && speed.fullUntil != null -> "${SabSettings.mb(speed.limit)} MB/s, full speed from ${SabSettings.hour(speed.fullFrom)} until ${SabSettings.hour(speed.fullUntil)}"
-            else -> "${SabSettings.mb(speed.limit)} MB/s at all hours"
+            if (state.own) {
+                Ui.row(title, "Your ${app.title} has its own rule for this.", setIn(app, open))
+            } else {
+                form(app, format.key, Ui.row(title, hint, Ui.switch("on", state.on, "$title, $titles", disabled = plan)), applied)
+            }
         }
-        val scheduled = speed.fullFrom != null
-        fun hours(name: String, chosen: Int) = """<select name="$name" aria-label="$name">${HOURS.joinToString("") { h -> """<option value="$h"${if (h == chosen) " selected" else ""}>${SabSettings.hour(h)}</option>""" }}</select>"""
-        val speedForm = """
-<div class="row"><label class="field"><span>Limit, in MB/s</span><input type="number" name="limit" min="0" step="0.1" value="${speed.limit?.let(SabSettings::mb).orEmpty()}" placeholder="No limit"></label></div>
-<label class="check"><input type="checkbox" name="scheduled"${if (scheduled) " checked" else ""}> Full speed from ${hours("fullFrom", speed.fullFrom ?: NIGHT_FROM)} until ${hours("fullUntil", speed.fullUntil ?: NIGHT_UNTIL)}</label>${if (speed.custom.isNotEmpty()) """
-<label class="check"><input type="checkbox" name="replace"> Replace your speed schedule with this</label>""" else ""}"""
-        return setting(OwnApp.SABNZBD, SPEED, "Download speed limit", esc(now),
-            esc("${if (speed.custom.isNotEmpty()) "Your speed schedule stays unless you tick Replace. " else ""}Leave it blank for no limit. Kept as speed lines in SABnzbd's own schedule, so it holds after a restart."), speedForm) +
-            setting(OwnApp.SABNZBD, REMOVE_FAILED, "Remove failed downloads automatically", if (state.removeFailed) "On" else "Off",
-                esc("Every night at ${SabSettings.hour(SabSettings.CLEAN_AT)}, SABnzbd removes failed downloads and their files from its history, long after Sonarr and Radarr have seen them fail and looked for another."),
-                """<label class="check"><input type="checkbox" name="on"${if (state.removeFailed) " checked" else ""}> On</label>""")
+        val whose = if (own.runs(app)) "${app.title}, installed by Relayarr" else "your ${app.title}"
+        val planNote = if (plan) """<p class="quiet">Relayarr only plans changes to your ${app.title} (<code>RELAYARR_SETUP=${runtime().config.setup.name.lowercase()}</code>), so these can't be changed here.</p>""" else ""
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"} <span>· $whose</span></h4>$planNote$profileRow$formats</div>"""
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"}</h4>${unread(app, reason(e))}</div>"""
     }
 
-    /** One setting: its [title], its value [now] and what it does ([hint]), both HTML, and its form ([controls], then Apply), or none. */
-    private fun setting(app: OwnApp, key: String, title: String, now: String, hint: String, controls: String?) = """
-<form method="post" action="/settings/app/${app.key}/$key#${app.key}-settings" class="setting" data-setting="${app.key}.$key" novalidate>
-<h3>${esc(title)}</h3>
-<p class="now">Now: <span data-now>$now</span></p>
-<p class="quiet">$hint</p>
-${controls?.let { "$it\n<div class=\"actions\"><button class=\"primary\">Apply</button></div>" } ?: ""}
-</form>"""
+    private suspend fun sabRows(applied: Applied?, open: (OwnApp) -> String?): String = try {
+        val state = sab()!!.read()
+        val speed = state.speed
+        val plan = plans(OwnApp.SABNZBD)
+        val speedRows = if (speed.custom.isNotEmpty()) {
+            Ui.row("Speed limit", "Your SABnzbd has its own speed schedule.", setIn(OwnApp.SABNZBD, open))
+        } else {
+            fun hours(name: String, chosen: Int) = """<select name="$name" aria-label="${if (name == "fullFrom") "From" else "Until"}"${if (plan) " disabled" else ""}>${Ui.options(HOURS.map { "$it" to SabSettings.hour(it) }, "$chosen")}</select>"""
+            val scheduled = speed.fullFrom != null && speed.limit != null
+            form(OwnApp.SABNZBD, SPEED,
+                Ui.row("Speed limit", "Blank for no limit.", """<input type="number" name="limit" min="0" step="0.1" value="${speed.limit?.let(SabSettings::mb).orEmpty()}" placeholder="None" aria-label="Speed limit in MB/s"${if (plan) " disabled" else ""}><span class="quiet">MB/s</span>""") +
+                    Ui.row("Full speed at night", "From ${hours("fullFrom", speed.fullFrom ?: NIGHT_FROM)} until ${hours("fullUntil", speed.fullUntil ?: NIGHT_UNTIL)}. Only matters with a limit.", Ui.switch("scheduled", scheduled, "Full speed at night", disabled = plan)),
+                applied)
+        }
+        speedRows + form(OwnApp.SABNZBD, REMOVE_FAILED, Ui.row("Clear failed downloads", "Removes them each night.", Ui.switch("on", state.removeFailed, "Clear failed downloads", disabled = plan)), applied)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        unread(OwnApp.SABNZBD, reason(e))
+    }
 
     companion object {
         private val log = LoggerFactory.getLogger(AppSettings::class.java)

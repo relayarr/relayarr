@@ -89,7 +89,7 @@ class Admin(
     /** The apps' own pages, opened through Relayarr behind its sign-in. */
     private val proxy = AppProxy(upstream, own, runtime, AppLogins(runtime().config.data), settings)
 
-    /** The apps' popular settings on the Settings tab, each applied only by its own Apply. */
+    /** Quick settings: the apps' popular settings, each applied as soon as it's changed. */
     private val appSettings = AppSettings(http, own, runtime, saveProfile = { app, profile ->
         settings.update { s -> s.copy(apps = s.apps + (app.key to (s.apps[app.key] ?: preset(app)).copy(profile = profile))) }
     }, chosenNow = { app ->
@@ -113,24 +113,25 @@ class Admin(
             when {
                 s.account == null -> call.respondRedirect("/welcome")
                 !signedIn() -> call.respondRedirect("/sign-in")
-                s.apps.isEmpty() -> call.respondRedirect("/apps")
-                else -> call.respondRedirect("/connect")
+                s.inFirstRun && s.apps.isEmpty() -> call.respondRedirect("/apps")
+                s.inFirstRun -> call.respondRedirect("/connect")
+                else -> html(page("Relayarr", home(), script = HOME_SCRIPT, wide = true))
             }
         }
         get("/welcome") {
             if (settings.get().account != null) return@get call.respondRedirect("/")
-            // Opened from the installer's link (or the log's), the code is in it: the page as it always was. Without
-            // it, or with a wrong one, it asks for the code first.
+            // Opened from the installer's link (or the log's), the code is in it. Without it, or with a wrong one, the
+            // page asks for the code first.
             val code = call.request.queryParameters["code"]
             val client = client()
             when {
-                code == null -> html(Ui.layout("Set up Relayarr", askCode()))
-                codes.blocked(client) -> html(Ui.layout("Set up Relayarr", askCode("Too many wrong codes. Wait a while, then try again.")), HttpStatusCode.TooManyRequests)
+                code == null -> html(Ui.layout("Set up Relayarr", askCode(), step = Ui.Step.CODE))
+                codes.blocked(client) -> html(Ui.layout("Set up Relayarr", askCode(TOO_MANY_CODES), step = Ui.Step.CODE), HttpStatusCode.TooManyRequests)
                 !setupCode.matches(code) -> {
                     codes.failed(client)
-                    html(Ui.layout("Set up Relayarr", askCode("That isn't the setup code. Check it in the installer's last lines or Relayarr's log.")), HttpStatusCode.Unauthorized)
+                    html(Ui.layout("Set up Relayarr", askCode(WRONG_CODE), step = Ui.Step.CODE), HttpStatusCode.Unauthorized)
                 }
-                else -> html(Ui.layout("Create your account", welcome(code = code)))
+                else -> html(Ui.layout("Create your sign-in", welcome(code = code), step = Ui.Step.SIGN_IN))
             }
         }
         post("/welcome") {
@@ -138,10 +139,10 @@ class Admin(
             if (settings.get().account != null) return@post call.respondRedirect("/")
             val form = call.receiveParameters()
             val client = client()
-            if (codes.blocked(client)) return@post html(Ui.layout("Set up Relayarr", askCode("Too many wrong codes. Wait a while, then try again.")), HttpStatusCode.TooManyRequests)
+            if (codes.blocked(client)) return@post html(Ui.layout("Set up Relayarr", askCode(TOO_MANY_CODES), step = Ui.Step.CODE), HttpStatusCode.TooManyRequests)
             if (!setupCode.matches(form["code"])) {
                 codes.failed(client)
-                return@post html(Ui.layout("Set up Relayarr", askCode("That isn't the setup code. Check it in the installer's last lines or Relayarr's log.")), HttpStatusCode.Unauthorized)
+                return@post html(Ui.layout("Set up Relayarr", askCode(WRONG_CODE), step = Ui.Step.CODE), HttpStatusCode.Unauthorized)
             }
             val code = form["code"].orEmpty()
             val username = form["username"].orEmpty().trim()
@@ -150,10 +151,10 @@ class Admin(
                 if (username.isEmpty()) put("username", "Choose a username.")
                 Passwords.problem(password, form["confirm"])?.let { put(if (it == Passwords.MISMATCH) "confirm" else "password", it) }
             }
-            if (problems.isNotEmpty()) return@post html(Ui.layout("Create your account", welcome(username, problems, code)), HttpStatusCode.BadRequest)
+            if (problems.isNotEmpty()) return@post html(Ui.layout("Create your sign-in", welcome(username, problems, code), step = Ui.Step.SIGN_IN), HttpStatusCode.BadRequest)
             // The first to make it, only: if another got there in between, this one signs in like anyone else.
             var made = false
-            settings.update { s -> if (s.account != null) s else s.copy(account = Account.of(username, password)).also { made = true } }
+            settings.update { s -> if (s.account != null) s else s.copy(account = Account.of(username, password), firstRunDone = false).also { made = true } }
             if (!made) return@post call.respondRedirect("/sign-in")
             // Used once: gone with the account.
             setupCode.used()
@@ -190,15 +191,28 @@ class Admin(
             call.respondRedirect("/sign-in")
         }
 
-        get("/apps") { signedInOr { html(Ui.layout("Your apps", apps(forgot = OwnApp.entries.firstOrNull { it.key == call.request.queryParameters["forgot"] }, https = call.request.local.scheme == "https"), Ui.Tab.APPS, signedIn = true, script = APPS_SCRIPT)) } }
+        get("/apps") { signedInOr { html(page(appsTitle(), apps(), stepIf(Ui.Step.APPS), APPS_SCRIPT)) } }
         post("/apps") {
             signedInOr {
                 val form = call.receiveParameters()
                 val before = settings.get()
                 val chosen = OwnApp.entries.associate { app -> app.key to choiceFrom(form, app, before.apps[app.key] ?: preset(app)) }
-                // A choice of one's own that doesn't answer is saved anyway (it may be starting), and said on the card.
+                // Each of the household's own is tested first: one that doesn't answer keeps the page here, said why.
+                val results = testMine(chosen)
+                val failed = OwnApp.entries.filter { results[it]?.ok == false }
+                if (failed.isNotEmpty()) {
+                    val said = "Relayarr couldn't reach ${failed.joinToString(", ") { it.title }}. Fix it, or choose Install it."
+                    return@signedInOr html(page(appsTitle(), apps(chosen, results, said), stepIf(Ui.Step.APPS), APPS_SCRIPT), HttpStatusCode.BadRequest)
+                }
                 settings.update { it.copy(apps = chosen) }
-                call.respondRedirect("/apps?saved=1")
+                val installs = listOf(OwnApp.SABNZBD, OwnApp.PROWLARR).any { chosen[it.key]?.mode == AppChoice.OWN }
+                call.respondRedirect(
+                    when {
+                        !firstRun() -> "/?saved=apps"
+                        installs -> "/setup"
+                        else -> "/connect"
+                    },
+                )
             }
         }
         post("/apps/test") {
@@ -217,30 +231,30 @@ class Admin(
             signedInOr {
                 // Setup again now, as on a start, in the current core's work: a settings change ends it with the rest.
                 retry()
-                call.respondRedirect("/apps?retried=1")
+                call.respondRedirect("/?saved=retried")
             }
         }
         // "Open Sonarr": a one-time handover to the app's own port, where it opens signed in ([AppProxy]).
         get("/open/{app}") {
             signedInOr {
-                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
-                // Opened as a page: from Relayarr's (or an app's port sending the browser back here, after a restart), never
-                // fetched from another port's, which goes to Your apps instead.
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
+                // Opened as a page: from Relayarr's (or an app's port sending the browser back here, after a restart),
+                // never fetched from another port's, which goes to the home page instead.
                 val mode = call.request.header("Sec-Fetch-Mode")
-                if (mode != null && mode != "navigate") return@signedInOr call.respondRedirect("/apps")
-                val to = proxy.openAddress(call, app, AppProxy.sessionOf(call.request.cookies[COOKIE])!!) ?: return@signedInOr call.respondRedirect("/apps")
+                if (mode != null && mode != "navigate") return@signedInOr call.respondRedirect("/")
+                val to = proxy.openAddress(call, app, AppProxy.sessionOf(call.request.cookies[COOKIE])!!) ?: return@signedInOr call.respondRedirect("/")
                 call.respondRedirect(to)
             }
         }
         get("/app-sign-in/{app}") {
             signedInOr {
-                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
-                html(Ui.layout("Sign in to ${app.title}", appSignIn(app, refused = call.request.queryParameters["refused"] != null), Ui.Tab.APPS, signedIn = true))
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
+                html(page("Sign in to ${app.title}", appSignIn(app, refused = call.request.queryParameters["refused"] != null)))
             }
         }
         post("/app-sign-in/{app}") {
             signedInOr {
-                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
                 val form = call.receiveParameters()
                 val username = form["username"].orEmpty().trim()
                 val password = form["password"].orEmpty()
@@ -248,9 +262,9 @@ class Admin(
                 when (val signedIn = proxy.signInGiven(app, session, username, password, save = form["save"] != null)) {
                     AppProxy.SignIn.Took -> Unit
                     AppProxy.SignIn.Refused, AppProxy.SignIn.NoCredentials ->
-                        return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} turned down that username and password.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.Unauthorized)
+                        return@signedInOr html(page("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} turned down that username and password.", username = username)), HttpStatusCode.Unauthorized)
                     is AppProxy.SignIn.Unavailable ->
-                        return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} didn't answer as it should (${signedIn.why}): it may be starting or updating. Try again in a moment.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.BadGateway)
+                        return@signedInOr html(page("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} didn't answer as it should (${signedIn.why}): it may be starting or updating. Try again in a moment.", username = username)), HttpStatusCode.BadGateway)
                 }
                 // Opened on its own port now, signed in.
                 call.respondRedirect("/open/${app.key}")
@@ -258,14 +272,14 @@ class Admin(
         }
         post("/apps/forget-password") {
             signedInOr {
-                val app = OwnApp.entries.firstOrNull { it.key == call.receiveParameters()["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                val app = OwnApp.entries.firstOrNull { it.key == call.receiveParameters()["app"] } ?: return@signedInOr call.respondRedirect("/")
                 proxy.forget(app)
-                call.respondRedirect("/apps?forgot=${app.key}")
+                call.respondRedirect("/?forgot=${app.key}")
             }
         }
         get("/apps/status") { signedInOr { call.respondText(appsStatus().toString(), ContentType.Application.Json) } }
 
-        get("/setup") { signedInOr { html(Ui.layout("Setup", setup(), Ui.Tab.SETUP, signedIn = true, script = SETUP_SCRIPT)) } }
+        get("/setup") { signedInOr { html(page("Where downloads come from", setup(), stepIf(Ui.Step.DOWNLOADS), SETUP_SCRIPT)) } }
         post("/setup") {
             signedInOr {
                 val form = call.receiveParameters()
@@ -285,7 +299,7 @@ class Admin(
                 } ?: before.usenet.takeIf { form["usenet.host"] == null }
                 val indexers = indexersFrom(form, before.indexers.orEmpty())
                 settings.update { it.copy(usenet = usenet, indexers = indexers.takeIf { form["indexers"] != null } ?: it.indexers) }
-                call.respondRedirect("/setup?saved=1")
+                call.respondRedirect(if (firstRun()) "/connect" else "/?saved=setup")
             }
         }
         post("/setup/test-usenet") {
@@ -322,40 +336,79 @@ class Admin(
         get("/setup/copy/sabnzbd") { signedInOr { call.respondText(copySabnzbd().toString(), ContentType.Application.Json) } }
         get("/setup/copy/prowlarr") { signedInOr { call.respondText(copyProwlarr().toString(), ContentType.Application.Json) } }
 
-        get("/connect") { signedInOr { html(Ui.layout("Connect to Couchdog", connect(), Ui.Tab.CONNECT, signedIn = true, script = CONNECT_SCRIPT)) } }
+        // The first run's Couchdog step; afterwards the pairing code is on the home page.
+        get("/connect") {
+            signedInOr {
+                if (!firstRun()) return@signedInOr call.respondRedirect("/#couchdog")
+                html(page("Connect Couchdog", connect(), Ui.Step.COUCHDOG, CONNECT_STEP_SCRIPT))
+            }
+        }
         get("/connect/code") {
             signedInOr {
                 val (code, until) = connector.pairings.currentCode()
-                call.respondText(buildJsonObject { put("code", "${code.take(HALF)} ${code.drop(HALF)}"); put("minutes", minutesLeft(until)) }.toString(), ContentType.Application.Json)
+                call.respondText(
+                    buildJsonObject {
+                        put("code", "${code.take(HALF)} ${code.drop(HALF)}")
+                        put("minutes", minutesLeft(until))
+                        put("paired", connector.pairings.pairings.isNotEmpty())
+                    }.toString(),
+                    ContentType.Application.Json,
+                )
+            }
+        }
+        post("/couchdog/disconnect") {
+            signedInOr {
+                connector.pairings.disconnect()
+                call.respondRedirect(if (firstRun()) "/connect" else "/?saved=disconnected#couchdog")
             }
         }
 
-        get("/settings") { signedInOr { html(Ui.layout("Settings", settingsPage(), Ui.Tab.SETTINGS, signedIn = true)) } }
+        get("/quick") { signedInOr { html(page("Quick settings", quick(), stepIf(Ui.Step.QUICK), QUICK_SCRIPT)) } }
+        post("/quick/done") {
+            signedInOr {
+                settings.update { it.copy(firstRunDone = true) }
+                call.respondRedirect("/")
+            }
+        }
+
+        get("/settings") { signedInOr { call.respondRedirect("/#relayarr") } }
         post("/settings/name") {
             signedInOr {
                 val name = call.receiveParameters()["name"].orEmpty().trim()
                 if (name.length > Settings.NAME_MAX) {
-                    return@signedInOr html(Ui.layout("Settings", settingsPage(nameProblem = "At most ${Settings.NAME_MAX} characters.", name = name), Ui.Tab.SETTINGS, signedIn = true), HttpStatusCode.BadRequest)
+                    return@signedInOr html(page("Relayarr", home(nameProblem = "At most ${Settings.NAME_MAX} characters.", name = name), script = HOME_SCRIPT, wide = true), HttpStatusCode.BadRequest)
                 }
                 settings.update { it.copy(name = name.ifEmpty { null }) }
-                call.respondRedirect("/settings?saved=name")
+                call.respondRedirect("/?saved=name#relayarr")
             }
         }
         post("/settings/app/{app}/{setting}") {
             signedInOr {
-                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/settings")
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
                 val applied = appSettings.apply(app, call.parameters["setting"].orEmpty(), call.receiveParameters())
-                // The page as the app is now: every value read again, how it went beside the setting.
-                html(Ui.layout("Settings", settingsPage(applied = applied), Ui.Tab.SETTINGS, signedIn = true), if (applied.refused != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK)
+                // From the page's script: how it went, in a sentence. Without it, the page again, every value read anew.
+                if (call.request.header("Accept")?.contains("json") == true) {
+                    return@signedInOr call.respondText(
+                        buildJsonObject { put("ok", applied.refused == null); put("said", applied.said()) }.toString(),
+                        ContentType.Application.Json,
+                    )
+                }
+                val status = if (applied.refused != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK
+                if (firstRun()) {
+                    html(page("Quick settings", quick(applied), Ui.Step.QUICK, QUICK_SCRIPT), status)
+                } else {
+                    html(page("Relayarr", home(applied = applied), script = HOME_SCRIPT, wide = true), status)
+                }
             }
         }
         post("/settings/releases") {
             signedInOr {
                 val on = call.receiveParameters()["releaseCheck"] != null
                 settings.update { it.copy(releaseCheck = on) }
-                call.respondRedirect("/settings?saved=releases")
+                call.respondRedirect("/#relayarr")
             }
         }
+        get("/settings/password") { signedInOr { html(page("Change password", passwordPage())) } }
         post("/settings/password") {
             signedInOr {
                 val form = call.receiveParameters()
@@ -364,11 +417,11 @@ class Admin(
                     if (!account.matches(form["current"].orEmpty())) put("current", "Your current password isn't right.")
                     Passwords.problem(form["password"].orEmpty(), form["confirm"])?.let { put(if (it == Passwords.MISMATCH) "confirm" else "password", it) }
                 }
-                if (problems.isNotEmpty()) return@signedInOr html(Ui.layout("Settings", settingsPage(passwordProblems = problems), Ui.Tab.SETTINGS, signedIn = true), HttpStatusCode.BadRequest)
+                if (problems.isNotEmpty()) return@signedInOr html(page("Change password", passwordPage(problems)), HttpStatusCode.BadRequest)
                 // A new password signs everyone out, then this browser back in.
                 settings.update { it.copy(account = Account.of(account.username, form["password"].orEmpty())) }
                 startSession()
-                call.respondRedirect("/settings?saved=password")
+                call.respondRedirect("/?saved=password#relayarr")
             }
         }
     }
@@ -425,11 +478,6 @@ class Admin(
         a?.trim()?.trimEnd('/')?.lowercase().orEmpty() == b?.trim()?.trimEnd('/')?.lowercase().orEmpty()
 
     /** The last change on the page that couldn't be applied, said at the top of each page until one is. */
-    /** A newer Relayarr, with its release's link, while there's one. */
-    private fun releaseNotice(): String = release()?.let {
-        """<p class="notice quiet">Relayarr ${esc(it.version)} is out (this is ${esc(relayarr.ReleaseCheck.thisVersion)}). <a href="${esc(it.url)}">What's new, and how to update</a></p>"""
-    } ?: ""
-
     private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Relayarr couldn't apply your last change, so it carries on as before: $it") } ?: ""
 
     /** Who's asking: the address the connection came from (never a header it could set itself). */
@@ -437,81 +485,112 @@ class Admin(
 
     // -- Screens -----------------------------------------------------------------------------------------------------
 
+    /** A signed-in page: Relayarr's name and version beside its own in the header. */
+    private fun page(title: String, body: String, step: Ui.Step? = null, script: String = "", wide: Boolean = false) =
+        Ui.layout(title, body, signedIn = true, script = script, step = step, header = "${settings.get().name ?: runtime().config.name} · ${relayarr.ReleaseCheck.thisVersion}", wide = wide)
+
+    private fun firstRun(): Boolean = settings.get().inFirstRun
+
+    /** [step], while the first run's steps are still being walked through; after it, the same page is a plain one. */
+    private fun stepIf(step: Ui.Step): Ui.Step? = step.takeIf { firstRun() }
+
+    private fun appsTitle() = if (firstRun()) "Choose your apps" else "Your apps"
+
     /** " autofocus" for the first field with a problem (in the form's order), else the first field. */
     private fun focus(problems: Map<String, String>, field: String): String {
         val first = listOf("username", "current", "password", "confirm").firstOrNull { it in problems }
         return if (field == first || (first == null && field == "username")) " autofocus" else ""
     }
 
+    /** Where Relayarr's log is, on this platform. */
+    private fun logHelp(): String = when (platform) {
+        Platform.CONTAINER -> """Run <code>docker compose logs relayarr</code> on the computer Relayarr runs on."""
+        Platform.WINDOWS -> """Open the Start menu and choose Relayarr › Show log."""
+    }
+
+    /** The first step: the setup code, which shows only where Relayarr runs, so no one else on the network makes the account first. */
+    private fun askCode(problem: String? = null) = """
+<section class="card">
+<h1>Enter the setup code</h1>
+<p class="lead">It's in the last lines the installer printed, and in Relayarr's log.</p>
+${problem?.let { Ui.notice("error", it) } ?: ""}
+<form method="get" class="stack" novalidate>
+${Ui.field("Setup code", "code", attrs = "class=\"mono\" autocomplete=\"off\" autocapitalize=\"characters\" spellcheck=\"false\" required autofocus placeholder=\"ABCD-EFGH-JKLM\"")}
+<details class="quiet"><summary>Where's the log?</summary><p>${logHelp()}</p></details>
+<div class="actions"><span></span><button class="primary">Continue</button></div>
+</form>
+</section>"""
+
     /** The account's form; [problems] by field (username, password, confirm), each said under its field. */
     private fun welcome(username: String = "", problems: Map<String, String> = emptyMap(), code: String) = """
-<div class="narrow">
-<h1>Create your account</h1>
-<p class="lead">Relayarr's page has no sign-in until you make one. Choose a username and password: you'll sign in with them from now on.</p>
-<form method="post" class="card" novalidate>
+<section class="card">
+<h1>Create your sign-in</h1>
+<p class="lead">You'll use it to open this page.</p>
+<form method="post" class="stack" novalidate>
 <input type="hidden" name="code" value="${esc(code)}">
 ${Ui.field("Username", "username", username, attrs = "autocomplete=\"username\" required${focus(problems, "username")}", error = problems["username"])}
+<div class="pair">
 ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"new-password\" required${focus(problems, "password")}", error = problems["password"])}
-${Ui.field("Confirm password", "confirm", type = "password", attrs = "autocomplete=\"new-password\" required${focus(problems, "confirm")}", error = problems["confirm"])}
-<div class="actions"><button class="primary">Create account</button></div>
+${Ui.field("Confirm", "confirm", type = "password", attrs = "autocomplete=\"new-password\" required${focus(problems, "confirm")}", error = problems["confirm"])}
+</div>
+<div class="actions"><span></span><button class="primary">Create sign-in</button></div>
 </form>
-</div>"""
-
-    /** Before the account: the setup code, asked for when the page wasn't opened from the link with it. */
-    private fun askCode(problem: String? = null) = """
-<div class="narrow">
-<h1>Set up Relayarr</h1>
-<p class="lead">To make Relayarr's account, enter the setup code from the installer's last lines or Relayarr's log. It shows only on the computer Relayarr runs on, so no one else on your network can take the account first.</p>
-${problem?.let { Ui.notice("error", it) } ?: ""}
-<form method="get" class="card" novalidate>
-${Ui.field("Setup code", "code", attrs = "autocomplete=\"off\" autocapitalize=\"characters\" spellcheck=\"false\" required autofocus placeholder=\"ABCD-EFGH-JKLM\"")}
-<div class="actions"><button class="primary">Continue</button></div>
-</form>
-${when (platform) {
-            Platform.CONTAINER -> """<p class="quiet">To see Relayarr's log, run this where it runs: <code>docker compose logs relayarr</code></p>"""
-            Platform.WINDOWS -> """<p class="quiet">To see Relayarr's log, open the Start menu and choose Relayarr › Show log.</p>"""
-        }}
-</div>"""
+</section>"""
 
     private fun signIn(username: String = "", problem: String? = null) = """
-<div class="narrow">
+<section class="card">
 <h1>Sign in</h1>
 ${problem?.let { Ui.notice("error", it) } ?: ""}
-<form method="post" class="card" novalidate>
+<form method="post" class="stack" novalidate>
 ${Ui.field("Username", "username", username, attrs = "autocomplete=\"username\" required autofocus")}
 ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"current-password\" required")}
-<div class="actions"><button class="primary">Sign in</button></div>
+<div class="actions"><details class="quiet"><summary>Forgot password?</summary>${resetHelp()}</details><button class="primary">Sign in</button></div>
 </form>
-<details><summary>Forgot password?</summary>${resetHelp()}</details>
-</div>
+</section>
 <script>$COPY_SCRIPT</script>"""
 
     /** How to reset the password where Relayarr runs: only this platform's way. */
     private fun resetHelp(): String = when (platform) {
         Platform.WINDOWS -> """<p>Open the Start menu and choose Relayarr › Reset password. Allow it to make changes, then type a new password. Come back here and sign in with it.</p>"""
-        Platform.CONTAINER -> """<p>For security, a password can only be reset from the computer Relayarr runs on. Run this there, then sign in with the new password:</p>
+        Platform.CONTAINER -> """<p>A password can only be reset on the computer Relayarr runs on. Run this there, then sign in with the new password:</p>
 <div class="copy"><code id="reset">docker compose exec relayarr relayarr reset-password</code><button type="button" data-copy="reset">Copy</button></div>"""
     }
+
+    /** Changing Relayarr's password; [problems] by field (current, password, confirm). */
+    private fun passwordPage(problems: Map<String, String> = emptyMap()) = """
+<section class="card">
+<h1>Change password</h1>
+<p class="lead">Signed in as <b>${esc(settings.get().account?.username)}</b>. A new password signs out everyone else.</p>
+<form method="post" class="stack" novalidate>
+${Ui.field("Current password", "current", type = "password", attrs = "autocomplete=\"current-password\" required${if (problems.isEmpty() || "current" in problems) " autofocus" else ""}", error = problems["current"])}
+<div class="pair">
+${Ui.field("New password", "password", type = "password", attrs = "autocomplete=\"new-password\" required${focus(problems, "password").takeIf { "current" !in problems }.orEmpty()}", error = problems["password"])}
+${Ui.field("Confirm", "confirm", type = "password", attrs = "autocomplete=\"new-password\" required", error = problems["confirm"])}
+</div>
+<div class="actions"><a href="/#relayarr">Cancel</a><button class="primary">Change password</button></div>
+</form>
+</section>"""
 
     /**
      * Relayarr asking for one of the household's apps' sign-in, the first time it's opened through Relayarr (or when a
      * saved one was turned down): kept for this session, or saved with the box ticked.
      */
     private fun appSignIn(app: OwnApp, refused: Boolean = false, problem: String? = null, username: String = "") = """
-<div class="narrow">
+<section class="card">
 <h1>Sign in to ${app.title}</h1>
-<p class="lead">Relayarr opens your ${app.title} for you, signed in. Enter the username and password you sign in to ${app.title} with.</p>
-${if (refused) Ui.notice("error", "${app.title} turned down the password Relayarr had for it (has it changed?), so Relayarr forgot it. Enter the one ${app.title} has now.") else ""}
+<p class="lead">Relayarr opens your ${app.title} for you, signed in. Enter the username and password you use for ${app.title}.</p>
+${if (refused) Ui.notice("error", "${app.title} turned down the password Relayarr had for it, so Relayarr forgot it. Enter the one ${app.title} has now.") else ""}
 ${problem?.let { Ui.notice("error", it) } ?: ""}
-<form method="post" class="card" novalidate>
+<form method="post" class="stack" novalidate>
 ${Ui.field("Username", "username", username, attrs = "autocomplete=\"off\" required${if (username.isEmpty()) " autofocus" else ""}")}
 ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"off\" required${if (username.isNotEmpty()) " autofocus" else ""}")}
-<label class="field"><span><input type="checkbox" name="save"> Save password</span><small>Saved, Relayarr signs in to ${app.title} by itself from now on, and keeps the password like its other secrets: never shown again, and only for this address. Not saved, it's for this session only. If you change ${app.title}'s password, the saved one stops working: Relayarr asks again here, and you enter the new one. You can forget a saved password on Your apps.</small></label>
-<div class="actions"><button class="primary">Sign in and open ${app.title}</button><a href="/apps">Cancel</a></div>
+<label class="check"><input type="checkbox" name="save"> Save password</label>
+<p class="quiet">Saved, Relayarr signs in to ${app.title} by itself from now on, and never shows the password again. Not saved, it's for this session only.</p>
+<div class="actions"><a href="/">Cancel</a><button class="primary">Sign in and open ${app.title}</button></div>
 </form>
-</div>"""
+</section>"""
 
-    /** Each app's choice: saved, else what the installer found ("Use mine", with its address and key), else "Install for me". */
+    /** Each app's choice: saved, else what the installer found ("I have one", with its address and key), else "Install it". */
     private fun preset(app: OwnApp): AppChoice {
         val url = env["${app.name}_URL"]?.takeIf { it.isNotBlank() }
         return if (url != null) AppChoice(AppChoice.MINE, url, env["${app.name}_API_KEY"]) else AppChoice(AppChoice.OWN)
@@ -523,142 +602,144 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"of
         val url = form["${app.key}.url"]?.trim()?.trimEnd('/')?.ifEmpty { null } ?: before.url
         // A key left blank keeps the one saved only for the address it was saved with: never sent to a new one.
         val key = form["${app.key}.apiKey"]?.trim()?.ifEmpty { null } ?: before.apiKey?.takeIf { url == before.url }
-        // The profile as the dropdown has it ("" for Automatic), kept only when it was changed from what it showed: a
-        // save that didn't touch it leaves it as before, so the environment's setting keeps applying. With no dropdown
-        // (its profiles couldn't be read), as before too.
-        val picked = form["${app.key}.profile"]?.trim()
-        val profile = if (picked == null || picked == form["${app.key}.profileShown"]?.trim()) before.profile else picked
-        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, profile)
+        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, before.profile)
     }
 
-    /** The household's [app]'s quality profiles, by name, for its card's dropdown: null where it has none or can't be read. */
-    private suspend fun profilesOf(app: OwnApp, choice: AppChoice?): List<String>? {
-        if (app !in PROFILED || choice?.mode != AppChoice.MINE || choice.url.isNullOrBlank() || choice.apiKey.isNullOrBlank()) return null
-        return withTimeoutOrNull(CARD_CHECK) {
-            // Relayarr's own, left by an older Relayarr, is never one of theirs to choose.
-            runCatching { ApiClient(httpClient, app.title, choice.url, choice.apiKey).get("/api/v3/qualityprofile").arr().mapNotNull { it["name"].str() }.filter { it != relayarr.setup.ArrRecipe.PROFILE } }.getOrNull()
-        }
+    /** Each of the household's own apps among [chosen], tested as Continue does: null for the ones Relayarr installs. */
+    private suspend fun testMine(chosen: Map<String, AppChoice>): Map<OwnApp, Checked?> = coroutineScope {
+        OwnApp.entries.associateWith { app ->
+            val choice = chosen[app.key]
+            async {
+                when {
+                    choice?.mode != AppChoice.MINE -> null
+                    choice.url.isNullOrBlank() -> Checked(false, "Give your ${app.title}'s address.")
+                    choice.apiKey.isNullOrBlank() -> Checked(false, "Give ${app.title}'s API key: ${Checks.keyWhere(app)}")
+                    else -> withTimeoutOrNull(CONTINUE_CHECK) { checks.app(app, choice.url, choice.apiKey) } ?: Checked(false, "No answer at that address. Check it and the key.")
+                }
+            }
+        }.mapValues { it.value.await() }
     }
+
+    /** An address as the page shows it: without its scheme or a trailing slash. */
+    private fun shown(url: String?) = url.orEmpty().substringAfter("://").trimEnd('/')
 
     /**
-     * [app]'s profile dropdown: Automatic (the profile most of its titles use), then each of its [profiles]. Chosen:
-     * what was saved, else its setting in the environment; a name it no longer has stays listed, said so.
+     * The apps step (and, after the first run, Change): for each app, "I have one" with its address, key and a Test
+     * button, or "Install it". [chosen] and [results] when Continue found one that didn't answer, said in [blocked].
      */
-    private fun profileField(app: OwnApp, choice: AppChoice, profiles: List<String>?): String {
-        if (profiles == null) return ""
-        val chosen = (choice.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] }?.trim().orEmpty())
-            .takeUnless { it.equals(relayarr.setup.ArrRecipe.PROFILE, ignoreCase = true) }.orEmpty()
-        val titles = if (app == OwnApp.RADARR) "films" else "shows"
-        val options = listOf("" to "Automatic: the one most of your $titles use") + profiles.map { it to it } +
-            listOfNotNull(chosen.takeIf { it.isNotEmpty() && profiles.none { p -> p.equals(it, ignoreCase = true) } }?.let { it to "$it (not in ${app.title})" })
-        val selected = profiles.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: chosen
-        return Ui.select("Quality profile", "${app.key}.profile", options, selected, hint = "The $titles Relayarr adds to your ${app.title} get this profile.") +
-            """<input type="hidden" name="${app.key}.profileShown" value="${esc(selected)}">"""
-    }
-
-    private suspend fun apps(forgot: OwnApp? = null, https: Boolean = false): String = coroutineScope {
-        val saved = settings.get().apps
-        val first = saved.isEmpty()
-        val checked = OwnApp.entries.associateWith { app ->
-            val choice = saved[app.key]
-            async { if (choice?.mode == AppChoice.MINE && !choice.url.isNullOrBlank()) withTimeoutOrNull(CARD_CHECK) { checks.app(app, choice.url, choice.apiKey.orEmpty()) } else null }
-        }
-        val reading = OwnApp.entries.associateWith { app -> async { profilesOf(app, saved[app.key]) } }
-        val results = OwnApp.entries.associateWith { checked.getValue(it).await() }
-        val profiles = OwnApp.entries.associateWith { reading.getValue(it).await() }
-        val cards = OwnApp.entries.joinToString("") { app -> appCard(app, saved[app.key], preset(app), results.getValue(app), first, profiles.getValue(app), https) }
-        """
-<h1>Your apps</h1>
-${failureNotice()}
-${releaseNotice()}
-<p class="lead">Relayarr gets your shows and films with Sonarr, Radarr, Prowlarr and SABnzbd. Use the ones you already run, or let Relayarr install its own. You can switch any time.</p>
-${if (first) Ui.notice("quiet", "Nothing is installed until you save. Relayarr preset each app from what its installer found.") else ""}
-${forgot?.let { Ui.notice("ok", "Relayarr forgot ${it.title}'s saved password. It asks for it the next time you open ${it.title}.") } ?: ""}
-<form method="post" novalidate>
-$cards
-<div class="actions"><button class="primary">Save</button><span class="quiet" id="saved"></span></div>
-</form>"""
-    }
-
-    private fun appCard(app: OwnApp, saved: AppChoice?, preset: AppChoice, check: Checked?, first: Boolean, profiles: List<String>? = null, https: Boolean = false): String {
-        val choice = saved ?: preset
-        val mine = choice.mode == AppChoice.MINE
-        val found = env["${app.name}_FOUND"]?.takeIf { it.isNotBlank() }
-        val build = Manifest.apps[app.key]
-        val size = build?.forPlatform(relayarr.apps.Manifest.platformOf())?.wholeSize?.let { (it + MB / 2) / MB }
-        // The status, on its own line; a problem as a pill, one sentence and one thing to do.
-        val (basePill, status, baseProblem) = when {
-            saved == null && preset.mode == AppChoice.MINE -> Triple(Ui.pill("quiet", "Found"), "Found at ${preset.url}${if (found != null) " ($found)" else ""}${if (!preset.apiKey.isNullOrBlank()) " · Key read from your config" else " · Key needed"}", null)
-            saved == null -> Triple(Ui.pill("quiet", "Not found"), "Not found on this machine. Relayarr can install its own.", null)
-            mine -> when {
-                choice.url.isNullOrBlank() -> Triple(Ui.pill("quiet", "Not set"), "Give your own ${app.title}'s address and key.", null)
-                choice.apiKey.isNullOrBlank() ->
-                    Triple(Ui.pill("error", "Key needed"), "Yours, at ${choice.url}", problem("Relayarr needs ${app.title}'s API key for this address.", "Enter the key", "key"))
-                check == null -> Triple(Ui.pill("quiet", "Yours"), "Yours, at ${choice.url}", null)
-                check.ok -> Triple(Ui.pill("ok", "Connected"), "Yours, at ${choice.url} · ${check.said.removePrefix("Connected to ").removeSuffix(".")}", null)
-                // It answered but turned the key down: the key's the trouble, and the thing to do. No answer at all:
-                // the address.
-                "turned down the key" in check.said -> Triple(Ui.pill("error", "Key refused"), "Yours, at ${choice.url}", problem(check.said, "Enter the key", "key"))
-                else -> Triple(Ui.pill("error", "Can't connect"), "Yours, at ${choice.url}", if ("key" in check.said) problem(check.said, "Enter the key", "key") else problem(check.said, "Check the address", "url"))
-            }
-            else -> when (val st = own.status(app)) {
-                OwnApps.Status.Running -> Triple(Ui.pill("ok", "Running"), "Relayarr's own · ${app.title} ${build?.version.orEmpty()}", null)
-                OwnApps.Status.Starting -> Triple(Ui.pill("busy", "Starting"), "Relayarr's own · starting ${app.title} ${build?.version.orEmpty()}", null)
-                is OwnApps.Status.Downloading -> Triple(Ui.pill("busy", "Downloading"), "Downloading ${st.what}${st.percent?.let { " · $it%" } ?: ""}", null)
-                is OwnApps.Status.Unpacking -> Triple(Ui.pill("busy", "Installing"), "Installing ${st.what}", null)
-                is OwnApps.Status.Restarting -> Triple(Ui.pill("busy", "Restarting"), "${app.title} stopped (${st.exitCode}): Relayarr starts it again by itself.", null)
-                is OwnApps.Status.Failed -> Triple(Ui.pill("error", "Download failed"), "Relayarr's own", problem("Relayarr couldn't download ${app.title}: ${st.why}. It tries again by itself.", "Use mine instead", "mine"))
-                is OwnApps.Status.Refused -> Triple(Ui.pill("error", "Not started"), "Relayarr's own", problem("${app.title} isn't started: ${st.why}.", "Use mine instead", "mine"))
-            }
-        }
-        // An app that works but refused what Relayarr set it up with: that's its state, said plainly, with the fix.
-        val trouble = if (baseProblem == null && saved != null && basePill.contains("pill ok")) setupTrouble(app) else null
-        val pill = trouble?.first ?: basePill
-        val problem = trouble?.second ?: baseProblem
-        val downloading = saved?.mode == AppChoice.OWN && own.status(app).let { it is OwnApps.Status.Downloading || it is OwnApps.Status.Unpacking }
+    private fun apps(chosen: Map<String, AppChoice>? = null, results: Map<OwnApp, Checked?> = emptyMap(), blocked: String? = null): String {
+        val s = settings.get()
+        val first = s.inFirstRun
+        val items = OwnApp.entries.joinToString("") { app -> appItem(app, chosen?.get(app.key) ?: s.apps[app.key] ?: preset(app), s.apps[app.key] != null, results[app]) }
         return """
-<section class="card app" data-app="${app.key}">
-<h2>${app.title}</h2>
-<p class="status" data-status>${esc(status)}</p>
-<p class="state" data-state>$pill</p>
-${if (downloading) """<progress max="100" data-progress${(own.status(app) as? OwnApps.Status.Downloading)?.percent?.let { " value=\"$it\"" } ?: ""}></progress>""" else ""}
-${problem ?: ""}
-${if (saved != null) openApp(app, https) else ""}
-${appDetails(app)}
-<div class="choice" role="radiogroup" aria-label="${app.title}">
-<label><input type="radio" name="${app.key}.mode" value="${AppChoice.MINE}"${if (mine) " checked" else ""}> Use mine</label>
-<label><input type="radio" name="${app.key}.mode" value="${AppChoice.OWN}"${if (!mine) " checked" else ""}> Install for me</label>
-</div>
-<div data-when="${AppChoice.MINE}"${if (!mine) " hidden" else ""}>
-<div class="row">
-${Ui.field("Address", "${app.key}.url", choice.url ?: "http://${app.key}:${app.port}", type = "url", attrs = "inputmode=\"url\"")}
-${Ui.field("API key", "${app.key}.apiKey", null, type = "password", hint = Checks.keyWhere(app), attrs = if (!choice.apiKey.isNullOrBlank()) "placeholder=\"Saved · leave blank to keep\" autocomplete=\"off\"" else "autocomplete=\"off\"")}
-</div>
-${profileField(app, choice, profiles)}
-<button type="button" data-test="app">Test connection</button>
-<p class="tested" data-result hidden></p>
-</div>
-<p class="quiet" data-when="${AppChoice.OWN}"${if (mine) " hidden" else ""}>Relayarr downloads ${app.title} ${build?.version.orEmpty()} from its makers${size?.let { " (about $it MB)" } ?: ""}, checks it, and runs it for you.${if (first) " Nothing downloads until you save." else ""}</p>
+<section class="card">
+<h1>${if (first) "Choose your apps" else "Your apps"}</h1>
+<p class="lead">Relayarr works through four apps. Use any you already have, or Relayarr installs them.</p>
+${if (!first) failureNotice() else ""}
+<form method="post" class="stack" novalidate>
+<div class="list">$items</div>
+${blocked?.let { Ui.notice("error", it) } ?: ""}
+${if (first) """<p class="quiet">Continue tests the apps you have. Then Relayarr installs the others.</p>""" else ""}
+<div class="actions">${if (first) "<span></span>" else """<a href="/">Cancel</a>"""}<button class="primary">${if (first) "Continue" else "Save"}</button></div>
+</form>
 </section>"""
     }
 
-    /**
-     * "Open Sonarr": its own page, through Relayarr. One of the household's needs its URL base set first (an Apply of its
-     * own in Settings), and says whether Relayarr signs in to it with a saved password, which can be forgotten here.
-     */
-    private fun openApp(app: OwnApp, https: Boolean): String {
-        val target = proxy.target(app) ?: return ""
-        // Relayarr's own opens once it's running.
-        if (target.own && own.status(app) != OwnApps.Status.Running) return ""
-        proxy.noOpenOverHttps(app, https)?.let { return """<p class="quiet">${esc(it)}</p>""" }
-        if (!proxy.opens(app, https)) return ""
-        val link = """<a class="button" href="/open/${app.key}" target="_blank" rel="noopener">Open ${app.title}</a>"""
-        val login = when {
-            target.own -> ""
-            proxy.saved(app) -> """ <span class="quiet">Relayarr signs in with your saved password.</span> <button type="submit" class="link" formaction="/apps/forget-password" formnovalidate name="app" value="${app.key}">Forget saved password</button>"""
-            else -> """ <span class="quiet">Relayarr asks for ${app.title}'s username and password the first time.</span>"""
+    private fun appItem(app: OwnApp, choice: AppChoice, saved: Boolean, result: Checked?): String {
+        val mine = choice.mode == AppChoice.MINE
+        val build = Manifest.apps[app.key]
+        val size = build?.forPlatform(Manifest.platformOf())?.wholeSize?.let { (it + MB / 2) / MB }
+        val foundUrl = env["${app.name}_URL"]?.takeIf { it.isNotBlank() }
+        val about = when {
+            saved && mine -> "Yours · ${shown(choice.url)}"
+            saved -> "Installed by Relayarr · ${build?.version.orEmpty()}"
+            foundUrl != null -> "Found at ${shown(foundUrl)} · ${if (!env["${app.name}_API_KEY"].isNullOrBlank()) "key filled in from its config" else "key needed"}"
+            else -> "Not found on this computer"
         }
-        return """<p class="open">$link$login</p>"""
+        val keyAttrs = if (!choice.apiKey.isNullOrBlank()) "placeholder=\"Saved · leave blank to keep\" autocomplete=\"off\"" else "placeholder=\"${esc(Checks.keyWhere(app))}\" autocomplete=\"off\""
+        val tested = result?.let { """<p class="tested ${if (it.ok) "ok" else "error"}" data-result>${esc(it.said)}</p>""" } ?: """<p class="tested" data-result hidden></p>"""
+        return """
+<div class="item" data-app="${app.key}" id="${app.key}">
+<div class="line"><div class="what"><div class="name">${app.title} <span>· ${ROLE.getValue(app)}</span></div><div class="quiet">${esc(about)}</div></div>
+<div class="seg" role="radiogroup" aria-label="${app.title}">
+<label><input type="radio" name="${app.key}.mode" value="${AppChoice.MINE}"${if (mine) " checked" else ""}>I have one</label>
+<label><input type="radio" name="${app.key}.mode" value="${AppChoice.OWN}"${if (!mine) " checked" else ""}>Install it</label>
+</div></div>
+<div class="stack" data-when="${AppChoice.MINE}"${if (!mine) " hidden" else ""}>
+<div class="pair">
+${Ui.field("Address", "${app.key}.url", choice.url ?: "http://${app.key}:${app.port}", type = "url", attrs = "inputmode=\"url\"")}
+${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyAttrs)}
+</div>
+<div class="line"><button type="button" data-test="app">Test connection</button>$tested</div>
+</div>
+<p class="quiet" data-when="${AppChoice.OWN}"${if (mine) " hidden" else ""}>Relayarr downloads ${app.title} ${build?.version.orEmpty()} from its makers${size?.let { " (about $it MB)" } ?: ""}, checks it, and runs it for you.</p>
+</div>"""
+    }
+
+    /** What's wrong with one app, for the banner at the top of the home page: a sentence, and the one thing to do (HTML). */
+    private data class Problem(val said: String, val action: String)
+
+    /** How an app is, as its row on the home page says it. */
+    private data class AppState(val kind: String, val word: String, val where: String, val problem: Problem? = null)
+
+    private fun change(app: OwnApp, words: String = "Change") = """<a class="button" href="/apps#${app.key}">${esc(words)}</a>"""
+
+    private fun stateOf(app: OwnApp, choice: AppChoice?, check: Checked?): AppState {
+        val build = Manifest.apps[app.key]
+        val base = when {
+            choice == null -> AppState("quiet", "Not chosen", "Choose yours, or let Relayarr install it.", Problem("Choose your ${app.title}, or let Relayarr install it.", change(app, "Choose")))
+            choice.mode == AppChoice.MINE -> {
+                val where = "Yours · ${shown(choice.url)}"
+                when {
+                    choice.url.isNullOrBlank() -> AppState("error", "No address", "Yours", Problem("Relayarr needs your ${app.title}'s address.", change(app, "Add it")))
+                    choice.apiKey.isNullOrBlank() -> AppState("error", "Key needed", where, Problem("Relayarr needs ${app.title}'s API key.", change(app, "Add key")))
+                    check == null -> AppState("quiet", "Not checked", where)
+                    check.ok -> AppState("ok", "Working", "$where · ${check.said.removePrefix("Connected to ").removeSuffix(".")}")
+                    // It answered but turned the key down: the key's the trouble. No answer at all: the address.
+                    "turned down the key" in check.said -> AppState("error", "Key refused", where, Problem(check.said, change(app, "Fix key")))
+                    else -> AppState("error", "Can't connect", where, Problem(check.said, change(app, "Check it")))
+                }
+            }
+            else -> {
+                val where = "Installed by Relayarr · ${build?.version.orEmpty()}"
+                when (val st = own.status(app)) {
+                    OwnApps.Status.Running -> AppState("ok", "Working", where)
+                    OwnApps.Status.Starting -> AppState("busy", "Starting", where)
+                    is OwnApps.Status.Downloading -> AppState("busy", "Downloading", "Downloading ${st.what}${st.percent?.let { " · $it%" } ?: ""}")
+                    is OwnApps.Status.Unpacking -> AppState("busy", "Installing", "Installing ${st.what}")
+                    is OwnApps.Status.Restarting -> AppState("warn", "Restarting", "${app.title} stopped (${st.exitCode}): Relayarr starts it again by itself.")
+                    is OwnApps.Status.Failed -> AppState("error", "Download failed", where, Problem("Relayarr couldn't download ${app.title}: ${st.why}. It tries again by itself.", change(app, "Use yours")))
+                    is OwnApps.Status.Refused -> AppState("error", "Not started", where, Problem("${app.title} isn't started: ${st.why}.", change(app, "Use yours")))
+                }
+            }
+        }
+        // An app that works but refused what Relayarr set it up with: that's its state, with the fix.
+        if (base.kind != "ok") return base
+        return setupTrouble(app)?.let { (word, problem) -> base.copy(kind = "warn", word = word, problem = problem) } ?: base
+    }
+
+    /** Where "Open" goes for [app]: its own page through Relayarr, or null where it can't be opened from here now. */
+    private fun openHref(app: OwnApp, https: Boolean): String? {
+        val target = proxy.target(app) ?: return null
+        if (target.own && own.status(app) != OwnApps.Status.Running) return null
+        if (proxy.noOpenOverHttps(app, https) != null || !proxy.opens(app, https)) return null
+        return "/open/${app.key}"
+    }
+
+    private fun appRow(app: OwnApp, choice: AppChoice?, check: Checked?, https: Boolean): String {
+        val state = stateOf(app, choice, check)
+        val downloading = choice?.mode == AppChoice.OWN && own.status(app).let { it is OwnApps.Status.Downloading || it is OwnApps.Status.Unpacking }
+        val progress = if (downloading) """<progress max="100" data-progress${(own.status(app) as? OwnApps.Status.Downloading)?.percent?.let { " value=\"$it\"" } ?: ""}></progress>""" else ""
+        val open = openHref(app, https)?.let { """<a class="button" href="$it" target="_blank" rel="noopener">Open</a>""" }
+            ?: proxy.target(app)?.let { proxy.noOpenOverHttps(app, https) }?.let { """<span class="quiet full">${esc(it)}</span>""" } ?: ""
+        return """
+<div class="approw" data-app="${app.key}">
+${Ui.dot(state.kind)}
+<div class="what"><div class="name">${app.title} <span>· ${ROLE.getValue(app)}</span></div><div class="quiet" data-status>${esc(state.where)}</div>$progress</div>
+<span class="pill ${state.kind}" data-state>${esc(state.word)}</span>
+$open<a href="/apps#${app.key}">Change</a>
+${appDetails(app)}
+</div>"""
     }
 
     /** What the app says itself, and what went wrong setting it up, in full: kept here and in the log, never sent to Couchdog. */
@@ -667,41 +748,37 @@ ${profileField(app, choice, profiles)}
         val own = core.sources.filterIsInstance<relayarr.arr.Arr>().firstOrNull { it.appName == app.title }?.ownLines.orEmpty()
         val lines = own + listOfNotNull(core.setup.detailsOf(app.title))
         if (lines.isEmpty()) return ""
-        return """<details><summary>What ${app.title} says</summary><ul>${lines.joinToString("") { "<li>${esc(it)}</li>" }}</ul></details>"""
+        return """<details class="full"><summary>What ${app.title} says</summary><ul>${lines.joinToString("") { "<li>${esc(it)}</li>" }}</ul></details>"""
     }
 
-    private fun problem(sentence: String, action: String, does: String) = """
-<div class="problem"><p>${esc(sentence)}</p><button type="button" data-action="$does">${esc(action)}</button></div>"""
-
-    private fun problemForm(sentence: String, action: String, post: String) = """
-<div class="problem"><p>${esc(sentence)}</p><form method="post" action="${esc(post)}"><button>${esc(action)}</button></form></div>"""
-
-    private fun problemLink(sentence: String, action: String, href: String) = """
-<div class="problem"><p>${esc(sentence)}</p><a class="button" href="${esc(href)}">${esc(action)}</a></div>"""
+    private fun link(words: String, href: String) = """<a class="button" href="${esc(href)}">${esc(words)}</a>"""
 
     /**
-     * What [app] refused of its setup, as its state on its card: a pill, one plain sentence, and the one thing to do
-     * (a key turned down: fix it in Setup's box). The app's own words stay under "What … says".
+     * What [app] refused of its setup: the word on its row, and the sentence and fix for the banner (an indexer's key
+     * turned down: fix it on the downloads page). The app's own words stay under "What … says".
      */
-    private fun setupTrouble(app: OwnApp): Pair<String, String>? {
+    private fun setupTrouble(app: OwnApp): Pair<String, Problem>? {
         val setup = runtime().setup
         val refusals = setup.refusalsOf(app.title)
         for ((what, said) in refusals) {
             val indexer = Regex("the indexer (.+)$").find(what)?.groupValues?.get(1)
             if (indexer != null) {
+                val fix = "/setup?fix=indexer:${java.net.URLEncoder.encode(indexer, Charsets.UTF_8)}#indexers"
                 return if (KEY_REFUSED.containsMatchIn(said)) {
-                    Ui.pill("error", "Indexer key refused") to problemLink("$indexer turned down the API key. Check it on your $indexer account page.", "Fix indexer key", "/setup?fix=indexer:${java.net.URLEncoder.encode(indexer, Charsets.UTF_8)}#indexers")
+                    "Indexer key refused" to Problem("$indexer turned down its API key, so searches skip it.", link("Fix key", fix))
                 } else {
-                    Ui.pill("error", "Indexer refused") to problemLink("Prowlarr couldn't add $indexer: it didn't answer as an indexer does.", "Fix indexer", "/setup?fix=indexer:${java.net.URLEncoder.encode(indexer, Charsets.UTF_8)}#indexers")
+                    "Indexer refused" to Problem("Prowlarr couldn't add $indexer: it didn't answer as an indexer does.", link("Fix indexer", fix))
                 }
             }
             if ("Usenet provider" in what) {
-                return Ui.pill("error", "Provider refused") to problemLink("SABnzbd couldn't use the Usenet provider as given.", "Fix provider", "/setup?fix=usenet#usenet")
+                return "Provider refused" to Problem("SABnzbd couldn't use the Usenet provider as given.", link("Fix provider", "/setup?fix=usenet#usenet"))
             }
         }
         if (refusals.isNotEmpty() || setup.detailsOf(app.title) != null) {
-            // Its own words are in the disclosure below: the one thing to do here is to try again, now.
-            return Ui.pill("warn", "Setup incomplete") to problemForm("Relayarr couldn't finish setting up ${app.title}.", "Try again", "/apps/retry")
+            return "Setup incomplete" to Problem(
+                "Relayarr couldn't finish setting up ${app.title}.",
+                """<form method="post" action="/apps/retry"><button>Try again</button></form>""",
+            )
         }
         return null
     }
@@ -715,8 +792,8 @@ ${profileField(app, choice, profiles)}
                 when (val st = own.status(app)) {
                     is OwnApps.Status.Downloading -> { put("state", "downloading"); st.percent?.let { put("percent", it) }; put("said", "Downloading ${st.what}${st.percent?.let { " · $it%" } ?: ""}") }
                     is OwnApps.Status.Unpacking -> { put("state", "installing"); put("said", "Installing ${st.what}") }
-                    OwnApps.Status.Running -> { put("state", "running"); put("said", "Relayarr's own · ${app.title} ${Manifest.apps[app.key]?.version.orEmpty()}") }
-                    OwnApps.Status.Starting -> { put("state", "starting"); put("said", "Relayarr's own · starting ${app.title}") }
+                    OwnApps.Status.Running -> { put("state", "running"); put("said", "Installed by Relayarr · ${Manifest.apps[app.key]?.version.orEmpty()}") }
+                    OwnApps.Status.Starting -> { put("state", "starting"); put("said", "Starting ${app.title}") }
                     is OwnApps.Status.Restarting -> { put("state", "restarting"); put("said", "${app.title} stopped (${st.exitCode}): Relayarr starts it again by itself.") }
                     is OwnApps.Status.Failed -> { put("state", "failed"); put("said", "Relayarr couldn't download ${app.title}: ${st.why}. It tries again by itself.") }
                     is OwnApps.Status.Refused -> { put("state", "refused"); put("said", "${app.title} isn't started: ${st.why}.") }
@@ -725,69 +802,72 @@ ${profileField(app, choice, profiles)}
         }
     }
 
+    /** The downloads step (and its page afterwards): the Usenet provider and indexers, for the SABnzbd and Prowlarr Relayarr runs. */
     private suspend fun setup(): String {
         val s = settings.get()
-        val runsSab = own.runs(OwnApp.SABNZBD)
-        val runsProwlarr = own.runs(OwnApp.PROWLARR)
+        val first = s.inFirstRun
+        val runsSab = own.runs(OwnApp.SABNZBD) || s.apps[OwnApp.SABNZBD.key]?.mode == AppChoice.OWN
+        val runsProwlarr = own.runs(OwnApp.PROWLARR) || s.apps[OwnApp.PROWLARR.key]?.mode == AppChoice.OWN
         val usenet = s.usenet ?: runtime().config.usenet?.let { UsenetSettings(it.host, it.port, it.ssl, it.username, it.password, it.connections) }
         val indexers = s.indexers ?: runtime().config.indexers.map { IndexerSettings(it.name, it.apiKey, it.url) }
         // When the household's own SABnzbd or Prowlarr was used before Relayarr's: its setup to copy.
         val copySab = s.apps[OwnApp.SABNZBD.key]?.takeIf { runsSab && !it.url.isNullOrBlank() && !it.apiKey.isNullOrBlank() }
         val copyProwlarr = s.apps[OwnApp.PROWLARR.key]?.takeIf { runsProwlarr && !it.url.isNullOrBlank() && !it.apiKey.isNullOrBlank() }
         val names = indexerNames()
-        val usenetBox = if (!runsSab) """
-<section class="card"><h2>Usenet provider</h2><p class="quiet">Your own SABnzbd downloads for Relayarr, so its provider is set there. Nothing to give here.</p></section>""" else """
-<section class="card" id="usenet">
+        val usenetPart = if (!runsSab) """
+<h2>Usenet provider</h2><p class="quiet">Your own SABnzbd downloads for Relayarr, so its provider is set there.</p>""" else """
+<div class="stack" id="usenet">
 <h2>Usenet provider</h2>
-<p class="quiet">A Usenet provider is the paid service your downloads come from. Sign up with one, then give the server details from its welcome email or account page. <a href="$PROVIDERS" target="_blank" rel="noopener">Compare providers ↗</a></p>
-${copySab?.let { """<p><button type="button" data-copy-from="sabnzbd">Copy from your SABnzbd</button> <span class="quiet">at ${esc(it.url)}</span></p>""" } ?: ""}
-<div class="row">${Ui.field("Server address", "usenet.host", usenet?.host, attrs = "placeholder=\"news.example.com\" autocomplete=\"off\"")}
+${copySab?.let { """<p class="line"><button type="button" data-copy-from="sabnzbd">Copy from your SABnzbd</button> <span class="quiet">at ${esc(shown(it.url))}</span></p>""" } ?: ""}
+<div class="pair">${Ui.field("Server", "usenet.host", usenet?.host, attrs = "placeholder=\"news.example.com\" autocomplete=\"off\"")}
 ${Ui.field("Port", "usenet.port", (usenet?.port ?: relayarr.setup.Usenet.DEFAULT_PORT).toString(), type = "number", attrs = "min=\"1\" max=\"65535\"")}</div>
-<label class="field"><span><input type="checkbox" name="usenet.ssl"${if (usenet?.ssl != false) " checked" else ""}> Use SSL</span><small>Almost every provider supports it: keep it on.</small></label>
-<div class="row">${Ui.field("Username", "usenet.username", usenet?.username, attrs = "autocomplete=\"off\"")}
+<div class="pair">${Ui.field("Username", "usenet.username", usenet?.username, attrs = "autocomplete=\"off\"")}
 ${Ui.field("Password", "usenet.password", null, type = "password", attrs = if (usenet?.password != null) "placeholder=\"Saved · leave blank to keep\" autocomplete=\"off\"" else "autocomplete=\"off\"")}</div>
-${Ui.field("Connections", "usenet.connections", (usenet?.connections ?: relayarr.setup.Usenet.DEFAULT_CONNECTIONS).toString(), type = "number", hint = "Your plan's limit, or fewer.", attrs = "min=\"1\" max=\"$MAX_CONNECTIONS\"")}
-<button type="button" data-test="usenet">Test connection</button>
-<p class="tested" data-result hidden></p>
-</section>"""
-        // An indexer Prowlarr turned down shows it in its own box, where it's fixed.
+<div class="pair">${Ui.field("Connections", "usenet.connections", (usenet?.connections ?: relayarr.setup.Usenet.DEFAULT_CONNECTIONS).toString(), type = "number", hint = "Your plan's limit, or fewer.", attrs = "min=\"1\" max=\"$MAX_CONNECTIONS\"")}
+<label class="check"><input type="checkbox" name="usenet.ssl"${if (usenet?.ssl != false) " checked" else ""}> Use SSL</label></div>
+<div class="line"><button type="button" data-test="usenet">Test connection</button><p class="tested" data-result hidden></p></div>
+</div>"""
+        // An indexer Prowlarr turned down shows it in its own row, where it's fixed.
         val refused = runtime().setup.refusalsOf("Prowlarr").mapNotNull { (what, said) ->
             Regex("the indexer (.+)$").find(what)?.groupValues?.get(1)?.let { name ->
                 name.lowercase() to if (KEY_REFUSED.containsMatchIn(said)) "$name turned down the API key. Check it on your $name account page." else "Prowlarr couldn't add $name: it didn't answer as an indexer does."
             }
         }.toMap()
-        val indexerRows = (indexers.ifEmpty { listOf(IndexerSettings("", "")) }).joinToString("") { indexerRow(it, names, refused[it.name.lowercase()]) }
-        val indexersBox = if (!runsProwlarr) """
-<section class="card"><h2>Indexers</h2><p class="quiet">Your own Prowlarr finds downloads for Relayarr, so its indexers are set there. Nothing to give here.</p></section>""" else """
-<section class="card" id="indexers">
+        val indexerRows = (indexers.ifEmpty { listOf(IndexerSettings("", "")) }).joinToString("") { indexerRow(it, refused[it.name.lowercase()]) }
+        val indexersPart = if (!runsProwlarr) """
+<h2>Indexers</h2><p class="quiet">Your own Prowlarr finds downloads for Relayarr, so its indexers are set there.</p>""" else """
+<div class="stack" id="indexers">
 <h2>Indexers</h2>
-<p class="quiet">An indexer is the search site that finds what to download on Usenet. Sign up with at least one, then give its API key from your account page there. <a href="$INDEXERS" target="_blank" rel="noopener">Compare indexers ↗</a></p>
-${copyProwlarr?.let { """<p><button type="button" data-copy-from="prowlarr">Copy from your Prowlarr</button> <span class="quiet">at ${esc(it.url)}</span></p>""" } ?: ""}
+${copyProwlarr?.let { """<p class="line"><button type="button" data-copy-from="prowlarr">Copy from your Prowlarr</button> <span class="quiet">at ${esc(shown(it.url))}</span></p>""" } ?: ""}
 <input type="hidden" name="indexers" value="1">
 <datalist id="indexer-names">${names.joinToString("") { """<option value="${esc(it)}">""" }}</datalist>
-<div data-indexers>$indexerRows</div>
-<button type="button" data-add-indexer>Add another indexer</button>
-</section>"""
+<div class="list" data-indexers>$indexerRows</div>
+<p><button type="button" class="link" data-add-indexer>+ Add another indexer</button></p>
+</div>"""
+        val back = if (first) """<a class="button" href="/apps">Back</a>""" else """<a href="/">Cancel</a>"""
         return """
-<h1>Setup</h1>
-${failureNotice()}
-<p class="lead">Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr doesn't sell or recommend any.</p>
-<form method="post" novalidate>
-$usenetBox
-$indexersBox
-${if (runsSab || runsProwlarr) """<div class="actions"><button class="primary">Save</button></div>""" else ""}
+<section class="card">
+<h1>Where downloads come from</h1>
+<p class="lead">You need an account with a Usenet provider and at least one indexer. Relayarr doesn't sell or recommend any.</p>
+${if (!first) failureNotice() else ""}
+<form method="post" class="stack" novalidate>
+$usenetPart
+$indexersPart
+${if (runsSab || runsProwlarr) """<p class="quiet">Don't have these yet? <a href="$PROVIDERS" target="_blank" rel="noopener">Compare providers</a> · <a href="$INDEXERS" target="_blank" rel="noopener">Compare indexers</a></p>""" else ""}
+<div class="actions">$back<button class="primary">${if (first) "Continue" else "Save"}</button></div>
 </form>
-<template id="indexer-row">${indexerRow(IndexerSettings("", ""), names)}</template>"""
+</section>
+<template id="indexer-row">${indexerRow(IndexerSettings("", ""))}</template>"""
     }
 
-    private fun indexerRow(indexer: IndexerSettings, names: List<String>, refused: String? = null) = """
-<fieldset class="card indexer" data-indexer data-name="${esc(indexer.name.lowercase())}">
-<div class="row">${Ui.field("Indexer", "indexer.name", indexer.name, attrs = "list=\"indexer-names\" placeholder=\"NZBgeek, or Generic Newznab\" autocomplete=\"off\"")}
+    private fun indexerRow(indexer: IndexerSettings, refused: String? = null) = """
+<fieldset class="item" data-indexer data-name="${esc(indexer.name.lowercase())}">
+<div class="pair">${Ui.field("Name", "indexer.name", indexer.name, attrs = "list=\"indexer-names\" placeholder=\"NZBgeek, or Generic Newznab\" autocomplete=\"off\"")}
 ${Ui.field("API key", "indexer.apiKey", null, type = "password", attrs = if (indexer.apiKey.isNotBlank()) "placeholder=\"Saved · leave blank to keep\" autocomplete=\"off\"" else "autocomplete=\"off\"",
     error = if (indexer.apiKey.isBlank() && indexer.name.isNotBlank()) "Enter its API key: Relayarr doesn't use this indexer without one." else null)}</div>
 ${Ui.field("Address", "indexer.url", indexer.url, type = "url", hint = "Only for an indexer not in the list (Generic Newznab).", attrs = "placeholder=\"https://indexer.example/\"")}
-<div class="actions"><button type="button" data-test="indexer">Test indexer</button><button type="button" class="link" data-remove>Remove</button></div>
-${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p>""" else """<p class="tested" data-result hidden></p>"""}
+<div class="line"><button type="button" data-test="indexer">Test indexer</button><button type="button" class="link" data-remove>Remove</button>
+${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p>""" else """<p class="tested" data-result hidden></p>"""}</div>
 </fieldset>"""
 
     /**
@@ -863,85 +943,163 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         }
     }
 
-    private suspend fun RoutingContext.connect(): String {
-        val (code, until) = connector.pairings.currentCode()
-        // Couchdog on another machine pairs over HTTPS (the certificate's check guards it); on this machine, or its
-        // containers' network, plain HTTP will do. The HTTPS port as published (RELAYARR_PUBLISH_HTTPS), else its own.
+    /** Relayarr's addresses for Couchdog: over HTTPS from another machine (the certificate's check guards it), and plain HTTP on this one. */
+    private fun RoutingContext.addresses(): Pair<String, String?> {
         val host = call.request.host()
-        // Only while HTTPS is on: off, there's no HTTPS address, published or not.
+        // The HTTPS port as published (RELAYARR_PUBLISH_HTTPS), else its own; only while HTTPS is on.
         val publishedHttps = runtime().config.httpsPublishedPort
         val address = publishedHttps?.let { "https://$host:$it" } ?: "${call.request.local.scheme}://$host:${call.request.port()}"
         val plain = "http://$host:${call.request.port()}".takeIf { publishedHttps != null && call.request.local.scheme == "http" }
-        val paired = when (val count = connector.pairings.pairings.size) {
-            0 -> "Not connected to a Couchdog yet."
-            1 -> "Connected to one Couchdog."
-            else -> "Connected to $count Couchdogs."
+        return address to plain
+    }
+
+    /** Couchdog's part: connected, with Disconnect; or the pairing code and where to enter it. [big] for the first run's step. */
+    private suspend fun RoutingContext.couchdog(big: Boolean = false): String {
+        if (connector.pairings.pairings.isNotEmpty()) {
+            return """
+<p class="line" data-paired>${Ui.dot("ok")}<span>Connected to Couchdog</span></p>
+<p class="quiet">Couchdog gets shows and films from here.</p>
+<form method="post" action="/couchdog/disconnect"><button>Disconnect</button></form>"""
         }
-        val core = runtime()
-        val sources = connector.sources.joinToString(", ") { it.name }.ifEmpty { "none yet: choose your apps first" }
+        val (code, until) = connector.pairings.currentCode()
+        val (address, plain) = addresses()
+        val name = settings.get().name ?: runtime().config.name
         return """
-<h1>Connect to Couchdog</h1>
-<p class="lead">Couchdog asks Relayarr for shows and films once it's connected. $paired</p>
+${if (big) "" else """<p class="line">${Ui.dot("idle")}<span>Not connected</span></p>"""}
+<p class="${if (big) "lead" else "quiet"}">In Couchdog, open <b>Settings › Sources › Add a source</b>, choose <b>${esc(name)}</b> and enter this code.</p>
+<p class="line"><span class="code${if (big) "" else " small"}" data-code>${code.take(HALF)} ${code.drop(HALF)}</span><span class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</span></p>
+<p class="quiet">Relayarr isn't listed? Add it by address: <span class="copy"><code id="address">${esc(address)}</code><button type="button" data-copy="address">Copy</button></span></p>
+${plain?.let { """<p class="quiet">Couchdog on this same computer can use <code>${esc(it)}</code> instead.</p>""" } ?: ""}
+${connector.certificateCheck?.let { """<p class="quiet">Connecting over HTTPS, Couchdog shows a certificate check: it must be <b class="mono">${esc(it)}</b>.</p>""" } ?: ""}"""
+    }
+
+    /** The apps Relayarr is still downloading or installing, each with its progress, for the steps after Apps. */
+    private fun installing(): String {
+        val busy = OwnApp.entries.filter { app ->
+            settings.get().apps[app.key]?.mode == AppChoice.OWN && own.status(app).let { it is OwnApps.Status.Downloading || it is OwnApps.Status.Unpacking || it == OwnApps.Status.Starting }
+        }
+        if (busy.isEmpty()) return ""
+        val rows = busy.joinToString("") { app ->
+            val st = own.status(app)
+            val percent = (st as? OwnApps.Status.Downloading)?.percent
+            """<div class="line" data-app="${app.key}"><span class="what">${app.title}</span><progress max="100" data-progress${percent?.let { " value=\"$it\"" } ?: ""}></progress><span class="quiet" data-status>${percent?.let { "$it%" } ?: "Installing"}</span></div>"""
+        }
+        return """<div class="stack installing" data-follow><h2>Still installing</h2>$rows</div>"""
+    }
+
+    /** The first run's Couchdog step. */
+    private suspend fun RoutingContext.connect(): String {
+        val back = if (listOf(OwnApp.SABNZBD, OwnApp.PROWLARR).any { settings.get().apps[it.key]?.mode == AppChoice.OWN }) "/setup" else "/apps"
+        return """
 <section class="card">
-<h2>Pairing code</h2>
-<p class="code" data-code>${code.take(HALF)} ${code.drop(HALF)}</p>
-<p class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</p>
-${connector.certificateCheck?.let { """<p>Certificate check <b class="mono">${esc(it)}</b><br><span class="quiet">Couchdog shows this too when it connects over HTTPS: they must match.</span></p>""" } ?: ""}
-</section>
+<h1>Connect Couchdog</h1>
+${couchdog(big = true)}
+${installing()}
+<div class="actions"><a class="button" href="$back">Back</a><a class="button primary" href="/quick">Continue</a></div>
+</section>"""
+    }
+
+    /** The first run's last step: Quick settings, once Relayarr has installed what it installs. */
+    private suspend fun RoutingContext.quick(applied: relayarr.popular.Applied? = null): String {
+        val https = call.request.local.scheme == "https"
+        val installed = OwnApp.entries.filter { settings.get().apps[it.key]?.mode == AppChoice.OWN }.map { it.title }
+        val did = when (installed.size) {
+            0 -> ""
+            1 -> "${installed[0]} is installed. "
+            else -> "${installed.dropLast(1).joinToString(", ")} and ${installed.last()} are installed. "
+        }
+        val waiting = installing()
+        return """
 <section class="card">
-<h2>In Couchdog</h2>
-<ol class="steps">
-<li>Open <b>Settings › Sources</b> and choose <b>Add a source</b>.</li>
-<li>Choose <b>${esc(core.config.name)}</b> if it's listed, or give Relayarr's address: <span class="copy"><code id="address">${esc(address)}</code><button type="button" data-copy="address">Copy</button></span></li>
-<li>Enter the pairing code above${if (connector.certificateCheck != null && address.startsWith("https")) ", and check Couchdog shows the same certificate check" else ""}.</li>
-</ol>
-${plain?.let { """<p class="quiet">Couchdog on this same machine can use <code>${esc(it)}</code> instead.</p>""" } ?: ""}
-<p class="quiet">Relayarr brings: ${esc(sources)}.</p>
+<h1>Quick settings</h1>
+<p class="lead">${if (waiting.isEmpty()) esc(did) else ""}Relayarr can change these popular settings in your apps for you. You can change them later on the home page.</p>
+${if (waiting.isNotEmpty()) """$waiting<p class="quiet">The settings of the apps still installing show here once they run.</p>""" else ""}
+${appSettings.section(applied) { openHref(it, https) }}
+<form method="post" action="/quick/done" class="actions"><a class="button" href="/connect">Back</a><button class="primary">Done</button></form>
+</section>"""
+    }
+
+    /** What a redirect back to the home page says happened (`?saved=…`, `?forgot=…`). */
+    private fun RoutingContext.savedNotice(): String {
+        val q = call.request.queryParameters
+        OwnApp.entries.firstOrNull { it.key == q["forgot"] }?.let { return Ui.notice("ok", "Relayarr forgot ${it.title}'s saved password. It asks for it the next time you open ${it.title}.") }
+        return when (q["saved"]) {
+            "apps" -> Ui.notice("ok", "Saved. Relayarr sets up your apps now.")
+            "setup" -> Ui.notice("ok", "Saved. Relayarr sets up its apps with these now.")
+            "retried" -> Ui.notice("ok", "Setting the apps up again. This page shows how it went in a moment.")
+            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and films from here.")
+            "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
+            "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")
+            else -> ""
+        }
+    }
+
+    /** Where downloads come from, under the apps: the provider and indexers of the SABnzbd and Prowlarr Relayarr runs. */
+    private fun downloadsFrom(): String {
+        val s = settings.get()
+        val lines = buildList {
+            if (own.runs(OwnApp.SABNZBD)) {
+                val u = s.usenet ?: runtime().config.usenet?.let { UsenetSettings(it.host, it.port, it.ssl, it.username, it.password, it.connections) }
+                add(u?.let { "Usenet provider ${esc(it.host)} · ${it.connections} connections" } ?: "No Usenet provider yet")
+            }
+            if (own.runs(OwnApp.PROWLARR)) {
+                val refused = runtime().setup.refusalsOf("Prowlarr").mapNotNull { (what, _) -> Regex("the indexer (.+)$").find(what)?.groupValues?.get(1)?.lowercase() }.toSet()
+                val names = (s.indexers ?: runtime().config.indexers.map { IndexerSettings(it.name, it.apiKey, it.url) }).map { i -> esc(i.name) + if (i.name.lowercase() in refused) " (refused)" else "" }
+                add(if (names.isEmpty()) "No indexers yet" else "Indexers: ${names.joinToString(", ")}")
+            }
+        }
+        if (lines.isEmpty()) return ""
+        return """<div class="from"><span class="name">Downloads from</span>${lines.joinToString("") { """<span class="quiet">$it · <a href="/setup">Edit</a></span>""" }}</div>"""
+    }
+
+    /** The apps Relayarr signs in to with a saved password, each with a way to forget it. */
+    private fun savedPasswords(): String = OwnApp.entries.filter { proxy.target(it)?.own == false && proxy.saved(it) }.joinToString("") { app ->
+        """<form method="post" action="/apps/forget-password" class="quiet line"><input type="hidden" name="app" value="${app.key}">Relayarr signs in to ${app.title} with your saved password.<button class="link">Forget it</button></form>"""
+    }
+
+    /**
+     * The home page, after the first run: what needs a look, the apps, Couchdog, Quick settings, and Relayarr's own
+     * settings. [nameProblem] with the [name] given, or [applied] for a Quick setting sent without the page's script.
+     */
+    private suspend fun RoutingContext.home(nameProblem: String? = null, name: String? = null, applied: relayarr.popular.Applied? = null): String = coroutineScope {
+        val s = settings.get()
+        val https = call.request.local.scheme == "https"
+        val checked = OwnApp.entries.associateWith { app ->
+            val c = s.apps[app.key]
+            async { if (c?.mode == AppChoice.MINE && !c.url.isNullOrBlank() && !c.apiKey.isNullOrBlank()) withTimeoutOrNull(CARD_CHECK) { checks.app(app, c.url, c.apiKey) } else null }
+        }.mapValues { it.value.await() }
+        val problems = OwnApp.entries.mapNotNull { stateOf(it, s.apps[it.key], checked[it]).problem }.distinctBy { it.said }
+        val banners = problems.joinToString("") { """<div class="notice warn banner"><span>${esc(it.said)}</span>${it.action}</div>""" }
+        val rows = OwnApp.entries.joinToString("") { appRow(it, s.apps[it.key], checked[it], https) }
+        val release = release()
+        val version = relayarr.ReleaseCheck.thisVersion
+        val updatesHint = buildString {
+            append(release?.let { """Version ${esc(version)} · ${esc(it.version)} is out: <a href="${esc(it.url)}">what's new</a>.""" } ?: "Version ${esc(version)}.")
+            append(if (updatesItself) " Relayarr updates itself, at a time Couchdog chooses." else " Relayarr asks GitHub once a day, and sends nothing about you.")
+        }
+        """
+${savedNotice()}
+${failureNotice()}
+$banners
+<div class="cols">
+<section class="card main" id="apps"><h2>Apps</h2><div>$rows</div>${savedPasswords()}${downloadsFrom()}</section>
+<section class="card side" id="couchdog"><h2>Couchdog</h2>${couchdog()}</section>
+</div>
+<section class="card" id="quick"><h2>Quick settings</h2><p class="lead">Popular settings Relayarr changes in your apps for you.</p>
+${appSettings.section(applied) { openHref(it, https) }}</section>
+<section class="card" id="relayarr"><h2>Relayarr</h2>
+<div class="grid3">
+<form method="post" action="/settings/name" novalidate>${Ui.row("Name", "What Couchdog calls it.", """<input type="text" name="name" value="${esc(name ?: s.name ?: runtime().config.name)}" maxlength="${Settings.NAME_MAX}" aria-label="Name"${if (nameProblem != null) " aria-invalid=\"true\"" else ""}><button>Save</button>""")}${nameProblem?.let { """<p class="tested error">${esc(it)}</p>""" } ?: ""}</form>
+<form method="post" action="/settings/releases" novalidate>${Ui.row("Look for updates", updatesHint, Ui.switch("releaseCheck", releaseCheckOn(), "Look for updates", attrs = "data-autosubmit") + """<noscript><button>Save</button></noscript>""")}</form>
+${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="button" href="/settings/password">Change</a>""")}
+</div>
 </section>"""
     }
 
     /** How long the code lasts, in the page's words; the page's script says the same as it updates ([CONNECT_SCRIPT]). */
-    private fun codeLasts(minutes: Long) = "It changes every 10 minutes: this one's good for $minutes more."
+    private fun codeLasts(minutes: Long) = "New code in $minutes min"
 
     private fun minutesLeft(until: java.time.Instant) = Duration.between(connector.clock.instant(), until).toMinutes().coerceAtLeast(0) + 1
-
-    private suspend fun RoutingContext.settingsPage(
-        nameProblem: String? = null,
-        name: String? = null,
-        passwordProblems: Map<String, String> = emptyMap(),
-        applied: relayarr.popular.Applied? = null,
-    ): String {
-        val s = settings.get()
-        val saved = call.request.queryParameters["saved"]
-        return """
-<h1>Settings</h1>
-${failureNotice()}
-${when (saved) { "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks."); "password" -> Ui.notice("ok", "Password changed. Everyone else signed in was signed out."); "releases" -> Ui.notice("ok", "Saved."); else -> "" }}
-${releaseNotice()}
-<form method="post" action="/settings/name" class="card" novalidate>
-<h2>Instance name</h2>
-<p class="quiet">Couchdog shows this name, so a household with two Relayarrs can tell them apart.</p>
-${nameProblem?.let { Ui.notice("error", it) } ?: ""}
-${Ui.field("Name", "name", name ?: s.name ?: runtime().config.name, hint = "At most ${Settings.NAME_MAX} characters.", attrs = "maxlength=\"${Settings.NAME_MAX}\"")}
-<div class="actions"><button class="primary">Save</button></div>
-</form>
-<form method="post" action="/settings/releases" class="card" novalidate>
-<h2>New releases</h2>
-<p class="quiet">Once a day, Relayarr asks GitHub whether there's a newer Relayarr than this one (${esc(relayarr.ReleaseCheck.thisVersion)}). It sends nothing about you or your household${if (updatesItself) "." else ", and never installs anything itself."}</p>
-${if (updatesItself) """<p class="quiet">Relayarr updates itself. Once Couchdog is paired, Couchdog chooses when (at night, one program at a time, or when you tap Update now there); until then, Relayarr updates at night by itself while this is on. A new version that doesn't start well is undone.</p>""" else ""}
-<label class="check"><input type="checkbox" name="releaseCheck"${if (releaseCheckOn()) " checked" else ""}> Look for new releases</label>
-<div class="actions"><button class="primary">Save</button></div>
-</form>
-<form method="post" action="/settings/password" class="card" novalidate>
-<h2>Password</h2>
-<p class="quiet">Signed in as <b>${esc(s.account?.username)}</b>. A new password signs out everyone else.</p>
-${Ui.field("Current password", "current", type = "password", attrs = "autocomplete=\"current-password\" required", error = passwordProblems["current"])}
-${Ui.field("New password", "password", type = "password", attrs = "autocomplete=\"new-password\" required", error = passwordProblems["password"])}
-${Ui.field("Confirm new password", "confirm", type = "password", attrs = "autocomplete=\"new-password\" required", error = passwordProblems["confirm"])}
-<div class="actions"><button class="primary">Change password</button></div>
-</form>
-${appSettings.section(applied)}"""
-    }
 
     // -- Answers -----------------------------------------------------------------------------------------------------
 
@@ -964,19 +1122,23 @@ ${appSettings.section(applied)}"""
         const val COOKIE = "relayarr_session"
 
         /**
-         * Where the pairing code is (spec §5), as the handshake says: the Connect tab, behind the sign-in (signed out, a
+         * Where the pairing code is (spec §5), as the handshake says: the Couchdog step, or the home page after it, behind the sign-in (signed out, a
          * browser is sent to it, a script gets a 401), on the same port and scheme as the protocol.
          */
-        val PAIRING_PAGE = relayarr.protocol.PairingPage("/connect", "Sign in to Relayarr's page; the code is on its Connect tab, under Pairing code.")
+        val PAIRING_PAGE = relayarr.protocol.PairingPage("/connect", "Sign in to Relayarr's page; the code is on its home page, under Couchdog.")
         private const val TRIES = 5
         private const val CODE_TRIES = 10
         private const val HALF = 3
         private const val MB = 1024L * 1024
         private const val MAX_CONNECTIONS = 100
 
-        /** The apps with quality profiles, whose cards choose one for what Relayarr adds. */
-        private val PROFILED = setOf(OwnApp.SONARR, OwnApp.RADARR)
         private val CARD_CHECK = 3.seconds
+        private val CONTINUE_CHECK = 10.seconds
+        private const val TOO_MANY_CODES = "Too many wrong codes. Wait a while, then try again."
+        private const val WRONG_CODE = "That isn't the setup code. Check it in the installer's last lines or Relayarr's log."
+
+        /** What each app does for Relayarr, beside its name. */
+        private val ROLE = mapOf(OwnApp.SONARR to "shows", OwnApp.RADARR to "films", OwnApp.PROWLARR to "searches indexers", OwnApp.SABNZBD to "downloads")
         const val PROVIDERS = "https://www.reddit.com/r/usenet/wiki/providers"
         const val INDEXERS = "https://www.reddit.com/r/usenet/wiki/indexers"
         private val COMMON_INDEXERS = listOf("Generic Newznab")
@@ -999,36 +1161,60 @@ async function test(box, url, data) {
 const v = (box, name) => (box.querySelector('[name="' + name + '"]') || {}).value || '';"""
 
         private const val APPS_SCRIPT = TEST_SCRIPT + """
-if (location.search.includes('saved=1')) document.getElementById('saved').textContent = 'Saved.';
-if (location.search.includes('retried=1')) document.getElementById('saved').textContent = 'Setting the apps up again: this page shows how it went in a moment.';
 document.addEventListener('change', e => {
   if (!e.target.matches('input[type=radio]')) return;
-  const card = e.target.closest('.app');
-  card.querySelectorAll('[data-when]').forEach(el => el.hidden = el.dataset.when !== e.target.value);
+  const item = e.target.closest('[data-app]');
+  item.querySelectorAll('[data-when]').forEach(el => el.hidden = el.dataset.when !== e.target.value);
 });
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-test="app"]'), a = e.target.closest('[data-action]');
-  if (t) { const card = t.closest('.app'), k = card.dataset.app; test(card, '/apps/test', { app: k, url: v(card, k + '.url'), apiKey: v(card, k + '.apiKey') }); }
-  if (a) { const card = a.closest('.app');
-    if (a.dataset.action === 'mine') { const r = card.querySelector('input[value=mine]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
-    if (a.dataset.action === 'details') { const d = card.querySelector('details'); if (d) { d.open = true; d.scrollIntoView({ block: 'center' }); } }
-    if (a.dataset.action === 'key' || a.dataset.action === 'url') { const f = card.querySelector('[name="' + card.dataset.app + '.' + (a.dataset.action === 'key' ? 'apiKey' : 'url') + '"]'); f.focus(); f.select(); } }
-});
+  const t = e.target.closest('[data-test="app"]'); if (!t) return;
+  const item = t.closest('[data-app]'), k = item.dataset.app;
+  test(item, '/apps/test', { app: k, url: v(item, k + '.url'), apiKey: v(item, k + '.apiKey') });
+});"""
+
+        /** Follows the downloads of the apps Relayarr installs; a page marked `data-follow` loads again once they're done. */
+        private const val FOLLOW_SCRIPT = """
 async function follow() {
   try {
     const all = await (await fetch('/apps/status', { headers: { Accept: 'application/json' } })).json();
     let busy = false;
     for (const [k, s] of Object.entries(all)) {
-      const card = document.querySelector('.app[data-app="' + k + '"]'); if (!card) continue;
-      card.querySelector('[data-status]').textContent = s.said;
-      const bar = card.querySelector('[data-progress]'); if (bar && s.percent != null) bar.value = s.percent;
-      if (bar && (s.state === 'running' || s.state === 'starting')) bar.remove();
+      const row = document.querySelector('[data-app="' + k + '"]'); if (!row) continue;
+      const said = row.querySelector('[data-status]'); if (said) said.textContent = row.closest('.installing') ? (s.percent != null ? s.percent + '%' : s.state === 'running' ? 'Ready' : 'Installing') : s.said;
+      const bar = row.querySelector('[data-progress]'); if (bar && s.percent != null) bar.value = s.percent;
+      if (bar && s.state === 'running') bar.value = 100;
       if (['downloading', 'installing', 'starting'].includes(s.state)) busy = true;
     }
-    if (busy) setTimeout(follow, 2000);
+    if (busy) setTimeout(follow, 2000); else if (document.querySelector('[data-follow]')) location.reload();
   } catch (_) { setTimeout(follow, 5000); }
 }
 if (document.querySelector('[data-progress]')) follow();"""
+
+        /** A Quick setting applies itself as soon as it's changed, and says how it went under its row. */
+        private const val SETTING_SCRIPT = """
+async function apply(f) {
+  const out = f.querySelector('[data-said]'); out.className = 'said tested'; out.textContent = 'Saving…';
+  try {
+    const r = await fetch(f.action, { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(new FormData(f)) });
+    const j = await r.json(); out.className = 'said tested ' + (j.ok ? 'ok' : 'error'); out.textContent = j.said;
+  } catch (_) { out.className = 'said tested error'; out.textContent = 'Relayarr didn\'t answer. Try again.'; }
+}
+document.addEventListener('change', e => { const f = e.target.closest('form.setting'); if (f) apply(f); });
+document.addEventListener('submit', e => { if (e.target.matches('form.setting')) { e.preventDefault(); apply(e.target); } });
+document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });"""
+
+        /** Keeps the pairing code current, and loads the page again once Couchdog connects or disconnects. */
+        private const val CONNECT_SCRIPT = COPY_SCRIPT + """
+setInterval(async () => { try {
+  const j = await (await fetch('/connect/code', { headers: { Accept: 'application/json' } })).json();
+  const code = document.querySelector('[data-code]');
+  if (j.paired === !!code) return location.reload();
+  if (code) { code.textContent = j.code; document.querySelector('[data-minutes]').textContent = 'New code in ' + j.minutes + ' min'; }
+} catch (_) {} }, 5000);"""
+
+        private const val CONNECT_STEP_SCRIPT = CONNECT_SCRIPT + FOLLOW_SCRIPT
+        private const val QUICK_SCRIPT = SETTING_SCRIPT + FOLLOW_SCRIPT
+        private const val HOME_SCRIPT = CONNECT_SCRIPT + SETTING_SCRIPT + FOLLOW_SCRIPT
 
         private const val SETUP_SCRIPT = TEST_SCRIPT + """
 // Sent here to fix something ("?fix=indexer:NZBgeek", "?fix=usenet"): its field, focused.
@@ -1036,7 +1222,6 @@ if (document.querySelector('[data-progress]')) follow();"""
   const field = fix === 'usenet' ? document.querySelector('[name="usenet.password"]')
     : (document.querySelector('[data-indexer][data-name="' + CSS.escape(fix.slice('indexer:'.length).toLowerCase()) + '"]') || document).querySelector('[name="indexer.apiKey"]');
   if (field) { field.scrollIntoView({ block: 'center' }); field.focus(); } })();
-if (location.search.includes('saved=1')) { const m = document.createElement('p'); m.className = 'notice ok'; m.textContent = 'Saved. Relayarr sets its apps up with these now.'; document.querySelector('h1').after(m); }
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-test]'), add = e.target.closest('[data-add-indexer]'), rm = e.target.closest('[data-remove]'), cp = e.target.closest('[data-copy-from]');
   if (t && t.dataset.test === 'usenet') { const b = t.closest('#usenet');
@@ -1057,9 +1242,5 @@ document.addEventListener('click', async e => {
         row.querySelector('[name="indexer.name"]').value = i.name; row.querySelector('[name="indexer.url"]').value = i.url || ''; list.append(row); } }
   }
 });"""
-
-        private const val CONNECT_SCRIPT = COPY_SCRIPT + """
-setInterval(async () => { try { const j = await (await fetch('/connect/code', { headers: { Accept: 'application/json' } })).json();
-  document.querySelector('[data-code]').textContent = j.code; document.querySelector('[data-minutes]').textContent = "It changes every 10 minutes: this one's good for " + j.minutes + " more."; } catch (_) {} }, 15000);"""
     }
 }

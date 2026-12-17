@@ -271,7 +271,7 @@ class AppProxyTest {
         assertEquals("$pageAt/app-sign-in/sonarr", asked)
         val form = get(asked!!).bodyAsText()
         assertTrue("Sign in to Sonarr" in form && "name=\"save\"" in form)
-        assertTrue("If you change Sonarr's password, the saved one stops working: Relayarr asks again here, and you enter the new one." in form)
+        assertTrue("Saved, Relayarr signs in to Sonarr by itself from now on, and never shows the password again." in form, form)
 
         val wrong = post("/app-sign-in/sonarr", "username" to "them", "password" to "nope")
         assertEquals(HttpStatusCode.Unauthorized, wrong.status)
@@ -297,9 +297,9 @@ class AppProxyTest {
         post("/app-sign-in/sonarr", "username" to "them", "password" to "their password", "save" to "on")
         assertEquals("their password", logins.get("sonarr", sonarr.origin)?.password)
         assertNull(logins.get("sonarr", "http://elsewhere:8989"), "kept only for that address")
-        val apps = get("$pageAt/apps").bodyAsText()
+        val apps = get("$pageAt/").bodyAsText()
         val card = apps.substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
-        assertTrue("""href="/open/sonarr"""" in card && "Relayarr signs in with your saved password." in card, card)
+        assertTrue("""href="/open/sonarr"""" in card && "Relayarr signs in to Sonarr with your saved password." in card, card)
         assertTrue("their password" !in apps, "never shown again")
 
         signIn()
@@ -315,9 +315,9 @@ class AppProxyTest {
 
         post("/app-sign-in/sonarr", "username" to "them", "password" to "a new one", "save" to "on")
         assertNotNull(logins.get("sonarr", sonarr.origin))
-        assertEquals("/apps?forgot=sonarr", post("/apps/forget-password", "app" to "sonarr").headers["Location"])
+        assertEquals("/?forgot=sonarr", post("/apps/forget-password", "app" to "sonarr").headers["Location"])
         assertNull(logins.get("sonarr", sonarr.origin))
-        assertTrue("Relayarr forgot Sonarr&#39;s saved password." in get("$pageAt/apps?forgot=sonarr").bodyAsText())
+        assertTrue("Relayarr forgot Sonarr&#39;s saved password." in get("$pageAt/?forgot=sonarr").bodyAsText())
         assertEquals("$pageAt/app-sign-in/sonarr", get("$sonarrAt/", open()).headers["Location"], "forgotten for this session too")
     }
 
@@ -390,8 +390,8 @@ class AppProxyTest {
     @Test
     fun `with no ports for the apps, there's nothing to open`() = relayarr(FakeSonarr(), appsPort = "off") {
         signIn()
-        assertFalse("/open/sonarr" in get("$pageAt/apps").bodyAsText())
-        assertEquals("/apps", get("$pageAt/open/sonarr").headers["Location"])
+        assertFalse("/open/sonarr" in get("$pageAt/").bodyAsText())
+        assertEquals("/", get("$pageAt/open/sonarr").headers["Location"])
     }
 
     @Test
@@ -492,9 +492,9 @@ class AppProxyTest {
         assertEquals(HttpStatusCode.Forbidden, fetch("cross-site", "no-cors"))
         assertEquals(HttpStatusCode.OK, fetch("same-origin", "cors"))
         assertEquals(HttpStatusCode.OK, fetch("same-site", "navigate"), "a link from Relayarr's page")
-        // Relayarr's Open fetched from elsewhere hands out nothing: it goes to Your apps.
+        // Relayarr's Open fetched from elsewhere hands out nothing: it goes to the home page.
         val opened = client.get("$pageAt/open/sonarr") { header("Cookie", "${Admin.COOKIE}=$cookie"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "no-cors") }
-        assertEquals("/apps", opened.headers["Location"])
+        assertEquals("/", opened.headers["Location"])
         // Nor framed from there: a frame's load is a navigation, but not a page's.
         suspend fun framed(dest: String) = client.get("$sonarrAt/") {
             header("Cookie", "${AppProxy.cookieOf(OwnApp.SONARR)}=$app"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "navigate"); header("Sec-Fetch-Dest", dest)
@@ -539,10 +539,10 @@ class AppProxyTest {
     @Test
     fun `with the apps' HTTPS ports off, a page reached over HTTPS says so rather than open them over plain HTTP`() = relayarr(FakeSonarr(), https = true, appsHttpsPort = "off") {
         signIn()
-        assertEquals("/apps", get("https://127.0.0.1:${page + 5}/open/sonarr").headers["Location"])
-        val card = get("https://127.0.0.1:${page + 5}/apps").bodyAsText().substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
+        assertEquals("/", get("https://127.0.0.1:${page + 5}/open/sonarr").headers["Location"])
+        val card = get("https://127.0.0.1:${page + 5}/").bodyAsText().substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
         assertTrue("Over HTTPS, Relayarr opens Sonarr only over HTTPS" in card && "/open/sonarr" !in card, card)
-        assertTrue("/open/sonarr" in get("$pageAt/apps").bodyAsText(), "over plain HTTP, its plain port")
+        assertTrue("/open/sonarr" in get("$pageAt/").bodyAsText(), "over plain HTTP, its plain port")
     }
 
     @Test

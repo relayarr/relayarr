@@ -354,24 +354,33 @@ class PopularSettingsTest {
     private fun String.setting(key: String) = substringAfter("data-setting=\"$key\"", "").substringBefore("</form>")
 
     @Test
-    fun `the Settings tab shows each app's settings as they are now, and Apply changes one and shows it read again`() =
+    fun `Quick settings show each app's settings as they are now, and each applies at once and says how it went`() =
         withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
-            val page = get("/settings").bodyAsText()
-            assertTrue("Your apps' settings" in page)
-            assertTrue("Now: <span data-now>Off · no custom format for it yet</span>" in page.setting("sonarr.language"), page.setting("sonarr.language"))
-            assertTrue("<b>HD-1080p</b> (Automatic)" in page.setting("sonarr.profile"), "Automatic, as the profile most of its shows use")
-            assertTrue("No limit" in page.setting("sabnzbd.speed"))
-            assertTrue("Off" in page.setting("sabnzbd.removefailed"))
-            assertTrue("radarr." !in page, "only the apps Relayarr uses")
+            val page = get("/").bodyAsText()
+            assertTrue("Popular settings Relayarr changes in your apps for you." in page)
+            assertTrue("Shows <span>· your Sonarr</span>" in page, page.substringAfter("id=\"quick\"").take(1500))
+            assertTrue("aria-label=\"Only the original language, shows\">" in page.setting("sonarr.language"), page.setting("sonarr.language"))
+            assertTrue("""<option value="" selected>Automatic (HD-1080p)</option>""" in page.setting("sonarr.profile"), "Automatic, as the profile most of its shows use")
+            assertTrue("placeholder=\"None\"" in page.setting("sabnzbd.speed") && "value=\"\"" in page.setting("sabnzbd.speed"), "no limit")
+            assertTrue("aria-label=\"Clear failed downloads\">" in page.setting("sabnzbd.removefailed"), "off")
+            assertTrue("radarr." !in page && "Films" !in page.substringAfter("id=\"quick\""), "only the apps Relayarr uses")
+            assertTrue("<noscript><button>Save</button></noscript>" in page.setting("sonarr.language"), "a Save button without the page's script")
 
-            val applied = post("/settings/app/sonarr/language", "choice" to "on")
+            // From the page's script: a sentence.
+            val applied = client.submitForm("/settings/app/sonarr/language", parameters { append("on", "on") }) {
+                header("Cookie", "${Admin.COOKIE}=$cookie"); header("Accept", "application/json")
+            }
             assertEquals(HttpStatusCode.OK, applied.status)
-            val after = applied.bodyAsText()
-            assertTrue("Done: Add the custom format" in after, after.substringAfter("sonarr-settings").take(800))
-            assertTrue("Now: <span data-now>On · the custom format &quot;Not original language&quot;, scored -10000 in <span class=\"nowrap\">&quot;HD-1080p&quot;</span></span>" in after.setting("sonarr.language"))
+            assertTrue(applied.bodyAsText().startsWith("""{"ok":true,"said":"Done: Add the custom format"""), applied.bodyAsText())
+            assertTrue("aria-label=\"Only the original language, shows\" checked" in get("/").bodyAsText().setting("sonarr.language"), "read again: on")
+            // Without it: the page again, how it went under the setting.
+            val after = post("/settings/app/sonarr/language").bodyAsText()
+            assertTrue("<p class=\"said tested ok\" data-said>Done: " in after.setting("sonarr.language"), after.setting("sonarr.language"))
+            assertTrue("aria-label=\"Only the original language, shows\" checked" !in after.setting("sonarr.language"), "a form sent without the switch turns it off")
 
             post("/settings/app/sabnzbd/speed", "limit" to "4", "scheduled" to "on", "fullFrom" to "1", "fullUntil" to "7")
-            assertTrue("4 MB/s, full speed from 01:00 until 07:00" in get("/settings").bodyAsText().setting("sabnzbd.speed"))
+            val speed = get("/").bodyAsText().setting("sabnzbd.speed")
+            assertTrue("value=\"4\"" in speed && "aria-label=\"Full speed at night\" checked" in speed, speed)
         }
 
     @Test
@@ -379,8 +388,9 @@ class PopularSettingsTest {
         val arr = FakeArr()
         val sab = FakeSab()
         withPage(SetupMode.PLAN, arr, sab) {
-            val page = get("/settings").bodyAsText()
+            val page = get("/").bodyAsText()
             assertTrue("Relayarr only plans changes to your Sonarr (<code>RELAYARR_SETUP=plan</code>)" in page)
+            assertTrue("disabled" in page.setting("sonarr.language"))
             val planned = post("/settings/app/sonarr/language", "choice" to "on").bodyAsText()
             assertTrue("Plan only, so nothing was changed. Applying would add the custom format &quot;Not original language&quot;" in planned, planned.substringAfter("sonarr-settings").take(800))
             post("/settings/app/sabnzbd/speed", "limit" to "4")
@@ -401,18 +411,19 @@ class PopularSettingsTest {
     }
 
     @Test
-    fun `a score of the household's own is shown as theirs, kept by an untouched Apply, and changed only by an explicit On or Off`() {
+    fun `a rule the household made itself is named in its own app, and left as it is by a switch sent anyway`() {
         val arr = FakeArr(listOf(format(3, "No HEVC here", "ReleaseTitleSpecification", false, JsonPrimitive("\\b(x265|HEVC)\\b"))))
         arr.profiles[4] = JsonObject(arr.profiles.getValue(4) + ("formatItems" to buildJsonArray { add(buildJsonObject { put("format", 3); put("name", "No HEVC here"); put("score", -10000) }) }))
         withPage(SetupMode.ADOPT, arr, FakeSab()) {
-            val row = get("/settings").bodyAsText().setting("sonarr.x265")
-            assertTrue("Now: <span data-now>Your own score (-10000)" in row, row)
-            assertTrue("""value="keep" checked> Keep your own score (-10000)""" in row, row)
-            val kept = post("/settings/app/sonarr/x265", "choice" to "keep").bodyAsText()
-            assertTrue("Your own score stays as it is, so nothing was changed. Pick On or Off to change it." in kept, kept.substringAfter("sonarr-settings").take(600))
-            assertTrue(arr.changes.isEmpty(), "never reset by an Apply that picked nothing: ${arr.changes}")
-            assertTrue("Nothing was changed: pick On or Off first." in post("/settings/app/sonarr/x265").bodyAsText())
-            assertTrue(arr.changes.isEmpty(), "nor by one with no choice at all")
+            val page = get("/").bodyAsText()
+            assertEquals("", page.setting("sonarr.x265"), "no switch for it")
+            assertTrue("Your Sonarr has its own rule for this." in page.substringAfter("Prefer smaller files"), page.substringAfter("id=\"quick\"").take(2500))
+            val kept = client.submitForm("/settings/app/sonarr/x265", parameters { append("on", "on") }) {
+                header("Cookie", "${Admin.COOKIE}=$cookie"); header("Accept", "application/json")
+            }.bodyAsText()
+            assertEquals("""{"ok":true,"said":"Your Sonarr has its own rule for this, so nothing was changed. Change it in Sonarr."}""", kept)
+            assertTrue(arr.changes.isEmpty(), "never reset by a switch sent anyway: ${arr.changes}")
+            // An explicit choice still changes it.
             post("/settings/app/sonarr/x265", "choice" to "off")
             assertEquals(0, arr.score(4, "No HEVC here"), "Off, picked: 0")
             post("/settings/app/sonarr/x265", "choice" to "on")
@@ -421,15 +432,16 @@ class PopularSettingsTest {
     }
 
     @Test
-    fun `a speed schedule of the household's own is described, and kept by an Apply that doesn't ask to replace it`() {
+    fun `a speed schedule of the household's own is named in SABnzbd, and kept by a limit sent anyway`() {
         val sab = FakeSab(listOf("1 30 2 1234567 pause", "1 0 9 12345 speedlimit 50%", "0 0 18 67 speedlimit 2M"))
         withPage(SetupMode.ADOPT, FakeArr(), sab) {
-            val row = get("/settings").bodyAsText().setting("sabnzbd.speed")
-            assertTrue("Your own speed schedule: 50% from 09:00, Mon–Fri; 2 MB/s from 18:00, Sat–Sun (turned off)" in row, row)
-            assertTrue("name=\"replace\"" in row)
-            val kept = post("/settings/app/sabnzbd/speed", "limit" to "5").bodyAsText()
-            assertTrue("Your own speed schedule is kept, so nothing was changed. Tick Replace to use this limit instead." in kept)
-            assertTrue(row.indexOf("Your speed schedule stays unless you tick Replace.") < row.indexOf("Leave it blank for no limit."), "Replace said first")
+            val page = get("/").bodyAsText()
+            assertEquals("", page.setting("sabnzbd.speed"), "no speed controls")
+            assertTrue("Your SABnzbd has its own speed schedule." in page)
+            val kept = client.submitForm("/settings/app/sabnzbd/speed", parameters { append("limit", "5") }) {
+                header("Cookie", "${Admin.COOKIE}=$cookie"); header("Accept", "application/json")
+            }.bodyAsText()
+            assertTrue("Your SABnzbd has its own speed schedule, so nothing was changed. Change it in SABnzbd." in kept)
             assertEquals(listOf("1 30 2 1234567 pause", "1 0 9 12345 speedlimit 50%", "0 0 18 67 speedlimit 2M"), sab.lines, "untouched")
             post("/settings/app/sabnzbd/speed", "limit" to "3", "replace" to "on")
             assertEquals(listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 3M"), sab.lines)
@@ -450,17 +462,14 @@ class PopularSettingsTest {
 
     @Test
     fun `with RELAYARR_SETUP=own the household's Sonarr has Relayarr's profile, as titles do, and no picker`() = withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE) }, FakeSab()) {
-        val page = get("/settings").bodyAsText()
-        val row = page.setting("sonarr.profile")
-        assertTrue("<b>Relayarr HD-1080p</b>" in row && "<select" !in row, row)
-        assertTrue("in <span class=\"nowrap\">&quot;Relayarr HD-1080p&quot;</span>" in page.setting("sonarr.language"))
+        val box = get("/").bodyAsText().substringAfter("id=\"sonarr-settings\"").substringBefore("</div></div></div>")
+        assertTrue("Relayarr HD-1080p" in box && "name=\"profile\"" !in box, box)
     }
 
     @Test
-    fun `the page after choosing a profile shows the new one at once, the formats read in it`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
+    fun `the page after choosing a profile shows the new one at once`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
         val after = post("/settings/app/sonarr/profile", "profile" to "Any").bodyAsText()
-        assertTrue("Now: <span data-now><b>Any</b></span>" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))
-        assertTrue("in <span class=\"nowrap\">&quot;Any&quot;</span>" in after.setting("sonarr.language"))
+        assertTrue("""<option value="Any" selected>Any</option>""" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))
     }
 
     @Test

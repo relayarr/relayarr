@@ -112,6 +112,10 @@ class Pairings(
             // Used or run out while the apps were asked.
             freshen()
             if (request.code != code.value) throw Refusal.wrongCode()
+            // One Couchdog at a time: another is disconnected on Relayarr's page first. The same one pairs again.
+            if (state.pairings.any { it.couchdog != request.couchdog.instance }) {
+                throw Refusal.cannot("This Relayarr is already connected to another Couchdog. Disconnect that one on Relayarr's page first.")
+            }
             commit(request, paired, sendTo)
         }
     }
@@ -218,6 +222,20 @@ class Pairings(
         state = state.copy(pairings = state.pairings - pairing, unpaired = remember(state.unpaired, ended(pairing)))
         store.save(state)
         log.info("Unpaired from Couchdog {} at {}", pairing.couchdog, pairing.address)
+        onChange(state.pairings)
+        true
+    }
+
+    /**
+     * Disconnect, on Relayarr's page: forgets every pairing as [unpair] does, so Couchdog's next call is refused and it
+     * shows the source as gone. False when there was none.
+     */
+    suspend fun disconnect(): Boolean = lock.withLock {
+        if (state.pairings.isEmpty()) return@withLock false
+        val ended = state.pairings
+        state = state.copy(pairings = emptyList(), unpaired = remember(state.unpaired, ended.flatMap(::ended)))
+        store.save(state)
+        ended.forEach { log.info("Disconnected from Couchdog {} at {} on Relayarr's page", it.couchdog, it.address) }
         onChange(state.pairings)
         true
     }
