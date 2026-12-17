@@ -136,6 +136,12 @@ class WindowsTest {
         Files.createDirectories(program.parent)
         Files.copy(original, program)
         program.toFile().setExecutable(true)
+        // macOS kills a copy of one of its own programs run from another folder (its signature no longer holds), so
+        // the copy is signed again, ad hoc.
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            val sign = ProcessBuilder("codesign", "--force", "--sign", "-", program.toString()).inheritIO().start()
+            assertEquals(0, sign.waitFor(), "codesign of $program")
+        }
         return ProcessBuilder(listOf(program.toString()) + if (windows) listOf("-n", "60", "127.0.0.1") else listOf("60")).start()
     }
 
