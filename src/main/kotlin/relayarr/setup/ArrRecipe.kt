@@ -27,7 +27,7 @@ data class SabTarget(val host: String, val port: Int, val useSsl: Boolean, val a
  * Sonarr's or Radarr's recipe:
  * - its root folder, [folder];
  * - hardlinks on, and the recycle bin in [recycle], kept 7 days;
- * - owning, Relayarr's own two profiles ([PROFILES]): "Relayarr HD-1080p", the best copy there is, 1080p first, else
+ * - in its own, Relayarr's two profiles ([PROFILES]): "Relayarr HD-1080p", the best copy there is, 1080p first, else
  *   720p, else DVD or SD (never cinema copies, disc images, remuxes or 4K), upgrading until WEB 1080p (not Blu-ray,
  *   which would fetch every web 1080p film again); and "Relayarr 4K", the same with 2160p first, upgrading until WEB
  *   2160p. In both, "only the original language" and "prefer smaller files (x265)" on ([ArrSettings]); and with
@@ -40,8 +40,7 @@ data class SabTarget(val host: String, val port: Int, val useSsl: Boolean, val a
  * they're put back by a repair; the rest are preferences, left as the household changes them. In the household's own,
  * only what Relayarr needs is added, when they ask ([Step.need]), each named Relayarr's, beside theirs (a download
  * client and a root folder only where there's none at all); nothing of theirs is edited, and no profile is added: titles
- * get the household's own ([relayarr.arr.AddProfile]), and Relayarr's profile, where an older Relayarr added one, is
- * removed once no title uses it. A key it sets, which the app then masks, is set again when it changed ([secrets]).
+ * get the household's own ([relayarr.arr.AddProfile]). A key it sets, which the app then masks, is set again when it changed ([secrets]).
  */
 class ArrRecipe(
     private val client: ApiClient,
@@ -54,7 +53,7 @@ class ArrRecipe(
     private val avoidOpus: Boolean = false,
     private val secrets: Secrets = Secrets(),
     private val hook: HookTarget? = null,
-    /** Which of the household's profiles what Relayarr adds gets: worked out here, adopting, so adds needn't read the library. */
+    /** Which of the household's profiles what Relayarr adds gets: worked out here, in the household's own, so adds needn't read the library. */
     private val addProfile: relayarr.arr.AddProfile? = null,
 ) : Recipe {
     override val app: String get() = client.name
@@ -90,7 +89,7 @@ class ArrRecipe(
 
     /**
      * The "Relayarr" connection: the app's webhook to Relayarr, on everything that changes a download or the library
-     * (spec §7's events). Relayarr's own, so it's kept as it should be when adopting too, beside the household's.
+     * (spec §7's events). Relayarr's own, so it's kept as it should be in the household's own too, beside the household's.
      */
     private suspend fun webhook(): List<Step> {
         val hook = hook ?: return emptyList()
@@ -137,7 +136,7 @@ class ArrRecipe(
     private fun withEvents(notification: JsonObject): JsonObject =
         JsonObject(notification + HOOK_EVENTS.filter { notification["supports" + it.replaceFirstChar(Char::uppercase)].bool() == true }.associateWith { JsonPrimitive(true) })
 
-    /** Its root folder: owning, always; adopting, only where it has none at all. */
+    /** Its root folder: in its own, always; in the household's, only where it has none at all. */
     private suspend fun rootFolder(): Step? {
         val roots = client.get("/api/v3/rootfolder").arr()
         if (roots.any { it["path"].str()?.trimEnd('/') == folder.trimEnd('/') }) return null
@@ -181,7 +180,7 @@ class ArrRecipe(
     }
 
     /**
-     * Owning, Relayarr's own profiles as the recipe has them; Opus's format and score in them as [avoidOpus] says; and
+     * In its own, Relayarr's profiles as the recipe has them; Opus's format and score in them as [avoidOpus] says; and
      * the two popular settings on in both, once the profiles are there.
      */
     private suspend fun ownFormatAndProfile(): List<Step> = buildList {
@@ -262,7 +261,7 @@ class ArrRecipe(
         put("score", score)
     }
 
-    /** SABnzbd as its download client: owning, any SABnzbd it has is kept pointing at it; adopting, added only where there's none at all. */
+    /** SABnzbd as its download client: in its own, any SABnzbd it has is kept pointing at it; in the household's, added only where there's none at all. */
     private suspend fun downloadClient(): Step? {
         val sab = sab ?: return null
         val clients = client.get("/api/v3/downloadclient").arr()

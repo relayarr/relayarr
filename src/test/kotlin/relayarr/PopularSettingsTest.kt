@@ -400,6 +400,13 @@ class PopularSettingsTest {
             assertTrue("disabled" in after.setting("sabnzbd.removefailed"), "each app allowed on its own")
             post("/settings/app/sonarr/language", "on" to "on")
             assertTrue(arr.changes.isNotEmpty(), "allowed, a switch changes their Sonarr")
+
+            // Their Sonarr at another address is another app: asked again.
+            post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "sonarr.apiKey" to "k", "radarr.mode" to "none", "prowlarr.mode" to "none", "sabnzbd.mode" to "mine", "sabnzbd.url" to "http://sab:8080", "sabnzbd.apiKey" to "sab-key")
+            assertEquals(setOf("sonarr"), settings.get().allowed, "the same Sonarr stays allowed")
+            post("/apps", "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr2:8989", "sonarr.apiKey" to "k", "radarr.mode" to "none", "prowlarr.mode" to "none", "sabnzbd.mode" to "mine", "sabnzbd.url" to "http://sab:8080", "sabnzbd.apiKey" to "sab-key")
+            assertEquals("http://sonarr2:8989", settings.get().apps["sonarr"]?.url)
+            assertTrue(settings.get().allowed.isEmpty(), "another Sonarr is locked again")
         }
     }
 

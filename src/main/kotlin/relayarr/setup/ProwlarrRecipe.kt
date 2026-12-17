@@ -14,7 +14,11 @@ import relayarr.arr.str
  * An app Prowlarr pushes indexers to: its kind (`Sonarr`, `Radarr`), where Prowlarr reaches it, and its key; and,
  * when it differs from the recipe's, where that app reaches Prowlarr ([prowlarrUrl]).
  */
-data class PushedTo(val implementation: String, val url: String, val apiKey: String, val prowlarrUrl: String? = null)
+/**
+ * An app Prowlarr pushes indexers to: [theirs] when it's the household's own, so Prowlarr's connection to it, which
+ * writes indexers in it, is made only when they ask ([Step.theirs]).
+ */
+data class PushedTo(val implementation: String, val url: String, val apiKey: String, val prowlarrUrl: String? = null, val theirs: Boolean = false)
 
 /**
  * The household's indexer, entered once in Prowlarr: [name] as Prowlarr's own list has it ("NZBgeek", or "Generic
@@ -26,8 +30,8 @@ data class Indexer(val name: String, val apiKey: String, val url: String? = null
  * Prowlarr's recipe: Sonarr and Radarr as its applications ([apps]), so the indexers entered once in it are pushed to
  * both (fully synced), and the household's [indexers]. Prowlarr reaches itself at [prowlarrUrl] as the apps see it.
  * An application is matched by what it is (Sonarr, Radarr), never its address: there's never a second Sonarr pushed
- * to fully. Adopting, one is added, as Relayarr's, only where Prowlarr has none of that kind; owning, Relayarr sets
- * its own up pointing where it should, and puts it back only by a repair ([Setup.repair]), as the indexers: each is
+ * to fully. In the household's Prowlarr, one is added, as Relayarr's, only where it has none of that kind; in its own,
+ * Relayarr sets it up pointing where it should, and puts it back only by a repair ([Setup.repair]), as the indexers: each is
  * what Relayarr needs to work. Keys the app masks are set again when they changed ([secrets]).
  */
 class ProwlarrRecipe(
@@ -61,7 +65,7 @@ class ProwlarrRecipe(
             val kind = existing.filter { it["implementation"].str() == target.implementation }
             val ours = kind.firstOrNull { it["name"].str() == "Relayarr ${target.implementation}" } ?: kind.firstOrNull().takeIf { owns }
             if (kind.isEmpty()) {
-                add(Step("add ${target.implementation} at ${target.url}, to push indexers to", keys = setOf(appKey(target)), need = "its connection to ${target.implementation}") {
+                add(Step("add ${target.implementation} at ${target.url}, to push indexers to", keys = setOf(appKey(target)), need = "its connection to ${target.implementation}", theirs = target.theirs) {
                     val schema = client.get("/api/v1/applications/schema").arr().first { it["implementation"].str() == target.implementation }.jsonObject
                     val made = JsonObject(schema.withFields(want) + ("name" to JsonPrimitive("Relayarr ${target.implementation}")) + ("syncLevel" to JsonPrimitive(FULL_SYNC)))
                     client.post("/api/v1/applications", made, "forceSave" to true)
@@ -71,7 +75,7 @@ class ProwlarrRecipe(
                 val differing = fieldsDiffering(ours, want, secrets, secretKey)
                 val syncs = ours["syncLevel"].str() == FULL_SYNC
                 if (differing.isNotEmpty() || !syncs) {
-                    add(Step("set ${target.implementation}'s ${(differing + if (syncs) emptyList() else listOf("syncLevel")).joinToString()}", keys = setOf(appKey(target)), need = "its connection to ${target.implementation}") {
+                    add(Step("set ${target.implementation}'s ${(differing + if (syncs) emptyList() else listOf("syncLevel")).joinToString()}", keys = setOf(appKey(target)), need = "its connection to ${target.implementation}", theirs = target.theirs) {
                         val made = JsonObject(ours.jsonObject.withFields(want) + ("syncLevel" to JsonPrimitive(FULL_SYNC)))
                         client.put("/api/v1/applications/${ours["id"].int()}", made, "forceSave" to true)
                         secrets.set("$secretKey:apiKey", want.getValue("apiKey").toString())

@@ -43,7 +43,7 @@ taken (a folder on it is), nor a mapped network drive (the service can't see tho
 `\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
 write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
 Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
-**Install for me** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
+**Install it** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
 its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
 frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
 another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
@@ -54,15 +54,17 @@ Then, in the browser:
 1. **Create your account**, from the link the installer prints: it carries a one-time setup code, so no one else on
    your network can make the account first. Relayarr logs the same link at start until the account exists
    (`docker compose logs relayarr`); opened without the code, the page asks for it.
-2. **Your apps.** For each app, **Use mine** (preset where the installer found it, with its address and key) or
-   **Install for me**. Saving takes effect at once, and can be changed any time.
-3. **Setup.** For the apps Relayarr runs: your Usenet provider and at least one indexer, each with its own Test button.
-   You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own SABnzbd or Prowlarr
-   to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or keys, so you give
-   those again).
-4. **Connect.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's in
-   the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
+2. **Sign in.**
+3. **Apps.** For each app, **I have one** (preset where the installer found it, with its address and key, and
+   tested as you continue) or **Install it**. It can be changed any time from the home page.
+4. **Downloads.** For the apps Relayarr installs: your Usenet provider and at least one indexer, each with its own
+   Test button. You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own
+   SABnzbd or Prowlarr to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or
+   keys, so you give those again).
+5. **Couchdog.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's
+   in the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
    `/connect`), so Couchdog can link to it while you pair.
+6. **Quick settings**, then **Done**: the home page, with each app, Couchdog, the same settings and Relayarr's own.
 
 A saved key or password is never shown again, and is kept, when its box is left blank, only for the address it was
 saved with: change an app's or indexer's address (or the provider's server) and give its key again.
@@ -70,7 +72,7 @@ saved with: change an app's or indexer's address (or the provider's server) and 
 Forgot the password? On the machine Relayarr runs on: `docker compose exec relayarr relayarr reset-password`, or on
 Windows, Start › Relayarr › Reset password. Everyone signed in is signed out.
 
-An app chosen as **Install for me** is fetched as you save (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
+An app chosen as **Install it** is fetched as you continue (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
 5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
 checked against the sha256 it pins and the tree hash of what it unpacks, its progress shown on the page. Then Relayarr
 runs it: started and stopped with it, started again after a crash, its output kept in its data folder
@@ -194,7 +196,6 @@ up; yours it only checks:
   change only when you allow it, on its page: [Your apps' settings](#your-apps-settings).
   A "Relayarr Opus audio" custom format an older Relayarr added stays: Sonarr and Radarr list every custom format in
   every profile (at score 0 in yours), so removing it would change your profiles too.
-- **`off`**: it doesn't touch them.
 
 **Quality profiles in your own Sonarr and Radarr.** The shows and films Relayarr adds to yours get one of your own
 profiles, never one of Relayarr's:
@@ -229,9 +230,9 @@ never asks for them.
 
 ## Your apps' settings
 
-Relayarr's page (Settings, **Your apps' settings**) has the settings people most often look for, for the apps it uses,
-yours or its own. Each shows its value as read from the app now, and changes only when you press its **Apply**:
-Relayarr never changes one by itself. After applying, the page reads the app again to show what it has; an app that
+Relayarr's home page (**Quick settings**) has the settings people most often look for, for the apps it uses, yours or
+its own. Each shows its value as read from the app now, and changes the app as soon as you change it: Relayarr never
+changes one by itself. After applying, the page reads the app again to show what it has; an app that
 refuses says why, in its own words. Your own apps' settings are locked until you press **Allow** for that app, once:
 from then on, a change there overwrites what you set in the app. Which profile what Relayarr adds gets is never locked.
 
@@ -300,7 +301,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_NAME` | Its name, as Couchdog shows it (at most 40 characters; "Relayarr" by default). Also set on its page, which wins. |
 | `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
 | `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows install). |
-| `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "Use mine" from these. With no Sonarr, there's no show source. |
+| `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "I have one" from these. With no Sonarr, there's no show source. |
 | `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the film source. |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |

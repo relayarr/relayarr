@@ -328,8 +328,8 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
         // Each side given the other where it reaches it: Prowlarr the app's address, the app Prowlarr's.
         fun urlOf(app: OwnApp, given: String, from: OwnApp) = if (own.runs(app)) own.handedUrl(app, from) else given
         val apps = listOfNotNull(
-            config.sonarr?.let { PushedTo("Sonarr", urlOf(OwnApp.SONARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.SONARR)) },
-            config.radarr?.let { PushedTo("Radarr", urlOf(OwnApp.RADARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.RADARR)) },
+            config.sonarr?.let { PushedTo("Sonarr", urlOf(OwnApp.SONARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.SONARR), theirs = !own.runs(OwnApp.SONARR)) },
+            config.radarr?.let { PushedTo("Radarr", urlOf(OwnApp.RADARR, it.url, OwnApp.PROWLARR), it.apiKey, urlOf(OwnApp.PROWLARR, prowlarr.url, OwnApp.RADARR), theirs = !own.runs(OwnApp.RADARR)) },
         )
         val client = ApiClient(http, "Prowlarr", prowlarr.url, prowlarr.apiKey)
         add(ownOrNot(OwnApp.PROWLARR, needs = listOf(OwnApp.SONARR, OwnApp.RADARR), recipe = ProwlarrRecipe(client, prowlarr.url, apps, config.indexers, own.runs(OwnApp.PROWLARR), secrets), client = client))
@@ -358,11 +358,11 @@ internal fun stillMissing(config: Config, own: OwnApps): List<String> {
     val indexer = config.prowlarr != null && config.indexers.isEmpty() && own.runs(OwnApp.PROWLARR)
     // One plain line, whatever's missing (Couchdog shows it as the source's own words); and an app found whose key
     // couldn't be read.
-    return config.keyless.filter { it !in own.chosen }.map { "Give ${it.title}'s API key on Relayarr's Your apps page." } + listOfNotNull(
+    return config.keyless.filter { it !in own.chosen }.map { "Give ${it.title}'s API key on Relayarr's page, under Apps." } + listOfNotNull(
         when {
-            provider && indexer -> "Add an indexer and a Usenet provider on Relayarr's Setup page."
-            provider -> "Add a Usenet provider on Relayarr's Setup page."
-            indexer -> "Add an indexer on Relayarr's Setup page."
+            provider && indexer -> "Add an indexer and a Usenet provider on Relayarr's page."
+            provider -> "Add a Usenet provider on Relayarr's page."
+            indexer -> "Add an indexer on Relayarr's page."
             else -> null
         },
     )

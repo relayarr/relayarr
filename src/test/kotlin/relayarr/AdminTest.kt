@@ -546,9 +546,9 @@ class AdminTest {
             assertTrue("action=\"/apps/radarr/repair\"><button class=\"primary\">Add</button>" in banner, banner)
             assertTrue("Needs setup" in row(page, "radarr"))
             val done = post("/apps/radarr/repair")
-            assertEquals("/?saved=repaired&app=radarr", done.headers["Location"])
+            assertEquals("/?saved=added&app=radarr", done.headers["Location"])
             assertEquals(listOf("webhook", "sab"), added, "only what's needed")
-            assertTrue("Added to Radarr." in get("/?saved=repaired&app=radarr").bodyAsText())
+            assertTrue("Added to Radarr." in get("/?saved=added&app=radarr").bodyAsText())
         }
     }
 

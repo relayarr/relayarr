@@ -648,8 +648,11 @@ class SetupTest {
         val recipes = recipes(config, http, sonarr.client, null, Hooks(config, own, "hooksecret"), own).filter { it.app == "Sonarr" || it.app == "Prowlarr" }
         val setup = Setup(recipes, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         setup.run()
-        // The household's Sonarr is given what it needs by a repair, as the page asks.
+        // Relayarr's Prowlarr waits for the household's Add before it pushes indexers to their Sonarr.
+        assertEquals(listOf("its connection to Sonarr"), setup.asksOf("Prowlarr"))
+        // The household's Sonarr, and Prowlarr's connection to it, are given what they need by their Add, as the page asks.
         assertTrue(setup.repair("Sonarr"), "${setup.detailsOf("Sonarr")}")
+        assertTrue(setup.repair("Prowlarr"), "${setup.detailsOf("Prowlarr")}")
         scope.cancel()
         return own
     }

@@ -119,6 +119,67 @@ class AppsTest {
     }
 
     @Test
+    fun `a refused Add keeps saying why, and what's needed, through the checks after it`() = runBlocking {
+        val theirs = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps() = listOf(relayarr.setup.Step("add SABnzbd as its download client", need = "its link to SABnzbd") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        val setup = relayarr.setup.Setup(listOf(theirs), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        setup.run()
+        assertTrue(setup.refusalsOf("Radarr").isEmpty())
+        assertFalse(setup.repair("Radarr"))
+        assertEquals(mapOf("add SABnzbd as its download client" to "Radarr: Category does not exist"), setup.refusalsOf("Radarr"))
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"), "still needed")
+        setup.run()
+        assertEquals(1, setup.refusalsOf("Radarr").size, "a check after it keeps why")
+        assertNotNull(setup.detailsOf("Radarr"))
+        assertEquals(listOf("its link to SABnzbd"), setup.repairsOf("Radarr"))
+    }
+
+    @Test
+    fun `in an app Relayarr installed, a step changing the household's app waits for their Add`() = runBlocking {
+        val made = mutableListOf<String>()
+        val prowlarr = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Prowlarr"
+            override suspend fun steps() = listOfNotNull(
+                relayarr.setup.Step("add Sonarr", need = "its connection to Sonarr", theirs = true) { made += "sonarr" }.takeIf { "sonarr" !in made },
+                relayarr.setup.Step("add Radarr", need = "its connection to Radarr") { made += "radarr" }.takeIf { "radarr" !in made },
+            )
+        }
+        val setup = relayarr.setup.Setup(listOf(prowlarr))
+        setup.run()
+        assertEquals(listOf("radarr"), made, "its own Radarr's connection made by itself, never the household's Sonarr's")
+        assertEquals(listOf("its connection to Sonarr"), setup.repairsOf("Prowlarr"))
+        assertEquals(listOf("its connection to Sonarr"), setup.asksOf("Prowlarr"))
+        assertTrue(setup.repair("Prowlarr"))
+        assertEquals(listOf("radarr", "sonarr"), made)
+        assertTrue(setup.asksOf("Prowlarr").isEmpty())
+    }
+
+    @Test
+    fun `an app slow to answer never holds up the others' checks`() = runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var fast = 0
+        val slow = object : relayarr.setup.Recipe {
+            override val app = "Sonarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { gate.await(); return emptyList() }
+        }
+        val quick = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps(): List<relayarr.setup.Step> { fast++; return emptyList() }
+        }
+        val setup = relayarr.setup.Setup(listOf(slow, quick))
+        val first = launch { setup.run() }
+        kotlinx.coroutines.withTimeout(5_000) { while (fast < 1) kotlinx.coroutines.delay(5) }
+        kotlinx.coroutines.withTimeout(5_000) { setup.run() }
+        assertEquals(2, fast, "checked again while Sonarr's first check is still waiting")
+        gate.complete(Unit)
+        first.join()
+    }
+
+    @Test
     fun `an app Relayarr installed is set up by itself, the household's gets only what's needed, and only when asked`() = runBlocking {
         val done = mutableListOf<String>()
         fun recipe(name: String, owned: Boolean): relayarr.setup.Recipe {

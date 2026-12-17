@@ -215,7 +215,10 @@ class Admin(
                     val said = "Relayarr couldn't reach ${failed.joinToString(", ") { it.title }}. Fix it, or choose Install it."
                     return@signedInOr html(page(appsTitle(), apps(chosen, results, said), stepIf(Ui.Step.APPS), APPS_SCRIPT), HttpStatusCode.BadRequest)
                 }
-                settings.update { it.copy(apps = chosen) }
+                // Allowing changes is for the app they allowed: one at another address, or installed by Relayarr, asks again.
+                settings.update { s ->
+                    s.copy(apps = chosen, allowed = s.allowed.filter { key -> chosen[key]?.let { it.mode == AppChoice.MINE && it.url == s.apps[key]?.url } == true }.toSet())
+                }
                 val installs = listOf(OwnApp.SABNZBD, OwnApp.PROWLARR).any { chosen[it.key]?.mode == AppChoice.OWN }
                 call.respondRedirect(
                     when {
@@ -238,12 +241,14 @@ class Admin(
                 json(checks.app(app, url, key))
             }
         }
-        // Puts back what one of Relayarr's own apps needs and lost, waiting a while for it to start if it's stopped.
+        // Puts in place what an app needs: put back in Relayarr's own, added to the household's (their Add), waiting a
+        // while for it to start if it's stopped.
         post("/apps/{app}/repair") {
             signedInOr {
                 val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
+                val added = adds(app)
                 val done = withTimeoutOrNull(REPAIR_WAIT) { runtime().setup.repair(app.title) }
-                call.respondRedirect("/?saved=${if (done == true) "repaired" else "repairing"}&app=${app.key}")
+                call.respondRedirect("/?saved=${if (done != true) "repairing" else if (added) "added" else "repaired"}&app=${app.key}")
             }
         }
         post("/apps/retry") {
@@ -741,9 +746,11 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
         }
         // An app that works but refused what Relayarr set it up with, or lost something it needs: that's its state, with the fix.
         if (base.kind != "ok") return base
+        // What an Add or Repair was told, first: why it didn't work, and what to do.
+        if (runtime().setup.let { it.refusalsOf(app.title).isNotEmpty() || (!it.installed(app.title) && it.detailsOf(app.title) != null) }) setupTrouble(app)?.let { (word, problem) -> return base.copy(kind = "warn", word = word, problem = problem) }
         runtime().setup.repairsOf(app.title).takeIf { it.isNotEmpty() }?.let { needs ->
             // What it lacks, in a few words, and the one button that puts just that in place.
-            val ours = runtime().setup.installed(app.title)
+            val ours = !adds(app)
             val words = if (needs.size == 1) needs.single() else needs.dropLast(1).joinToString(", ") + " and " + needs.last()
             return base.copy(kind = "warn", word = if (ours) "Needs repair" else "Needs setup",
                 problem = Problem("${app.title} ${if (ours) "lost" else "needs"} $words.", repairButton(app)))
@@ -787,7 +794,17 @@ ${appDetails(app)}
     }
 
     private fun repairButton(app: OwnApp) =
-        """<form method="post" action="/apps/${app.key}/repair"><button class="primary">${if (runtime().setup.installed(app.title)) "Repair" else "Add"}</button></form>"""
+        """<form method="post" action="/apps/${app.key}/repair"><button class="primary">${if (adds(app)) "Add" else "Repair"}</button></form>"""
+
+    /**
+     * Whether what [app] needs is added to the household's own (theirs, or Prowlarr's connection to theirs): Add, and
+     * "needs"; else it's put back in one Relayarr installed: Repair, and "lost".
+     */
+    private fun adds(app: OwnApp): Boolean = runtime().setup.let { !it.installed(app.title) || it.asksOf(app.title).isNotEmpty() }
+
+    /** Tries again what didn't work: setup, for the apps Relayarr installed; the Add, for the household's. */
+    private fun tryAgain(app: OwnApp) = if (runtime().setup.installed(app.title)) """<form method="post" action="/apps/retry"><button>Try again</button></form>"""
+        else """<form method="post" action="/apps/${app.key}/repair"><button>Try again</button></form>"""
 
     private fun link(words: String, href: String) = """<a class="button" href="${esc(href)}">${esc(words)}</a>"""
 
@@ -814,7 +831,7 @@ ${appDetails(app)}
                 val category = if (app == OwnApp.RADARR) "movies" else "tv"
                 return "Setup incomplete" to Problem(
                     "Your SABnzbd has no category named $category, which ${app.title} downloads into. Add it in SABnzbd's Config › Categories, then try again.",
-                    """<form method="post" action="/apps/retry"><button>Try again</button></form>""",
+                    tryAgain(app),
                 )
             }
             if ("Usenet provider" in what) {
@@ -824,7 +841,7 @@ ${appDetails(app)}
         if (refusals.isNotEmpty() || setup.detailsOf(app.title) != null) {
             return "Setup incomplete" to Problem(
                 "Relayarr couldn't finish setting up ${app.title}.",
-                """<form method="post" action="/apps/retry"><button>Try again</button></form>""",
+                tryAgain(app),
             )
         }
         return null
@@ -1074,9 +1091,8 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "apps" -> Ui.notice("ok", "Saved. Relayarr sets up your apps now.")
             "setup" -> Ui.notice("ok", "Saved. Relayarr sets up its apps with these now.")
             "retried" -> Ui.notice("ok", "Setting the apps up again. This page shows how it went in a moment.")
-            "repaired" -> OwnApp.entries.firstOrNull { it.key == q["app"] }?.title.let { title ->
-                Ui.notice("ok", if (title != null && !runtime().setup.installed(title)) "Added to $title." else "Repaired ${title ?: "the app"}.")
-            }
+            "repaired" -> Ui.notice("ok", "Repaired ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
+            "added" -> Ui.notice("ok", "Added to ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
             "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't done yet. If it's starting, try again in a moment; what it said is on its row.")
             "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and films from here.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")

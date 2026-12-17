@@ -38,6 +38,11 @@ class Step(
     val what: String,
     val keys: Set<String> = emptySet(),
     val need: String? = null,
+    /**
+     * Whether it changes an app of the household's, though it's made in one Relayarr installed (Prowlarr pushing
+     * indexers to their Sonarr): made only when they ask, as in their own app, never by itself.
+     */
+    val theirs: Boolean = false,
     val blocking: Boolean = false,
     val run: suspend () -> Unit,
 )
@@ -86,6 +91,9 @@ class Setup(
     /** What Relayarr needs in each app and it lacks now ([Step.need]): what a [repair] puts in place. */
     private val repairs = ConcurrentHashMap<String, List<String>>()
 
+    /** Of [repairs], what changes an app of the household's ([Step.theirs]): added when they ask, not repaired. */
+    private val asked = ConcurrentHashMap<String, List<String>>()
+
     /** One app's setup at a time: a repair waits for a run under way, and the other way round. */
     private val locks = ConcurrentHashMap<String, Mutex>()
 
@@ -124,6 +132,9 @@ class Setup(
         return repairsOf(app).isEmpty() && !failed.containsKey(app)
     }
 
+    /** Of [repairsOf], what changes an app of the household's: Add, not Repair. Every one, in the household's own app. */
+    fun asksOf(app: String): List<String> = asked[app].orEmpty()
+
     /** Whether Relayarr installed [app], so sets it up itself (else it's the household's, only checked). */
     fun installed(app: String): Boolean = recipes.any { it.app == app && it is Owned }
 
@@ -146,18 +157,24 @@ class Setup(
         return { app -> app == own || app == "Prowlarr" || app == "SABnzbd" }
     }
 
-    private val running = java.util.concurrent.atomic.AtomicBoolean(false)
-
-    /** Runs every recipe, each app on its own; false when a run is already under way (it does the same). */
-    suspend fun run(): Boolean {
-        if (!running.compareAndSet(false, true)) return false
-        try {
-            // Each app on its own: one that's slow to come up, or refuses a step, never holds up the others.
-            coroutineScope { recipes.forEach { launch { runOne(it) } } }
-        } finally {
-            running.set(false)
+    /**
+     * Runs every recipe, each app on its own, and waits for them: an app whose run (or repair) is still under way is
+     * left to it, so one that's slow to come up, or refuses a step, never holds up the others, now or next time.
+     */
+    suspend fun run() {
+        coroutineScope {
+            for (recipe in recipes) {
+                val lock = locks.computeIfAbsent(recipe.app) { Mutex() }
+                if (!lock.tryLock()) continue
+                launch {
+                    try {
+                        runLocked(recipe, repairing = false, tries = attempts)
+                    } finally {
+                        lock.unlock()
+                    }
+                }
+            }
         }
-        return true
     }
 
     private suspend fun runOne(recipe: Recipe, repairing: Boolean = false, tries: Int = attempts) =
@@ -168,14 +185,16 @@ class Setup(
         // asking again won't change its mind, and may ask a third party (an indexer) each time.
         val refused = mutableMapOf<String, String>()
         val refusedKeys = mutableSetOf<String>()
-        // Asked afresh: what it refused last time is said again only if it's refused again.
-        refusedSteps.remove(recipe.app)
+        // Asked afresh: what it refused last time is said again only if it's refused again. The household's app is only
+        // asked by an Add: a check in between keeps what that Add was told, so the page still says why.
+        val asks = repairing || recipe is Owned
+        if (asks) refusedSteps.remove(recipe.app)
         var attempt = 0
         try {
             while (true) {
                 try {
                     apply(recipe, refused, refusedKeys, repairing)
-                    if (refused.isEmpty()) {
+                    if (refused.isEmpty() && (asks || repairsOf(recipe.app).isEmpty())) {
                         failed.remove(recipe.app)
                         details.remove(recipe.app)
                         refusedSteps.remove(recipe.app)
@@ -212,18 +231,23 @@ class Setup(
         var taken = 0
         repeat(ROUNDS) {
             // In the household's own app, only what Relayarr needs, and only when they ask.
-            val wanted = recipe.steps().filter { it.what !in refused && (owns || it.need != null) }
+            // A step changing the household's app ([Step.theirs]) waits for them too, in an app Relayarr installed.
+            val all = recipe.steps().filter { owns || it.need != null }
+            val wanted = all.filter { it.what !in refused }
             val (steps, held) = wanted.partition { step ->
-                if (!owns) repairing
+                if (!owns || step.theirs) repairing
                 else step.keys.isEmpty() || (repairing && step.need != null) ||
                     step.keys.any { record.state(recipe.app, it, managed[it].orEmpty()) != SetUpRecord.State.SET_UP }
             }
-            repairs[recipe.app] = held.mapNotNull { it.need }.distinct()
+            // What's needed stays said while it's being put in place: one that fails, or is refused, is still needed.
+            val needed = held + steps.filter { repairing } + all.filter { it.what in refused }
+            repairs[recipe.app] = needed.mapNotNull { it.need }.distinct()
+            asked[recipe.app] = needed.filter { it.theirs || !owns }.mapNotNull { it.need }.distinct()
             if (owns) held.filter { it.need == null }.forEach { log.debug("{}: left as it was changed there: {}", recipe.app, it.what) }
             if (steps.isEmpty()) {
                 // Everything else is as set up now, or kept as the household changed it: recorded, so it stays so.
-                if (owns && held.none { it.blocking }) record.record(recipe.app, managed - refusedKeys)
-                repairs[recipe.app].orEmpty().forEach { log.warn("{} needs {}: {} it on Relayarr's page", recipe.app, it, if (owns) "repair" else "add") }
+                if (owns && held.none { it.blocking }) record.record(recipe.app, managed - refusedKeys - held.filter { it.theirs }.flatMap { it.keys }.toSet())
+                repairs[recipe.app].orEmpty().forEach { log.warn("{} needs {}: {} it on Relayarr's page", recipe.app, it, if (it in asksOf(recipe.app)) "add" else "repair") }
                 if (taken == 0 && refused.isEmpty()) log.debug("{} is set up: nothing to change", recipe.app)
                 if (refused.isNotEmpty()) throw Final("refused what Relayarr set: ${refused.values.joinToString("; ")}")
                 return

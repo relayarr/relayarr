@@ -474,7 +474,7 @@ class OwnApps(
         /** Why [app] isn't started when another program has its port. */
         fun portRefusal(app: OwnApp): String =
             "Port ${app.port} on this PC is in use by another program, so Relayarr's ${app.title} can't start. Close that " +
-                "program, or choose Use mine for ${app.title} if it's your own ${app.title}."
+                "program, or choose I have one for ${app.title} if it's your own ${app.title}."
 
         private const val PORT_CHECK_MS = 500
 
