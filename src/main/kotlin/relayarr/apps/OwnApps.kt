@@ -218,6 +218,8 @@ class OwnApps(
      */
     fun once(app: OwnApp, recipe: Recipe, needs: List<OwnApp> = emptyList(), first: Recipe? = null): Recipe = object : Recipe, relayarr.setup.Owned {
         override val app: String = recipe.app
+        override fun managed(): Map<String, String> = first?.managed().orEmpty() + recipe.managed()
+        override fun migrated(): Set<String> = first?.migrated().orEmpty() + recipe.migrated()
         override suspend fun steps(): List<Step> {
             awaitStarted(app)
             // Its sign-in before anything else ([first]): the rest waits for the apps it needs.
@@ -225,6 +227,16 @@ class OwnApps(
             needs.filter(::runs).forEach { awaitAnswering(it) }
             return recipe.steps()
         }
+    }
+
+    /** Where SABnzbd, when Relayarr runs it, keeps its settings file. */
+    val sabnzbdIni: Path get() = data.resolve(OwnApp.SABNZBD.key).resolve("sabnzbd.ini")
+
+    /** Starts [app] (one Relayarr runs) again, and waits until it answers: what's written before it starts is written again. */
+    suspend fun restartAndWait(app: OwnApp) {
+        running[app] = CompletableDeferred()
+        supervisor.restart(app.key)
+        awaitAnswering(app)
     }
 
     /** Waits until [app] (one Relayarr runs) answers on its address: started, then its own `/ping` (or SABnzbd's page). */

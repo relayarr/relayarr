@@ -31,9 +31,11 @@ import relayarr.setup.PushedTo
 import relayarr.setup.SabTarget
 import relayarr.setup.SabnzbdFile
 import relayarr.setup.SabnzbdIni
+import relayarr.setup.SabnzbdRecipe
 import relayarr.setup.Recipe
 import relayarr.setup.Secrets
 import relayarr.setup.Setup
+import relayarr.setup.SetUpRecord
 import relayarr.setup.Step
 import relayarr.setup.said
 import relayarr.setup.SetupMode
@@ -89,7 +91,9 @@ class SetupTest {
                 HttpStatusCode.BadRequest, headersOf("Content-Type", "application/json"),
             ).also { refused++ }
             when (request.method) {
-                HttpMethod.Get -> reads.add(path).let { objects[path]?.let(::ok) } ?: lists[path]?.let { ok(JsonArray(it)) } ?: respondError(HttpStatusCode.NotFound)
+                HttpMethod.Get -> reads.add(path).let { objects[path]?.let(::ok) } ?: lists[path]?.let { ok(JsonArray(it)) }
+                    ?: parts.getOrNull(1)?.toIntOrNull()?.let { id -> lists[list]?.firstOrNull { it["id"].int() == id } }?.let(::ok)
+                    ?: respondError(HttpStatusCode.NotFound)
                 HttpMethod.Post if path in failing -> respondError(HttpStatusCode.ServiceUnavailable)
                 HttpMethod.Put if list in failing -> respondError(HttpStatusCode.ServiceUnavailable)
                 HttpMethod.Post if path in refuses -> respond(
@@ -185,11 +189,11 @@ class SetupTest {
             listOf("SDTV", "WEB 480p", "DVD", "Bluray-480p", "Bluray-576p", "HDTV-720p", "HDTV-1080p", "WEB 720p", "Bluray-720p", "WEB 1080p", "Bluray-1080p"),
             allowed,
         )
-        // The Opus format, scored in Relayarr's profile alone: the others are as the app made them.
-        val opus = app.lists.getValue("/customformat").single()
-        assertEquals("Relayarr Opus audio", opus["name"].str())
-        assertEquals(-10000, hd["formatItems"].arr().single { it["format"].int() == opus["id"].int() }["score"].int())
-        assertTrue(profiles.filter { it["name"].str() != ArrRecipe.PROFILE }.all { it["formatItems"].arr().isEmpty() })
+        // The Opus format, scored in Relayarr's profiles alone: the others are as the app made them.
+        val opus = app.lists.getValue("/customformat").single { it["name"].str() == "Relayarr Opus audio" }
+        val uhd = profiles.single { it["name"].str() == ArrRecipe.PROFILE_4K }
+        for (own in listOf(hd, uhd)) assertEquals(-10000, own["formatItems"].arr().single { it["format"].int() == opus["id"].int() }["score"].int())
+        assertTrue(profiles.filter { p -> ArrRecipe.PROFILES.none { it.name == p["name"].str() } }.all { it["formatItems"].arr().isEmpty() })
         val client = app.lists.getValue("/downloadclient").single()
         assertEquals("Relayarr SABnzbd", client["name"].str())
         assertEquals("sabnzbd", client.field("host").str())
@@ -208,24 +212,159 @@ class SetupTest {
     fun `a key changed in env is set again, though the app answers it masked`() = runTest {
         val app = freshSonarr()
         val secrets = Secrets()
-        settle(recipe(app, SetupMode.OWN, secrets = secrets), SetupMode.OWN)
+        val record = SetUpRecord(secrets = secrets)
+        own(record, recipe(app, SetupMode.OWN, secrets = secrets)).run()
         app.maskKeys("/downloadclient")
         val rotated = recipe(app, SetupMode.OWN, secrets = secrets, sab = sab.copy(apiKey = "newkey"))
         assertEquals(listOf("set SABnzbd's apiKey"), rotated.steps().map { it.what })
-        settle(rotated, SetupMode.OWN)
+        // Relayarr's own value changed: set again, though it was set up before.
+        own(record, rotated).run()
         assertEquals("newkey", app.lists.getValue("/downloadclient").single().field("apiKey").str())
         app.maskKeys("/downloadclient")
         assertEquals(emptyList(), rotated.steps().map { it.what })
     }
 
     @Test
-    fun `owning, a setting changed by hand is set back, and adopting, it is left`() = runTest {
+    fun `a setting changed by hand is left as it is, owning once it's set up, and adopting`() = runTest {
         val app = freshSonarr()
-        settle(recipe(app, SetupMode.OWN), SetupMode.OWN)
+        val record = SetUpRecord()
+        own(record, recipe(app, SetupMode.OWN)).run()
         app.client.put("/api/v3/config/mediamanagement", JsonObject(app.client.get("/api/v3/config/mediamanagement").jsonObject + ("recycleBinCleanupDays" to JsonPrimitive(30))))
         // Adopting changes none of it back: it only offers to remove Relayarr's own profile.
         assertEquals(listOf(REMOVE_OURS), recipe(app, SetupMode.ADOPT).steps().map { it.what })
+        // Owning, the recipe sees it, and setup, once it's set up, leaves it.
         assertEquals(listOf("keep deleted files in /data/recycle/tv for 7 days"), recipe(app, SetupMode.OWN).steps().map { it.what })
+        app.changes.clear()
+        val later = own(record, recipe(app, SetupMode.OWN))
+        later.run()
+        assertEquals(emptyList(), app.changes)
+        assertEquals(30, app.client.get("/api/v3/config/mediamanagement")["recycleBinCleanupDays"].int())
+        assertEquals(emptyList(), later.repairsOf("Sonarr"), "a preference: never a repair")
+    }
+
+    /** A setup of Relayarr's own [recipes] with [record], as each start makes one. */
+    private fun own(record: SetUpRecord, vararg recipes: Recipe) =
+        Setup(recipes.toList(), SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1, record = record)
+
+    @Test
+    fun `the first setup of Relayarr's own Sonarr has both its profiles, and only the original language and x265 on in each`() = runTest {
+        val app = freshSonarr()
+        own(SetUpRecord(), recipe(app, SetupMode.OWN)).run()
+        val profiles = app.lists.getValue("/qualityprofile")
+        val uhd = profiles.single { it["name"].str() == ArrRecipe.PROFILE_4K }
+        assertEquals(1003, uhd["cutoff"].int(), "WEB 2160p")
+        val allowed = uhd["items"].arr().filter { it["allowed"].bool() == true }.map { it["quality"]["name"].str() ?: it["name"].str() }
+        assertEquals(
+            listOf("SDTV", "WEB 480p", "DVD", "Bluray-480p", "Bluray-576p", "HDTV-720p", "HDTV-1080p", "WEB 720p", "Bluray-720p", "WEB 1080p", "Bluray-1080p",
+                "HDTV-2160p", "WEB 2160p", "Bluray-2160p"),
+            allowed,
+            "2160p first, else 1080p and lower; never a remux",
+        )
+        val formats = app.lists.getValue("/customformat")
+        val language = formats.single { relayarr.popular.ArrSettings.Format.LANGUAGE.matches(it) }["id"].int()
+        val x265 = formats.single { relayarr.popular.ArrSettings.Format.X265.matches(it) }["id"].int()
+        for (name in ArrRecipe.PROFILES.map { it.name }) {
+            val items = profiles.single { it["name"].str() == name }["formatItems"].arr()
+            assertEquals(relayarr.popular.ArrSettings.LANGUAGE_SCORE, items.single { it["format"].int() == language }["score"].int(), name)
+            assertEquals(relayarr.popular.ArrSettings.X265_SCORE, items.single { it["format"].int() == x265 }["score"].int(), name)
+        }
+        assertEquals(listOf("1080p", "4K when there is one"), ArrRecipe.PROFILES.map { it.said })
+    }
+
+    @Test
+    fun `once set up, a preference changed in the app is neither put back nor said, and nothing is written`() = runTest {
+        val app = freshSonarr()
+        val secrets = Secrets()
+        val record = SetUpRecord(secrets = secrets)
+        own(record, recipe(app, SetupMode.OWN, secrets = secrets)).run()
+        // The household's own choices: x265 off in the 1080p profile, its cutoff Blu-ray, hardlinks off, the 4K profile gone.
+        val profiles = app.lists.getValue("/qualityprofile")
+        val hd = profiles.indexOfFirst { it["name"].str() == ArrRecipe.PROFILE_1080 }
+        val x265 = app.lists.getValue("/customformat").single { relayarr.popular.ArrSettings.Format.X265.matches(it) }["id"].int()
+        profiles[hd] = JsonObject(profiles[hd].jsonObject + ("cutoff" to JsonPrimitive(7)) + ("formatItems" to JsonArray(profiles[hd]["formatItems"].arr().map {
+            if (it["format"].int() == x265) JsonObject(it.jsonObject + ("score" to JsonPrimitive(0))) else it
+        })))
+        profiles.removeIf { it["name"].str() == ArrRecipe.PROFILE_4K }
+        app.objects["/config/mediamanagement"] = JsonObject(app.objects.getValue("/config/mediamanagement").jsonObject + ("copyUsingHardlinks" to JsonPrimitive(false)))
+        app.maskKeys("/downloadclient")
+        app.changes.clear()
+        val later = own(record, recipe(app, SetupMode.OWN, secrets = secrets))
+        later.run()
+        assertEquals(emptyList(), app.changes)
+        assertEquals(emptyList(), later.repairsOf("Sonarr"))
+        assertEquals(emptyList(), later.problemsFor("shows"))
+        assertTrue(later.repair("Sonarr"), "nothing it needs is off")
+        assertEquals(emptyList(), app.changes, "a repair puts back only what Relayarr needs")
+    }
+
+    @Test
+    fun `what Relayarr needs, removed in the app, is said to need a repair, and the repair puts it back`() = runTest {
+        val app = freshSonarr()
+        val secrets = Secrets()
+        val record = SetUpRecord(secrets = secrets)
+        own(record, recipe(app, SetupMode.OWN, secrets = secrets)).run()
+        app.lists.getValue("/downloadclient").clear()
+        app.objects["/config/mediamanagement"] = JsonObject(app.objects.getValue("/config/mediamanagement").jsonObject + ("recycleBinCleanupDays" to JsonPrimitive(30)))
+        app.changes.clear()
+        val later = own(record, recipe(app, SetupMode.OWN, secrets = secrets))
+        later.run()
+        assertEquals(emptyList(), app.changes, "never put back by itself")
+        assertEquals(listOf("Its link to SABnzbd, which downloads for it, was removed."), later.repairsOf("Sonarr"))
+        assertEquals(listOf("Sonarr needs a repair on Relayarr's page."), later.problemsFor("shows"))
+        assertEquals(emptyList(), later.problemsFor("films").filter { "Sonarr" in it })
+        assertTrue(later.repair("Sonarr"))
+        assertEquals("Relayarr SABnzbd", app.lists.getValue("/downloadclient").single()["name"].str())
+        assertEquals(30, app.client.get("/api/v3/config/mediamanagement")["recycleBinCleanupDays"].int(), "a preference stays as it was changed")
+        assertEquals(emptyList(), later.repairsOf("Sonarr"))
+        assertEquals(emptyList(), later.problemsFor("shows"))
+    }
+
+    @Test
+    fun `what a later Relayarr sets up that was never set up before is set up by itself`() = runTest {
+        val app = householdSonarr()
+        val secrets = Secrets()
+        val record = SetUpRecord(secrets = secrets)
+        own(record, recipe(app, SetupMode.OWN, secrets = secrets)).run()
+        app.objects["/config/mediamanagement"] = JsonObject(app.objects.getValue("/config/mediamanagement").jsonObject + ("copyUsingHardlinks" to JsonPrimitive(false)))
+        app.maskKeys("/downloadclient")
+        app.changes.clear()
+        // The same app, now with a webhook to Relayarr, which the recipe had none of before.
+        val hook = HookTarget("http://127.0.0.1:8789/hooks", "hooksecret")
+        val later = own(record, ArrRecipe(app.client, films = false, "/data/tv", "/data/recycle/tv", sab, SetupMode.OWN, secrets = secrets, hook = hook))
+        later.run()
+        assertEquals(listOf("POST /notification"), app.changes)
+        assertEquals(false, app.client.get("/api/v3/config/mediamanagement")["copyUsingHardlinks"].bool())
+        assertEquals(emptyList(), later.repairsOf("Sonarr"))
+    }
+
+    @Test
+    fun `an install from before the record is kept as it is, and only what's new since is added`() = runTest {
+        val dir = Files.createTempDirectory("relayarr-upgrade")
+        val app = freshSonarr()
+        // An earlier Relayarr set it up, its 1080p profile and all, then the household changed it.
+        settleWithout4k(app)
+        app.objects["/config/mediamanagement"] = JsonObject(app.objects.getValue("/config/mediamanagement").jsonObject + ("recycleBinCleanupDays" to JsonPrimitive(30)))
+        app.lists.getValue("/downloadclient").clear()
+        Secrets(dir).set("Sonarr:sabnzbd:apiKey", "sabkey")
+        app.changes.clear()
+        val setup = own(SetUpRecord(dir, Secrets(dir)), recipe(app, SetupMode.OWN))
+        setup.run()
+        assertEquals(listOf("POST /qualityprofile"), app.changes, "Relayarr's 4K profile alone, which it never had")
+        assertEquals(ArrRecipe.PROFILE_4K, app.lists.getValue("/qualityprofile").last()["name"].str())
+        assertEquals(30, app.client.get("/api/v3/config/mediamanagement")["recycleBinCleanupDays"].int())
+        assertEquals(listOf("Its link to SABnzbd, which downloads for it, was removed."), setup.repairsOf("Sonarr"))
+        assertTrue(Files.exists(dir.resolve("setup.json")))
+        // A fresh install: no record and no secrets, so a first setup.
+        val fresh = Files.createTempDirectory("relayarr-fresh")
+        val another = freshSonarr()
+        own(SetUpRecord(fresh, Secrets(fresh)), recipe(another, SetupMode.OWN)).run()
+        assertEquals(1, another.lists.getValue("/downloadclient").size)
+    }
+
+    /** [app] as an earlier Relayarr left it: everything but the 4K profile and the popular settings. */
+    private suspend fun settleWithout4k(app: FakeApp) {
+        settle(recipe(app, SetupMode.OWN), SetupMode.OWN)
+        app.lists.getValue("/qualityprofile").removeIf { it["name"].str() == ArrRecipe.PROFILE_4K }
     }
 
     @Test
@@ -682,5 +821,63 @@ class SetupTest {
         assertEquals("api1", SabnzbdIni(written).get("misc", "api_key"))
         prepare.run()
         assertEquals(written, Files.readString(config.resolve("sabnzbd.ini")))
+    }
+
+    @Test
+    fun `Relayarr's own SABnzbd removes failed downloads and has no speed limit from its first setup, and keeps what's changed after`() = runTest {
+        val sab = PopularSettingsTest.FakeSab(listOf("1 0 1 1234567 speedlimit 5M"))
+        val recipe = SabnzbdRecipe(ApiClient(sab.client(), "SABnzbd", "http://sab:8080", ""), "sab-key", null)
+        val record = SetUpRecord()
+        own(record, recipe).run()
+        assertEquals(listOf("1 0 4 1234567 remove_failed"), sab.lines)
+        // The household's own: a limit, and failed downloads kept.
+        sab.lines = listOf("1 0 0 1234567 speedlimit 2M")
+        sab.calls.clear()
+        val later = own(record, recipe)
+        later.run()
+        assertEquals(listOf("1 0 0 1234567 speedlimit 2M"), sab.lines)
+        assertTrue("set_config" !in sab.calls)
+        assertEquals(emptyList(), later.repairsOf("SABnzbd"))
+    }
+
+    @Test
+    fun `SABnzbd's file is written in full once, then only what's new or Relayarr's own changed, and what it needs waits for a repair`() = runTest {
+        val media = Files.createTempDirectory("relayarr-media")
+        val folder = Files.createTempDirectory("relayarr-sab")
+        val data = Files.createTempDirectory("relayarr-data")
+        val record = SetUpRecord(data, Secrets(data))
+        val file = SabnzbdFile("sab-key", "nzb1", listOf("127.0.0.1", "localhost"), "/data/usenet/incomplete", "/data/usenet/complete", "relayarr", "pw1")
+        fun prepare(given: SabnzbdFile = file) = relayarr.setup.Prepare(media, "/data", emptyList(), folder, given, 1000, 1000, record).run()
+        prepare()
+        val ini = folder.resolve("sabnzbd.ini")
+        assertEquals("sab-key", SabnzbdIni(Files.readString(ini)).get("misc", "api_key"))
+        // The household gives it another key, and lets it look for new releases.
+        val changed = Files.readString(ini).replace("api_key = sab-key", "api_key = theirs").replace("check_new_rel = 0", "check_new_rel = 1")
+        Files.writeString(ini, changed)
+        prepare()
+        assertEquals(changed, Files.readString(ini), "as SABnzbd starts again: nothing written")
+
+        val sab = PopularSettingsTest.FakeSab()
+        var restarts = 0
+        val recipe = SabnzbdRecipe(ApiClient(sab.client(), "SABnzbd", "http://sab:8080", ""), "sab-key", null, settingsFile = relayarr.setup.SabnzbdSettingsFile(ini, file) {
+            record.askRepair(relayarr.setup.Prepare.APP)
+            restarts++
+            prepare()
+        })
+        val setup = own(record, recipe)
+        setup.run()
+        assertEquals(0, restarts)
+        assertEquals(listOf("Its API key was changed."), setup.repairsOf("SABnzbd"))
+        assertEquals(listOf("SABnzbd needs a repair on Relayarr's page."), setup.problemsFor("films"))
+        assertTrue(setup.repair("SABnzbd"), "${setup.detailsOf("SABnzbd")}")
+        assertEquals(1, restarts)
+        val repaired = SabnzbdIni(Files.readString(ini))
+        assertEquals("sab-key", repaired.get("misc", "api_key"))
+        assertEquals("1", repaired.get("misc", "check_new_rel"), "a preference stays as the household set it")
+        assertEquals(emptyList(), setup.repairsOf("SABnzbd"))
+        // Relayarr's own value changed (the household's Sonarr now reaches it by name): written as it starts.
+        prepare(file.copy(hosts = file.hosts + "relayarr"))
+        assertEquals("127.0.0.1, localhost, relayarr,", SabnzbdIni(Files.readString(ini)).get("misc", "host_whitelist"))
+        assertEquals("1", SabnzbdIni(Files.readString(ini)).get("misc", "check_new_rel"))
     }
 }

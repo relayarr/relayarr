@@ -13,7 +13,7 @@ It's two things:
   builds (pinned with their sha256 in `src/main/resources/apps.json`, never rebuilt or patched) and runs them itself,
   in its one container; or it uses the ones you already run. It reaches them only through what they already offer
   (their environment, SABnzbd's settings file, their APIs).
-- **The adapter**, a small Kotlin program in this repository, which sets them up from outside on every start and speaks
+- **The adapter**, a small Kotlin program in this repository, which sets them up from outside and speaks
   the protocol over them: a show source (Sonarr) and a film source (Radarr), each offered only when its app is there.
 
 How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/setup.md).
@@ -161,21 +161,30 @@ it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr 
 
 ## How it sets the apps up
 
-On every start, the same way each time. An app Relayarr runs itself is its own; one of yours is set up as
+Relayarr looks at the apps on every start. An app Relayarr runs itself is its own; one of yours is set up as
 `RELAYARR_SETUP` says:
 
 - **Its own** (the apps chosen as "Install for me", or all of them with `RELAYARR_SETUP=own`). Before they first start, Relayarr
   makes the library's folders on its one disk (`tv`, `movies`, `usenet`, `recycle`), and writes SABnzbd's own settings
   into its `sabnzbd.ini` (its keys, its folders, the `tv` and `movies` categories, the names it's reached by, and
   nothing reachable from outside its machine without the key), changing nothing else in it. Then, through their APIs:
-  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's own
-    profile, "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
-    cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p; SABnzbd as their download client.
+  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's two
+    profiles: "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
+    cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p, and "Relayarr 4K", the same with 2160p
+    first, upgrading until WEB 2160p; in both, only the title's original language and prefer smaller files (x265)
+    (below); SABnzbd as their download client.
   - Prowlarr: Sonarr and Radarr as its applications, so the indexer you enter once reaches both; and your indexer.
-  - SABnzbd: your Usenet provider.
+  - SABnzbd: your Usenet provider; failed downloads removed by themselves; no speed limit.
 
-  Each of these is set back to the recipe's value if it's been changed; anything else you change in the apps stays.
-  A key or password changed in `.env` is set again where it's used.
+  That's done once, the first time each app is set up. After that, Relayarr never changes by itself what you change
+  in the apps: it only adds what it has never set up there before (something a newer Relayarr adds, say), and sets
+  again what you change on its own page or in `.env` (a Usenet provider, an indexer, a key). It keeps a note of what
+  it has set up, `setup.json` in its data folder; an install from before that note has its apps kept as they are, and
+  only Relayarr's 4K profile is added. What Relayarr needs to work (the apps' links to each other, to SABnzbd and to
+  Relayarr, their library folder, your indexers and Usenet provider, SABnzbd's keys, folders and categories, the
+  apps' sign-in), when it's been changed or removed in an app, is said on Relayarr's page and in its health ("Radarr
+  needs a repair on Relayarr's page."), and the app's **Repair** puts back that alone. The rest (quality profiles,
+  formats and scores, hardlinks, the recycle bin, SABnzbd's schedule) stays as you set it.
 - **`plan`** (the default, for apps already running, such as your own Sonarr and Radarr): it changes nothing, and says
   in its log what `adopt` would add and what it suggests (never as a problem in its sources' health: apps that work
   are fine).
@@ -206,10 +215,14 @@ profiles, never one of Relayarr's:
 A name the app doesn't have is said in the log, and Automatic is used. Automatic is worked out when Relayarr sets the
 apps up, and again every few hours, or at once when that profile is gone: adding a title doesn't read your library. Everything else about adding stays as it was:
 the first root folder, only the seasons asked for (later ones aren't got by themselves), a film wanted once it's
-released. The apps Relayarr runs itself keep its own "Relayarr HD-1080p" profile.
+released.
+
+**Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
+app: "Relayarr HD-1080p" (1080p) or "Relayarr 4K" (4K when there is one), or any profile you made in the app yourself.
+Unchosen, or when the app no longer has the one chosen, they get "Relayarr HD-1080p".
 
 **`RELAYARR_AVOID_OPUS=true`** adds the custom format "Relayarr Opus audio" (release titles with `OPUS`), scored
--10000 in Relayarr's own profile, so releases with Opus audio are turned down. It applies only to the apps Relayarr
+-10000 in Relayarr's own profiles, so releases with Opus audio are turned down. It applies only to the apps Relayarr
 runs itself (or all of them with `RELAYARR_SETUP=own`): your own Sonarr and Radarr keep your profiles as they are, so
 turn Opus down in them yourself if you need to. Turn it on if a TV device you watch on can't play Opus: some
 streaming sticks pass it through to a TV that can't decode it, and playback stops at once.
@@ -228,7 +241,8 @@ it would change, and changes nothing; on the apps Relayarr runs itself it always
 
 - **Sonarr and Radarr**:
   - **Quality profile for new shows / films**: the profile the titles Relayarr adds to yours get (the same choice as on
-    Your apps; Relayarr's own apps keep its own profile). The two settings below are scored in this profile.
+    Your apps; in Relayarr's own apps, one of its two or one of yours there). The two settings below are scored in this
+    profile.
   - **Only the title's original language**: turns down releases in any other language (a dubbed film, say). It uses a
     custom format matching "language is not Original" (adding one, "Not original language", where there's none like
     it), scored -10000. Applied off, its score goes back to 0.
@@ -296,7 +310,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |
 | `RELAYARR_PYTHON` | The Python SABnzbd runs on when Relayarr runs it (its image's own, with SABnzbd's requirements). |
 | `RELAYARR_SETUP` | `own`, `plan` (the default), `adopt` or `off`: see above. |
-| `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profile, so only in the apps Relayarr runs itself (off by default): see above. |
+| `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profiles, so only in the apps Relayarr runs itself (off by default): see above. |
 | `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and films Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
@@ -365,7 +379,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
   coming, its health.
-- Setting the apps up from outside on every start, its own or the household's (above).
+- Setting the apps up from outside, its own once and the household's as `RELAYARR_SETUP` says, and repairing what
+  its own need (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
   with progress from SABnzbd's own queue, and what's wrong when one is stuck.
 - Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds

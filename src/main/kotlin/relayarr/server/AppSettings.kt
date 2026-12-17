@@ -83,7 +83,6 @@ internal class AppSettings(
             OwnApp.SONARR, OwnApp.RADARR -> {
                 val client = arrClient(app) ?: return Applied(app.title, setting, emptyList(), plan, refused = "Relayarr doesn't use a ${app.title} now")
                 if (setting == PROFILE) {
-                    if (owns(app)) return Applied(app.title, setting, emptyList(), false, refused = "Relayarr's own ${app.title} keeps its own profile")
                     val picked = form["profile"]?.trim().orEmpty()
                     saveProfile(app, picked)
                     return Applied(app.title, setting, listOf(if (picked.isEmpty()) "give what it adds the profile most of your titles use" else "give what it adds the profile \"$picked\""), planned = false)
@@ -169,11 +168,17 @@ internal class AppSettings(
         val titles = if (app == OwnApp.RADARR) "films" else "shows"
         val settings = ArrSettings(client) { picked }
         val plan = plans(app)
+        val ours = ArrRecipe.PROFILES.map { it.name }.toSet()
         val profileRow = if (owns(app)) {
-            Ui.row("Quality", "Relayarr's own ${app.title} uses its own profile.", """<span class="quiet">${esc(pickedName)}</span>""")
+            // Relayarr's two, in plain words, then any the household made in that app.
+            val theirs = profiles.mapNotNull { it["name"].str() }.filter { it !in ours }
+            val options = ArrRecipe.PROFILES.filter { own -> profiles.any { it["name"].str() == own.name } }.map { it.name to it.said } + theirs.map { it to it }
+            val selected = options.firstOrNull { it.first.equals(pickedName, ignoreCase = true) }?.first ?: ArrRecipe.PROFILE_1080
+            form(app, PROFILE, Ui.row("Quality", "Profiles you make in ${app.title} show here too.",
+                """<select name="profile" aria-label="Quality for new $titles"${if (plan) " disabled" else ""}>${Ui.options(options, selected)}</select>"""), applied)
         } else {
             val chosen = chosenProfile(app).orEmpty()
-            val names = profiles.mapNotNull { it["name"].str() }.filter { it != ArrRecipe.PROFILE }
+            val names = profiles.mapNotNull { it["name"].str() }.filter { it !in ours }
             val options = listOf("" to "Automatic ($pickedName)".takeIf { chosen.isEmpty() }.orEmpty().ifEmpty { "Automatic" }) + names.map { it to it }
             val selected = names.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: ""
             form(app, PROFILE, Ui.row("Profile", "Automatic picks the one most of your $titles use.",

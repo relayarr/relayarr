@@ -31,6 +31,8 @@ import relayarr.setup.Recipe
 import relayarr.setup.SabTarget
 import relayarr.setup.SabnzbdFile
 import relayarr.setup.SabnzbdRecipe
+import relayarr.setup.SabnzbdSettingsFile
+import relayarr.setup.SetUpRecord
 import relayarr.setup.Secrets
 import relayarr.setup.Setup
 import relayarr.setup.SetupMode
@@ -334,7 +336,16 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
     }
     // SABnzbd is set up only where it's Relayarr's own: adopting, it's the household's download client's business.
     if (config.setup.owns || own.runs(OwnApp.SABNZBD)) {
-        config.sabnzbd?.let { add(ownOrNot(OwnApp.SABNZBD, SabnzbdRecipe(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, config.usenet, secrets))) }
+        // Its settings file, where Relayarr runs it: put back by starting it again, the file written before it starts.
+        val file = if (own.runs(OwnApp.SABNZBD)) {
+            SabnzbdSettingsFile(own.sabnzbdIni, sabnzbdFileOf(config, own)) {
+                SetUpRecord.of(config.data).askRepair(Prepare.APP)
+                own.restartAndWait(OwnApp.SABNZBD)
+            }
+        } else {
+            null
+        }
+        config.sabnzbd?.let { add(ownOrNot(OwnApp.SABNZBD, SabnzbdRecipe(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey, config.usenet, secrets, file))) }
     }
 }
 
@@ -377,13 +388,7 @@ internal fun ownSettings(env: Map<String, String>, own: OwnApps): Map<String, St
  */
 internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?) {
     val usenet = config.usenetFolder
-    val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) {
-        // Reached by name from the household's apps too, when it listens beyond Relayarr's container.
-        val hosts = listOf("127.0.0.1", "localhost") + listOfNotNull(own.address.takeIf { OwnApp.SABNZBD in own.outside })
-        SabnzbdFile(own.key(OwnApp.SABNZBD), own.sabnzbdNzbKey, hosts, config.join(usenet, "incomplete"), config.join(usenet, "complete"), OwnApps.USERNAME, own.password(OwnApp.SABNZBD))
-    } else {
-        null
-    }
+    val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) sabnzbdFileOf(config, own) else null
     Prepare(
         media = config.media,
         appMedia = config.appMedia,
@@ -392,7 +397,16 @@ internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.fi
         sabnzbd = sabnzbd,
         uid = config.puid,
         gid = config.pgid,
+        record = SetUpRecord.of(config.data),
     ).run()
+}
+
+/** What Relayarr writes in the settings file of the SABnzbd it runs. */
+internal fun sabnzbdFileOf(config: Config, own: OwnApps): SabnzbdFile {
+    val usenet = config.usenetFolder
+    // Reached by name from the household's apps too, when it listens beyond Relayarr's container.
+    val hosts = listOf("127.0.0.1", "localhost") + listOfNotNull(own.address.takeIf { OwnApp.SABNZBD in own.outside })
+    return SabnzbdFile(own.key(OwnApp.SABNZBD), own.sabnzbdNzbKey, hosts, config.join(usenet, "incomplete"), config.join(usenet, "complete"), OwnApps.USERNAME, own.password(OwnApp.SABNZBD))
 }
 
 /** Relayarr's data folder, written to once at start: when it can't be, it says plainly which user it runs as, and stops. */

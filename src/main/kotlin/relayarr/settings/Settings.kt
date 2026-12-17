@@ -59,6 +59,7 @@ data class Settings(
                         run += app
                         put("${app.name}_URL", "")
                         put("${app.name}_API_KEY", "")
+                        relayarr.Config.PROFILE_SETTING[app.name]?.let { setting -> choice.profile?.let { put(setting, it) } }
                     }
                     AppChoice.MINE -> {
                         run -= app
@@ -119,8 +120,9 @@ data class Session(val tokenHash: String, val until: String)
 
 /**
  * How Relayarr gets one app: [OWN] (it runs it), [MINE] (the household's, at [url] with [apiKey]) or [NONE]. Sonarr's
- * and Radarr's [profile] is the household's quality profile, by name, for what Relayarr adds to theirs: "" for
- * Automatic (the one most of their titles use), null when never chosen on the page (as the environment says).
+ * and Radarr's [profile] is the quality profile, by name, for what Relayarr adds: in theirs, "" for Automatic (the one
+ * most of their titles use); in Relayarr's own, one of Relayarr's two or one the household made there, "" for
+ * Relayarr's 1080p one; null when never chosen on the page (as the environment says).
  */
 @Serializable
 data class AppChoice(val mode: String, val url: String? = null, val apiKey: String? = null, val profile: String? = null) {

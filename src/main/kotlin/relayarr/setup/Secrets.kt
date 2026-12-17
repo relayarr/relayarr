@@ -40,6 +40,9 @@ class Secrets(private val folder: Path? = null) {
         Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
     }
 
+    /** [value]'s HMAC under Relayarr's own key: what's kept in its place, here and in [SetUpRecord]. */
+    fun fingerprint(value: String): String = hash(value)
+
     private fun hash(value: String): String {
         val mac = Mac.getInstance(HMAC)
         mac.init(SecretKeySpec(key, HMAC))

@@ -461,10 +461,22 @@ class PopularSettingsTest {
     }
 
     @Test
-    fun `with RELAYARR_SETUP=own the household's Sonarr has Relayarr's profile, as titles do, and no picker`() = withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE) }, FakeSab()) {
-        val box = get("/").bodyAsText().substringAfter("id=\"sonarr-settings\"").substringBefore("</div></div></div>")
-        assertTrue("Relayarr HD-1080p" in box && "name=\"profile\"" !in box, box)
-    }
+    fun `with RELAYARR_SETUP=own Sonarr's quality is one of Relayarr's two in plain words, or one the household made there`() =
+        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab()) {
+            val row = get("/").bodyAsText().setting("sonarr.profile")
+            assertTrue("aria-label=\"Quality for new shows\"" in row, row)
+            assertTrue(""">1080p</option>""" in row && """>4K when there is one</option>""" in row, row)
+            assertTrue("""<option value="HD-1080p">HD-1080p</option>""" in row, "the household's own, by name")
+            assertTrue("Relayarr HD-1080p</option>" !in row, "Relayarr's own never by its name")
+        }
+
+    @Test
+    fun `a profile is chosen for Relayarr's own Sonarr too, and kept for what it adds`() =
+        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab()) {
+            val r = post("/settings/app/sonarr/profile", "profile" to relayarr.setup.ArrRecipe.PROFILE_4K)
+            assertTrue(r.status.value < 400, "${r.status}")
+            assertEquals(relayarr.setup.ArrRecipe.PROFILE_4K, settings.get().apps.getValue("sonarr").profile)
+        }
 
     @Test
     fun `the page after choosing a profile shows the new one at once`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {

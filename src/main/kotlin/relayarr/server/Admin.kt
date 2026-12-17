@@ -227,6 +227,14 @@ class Admin(
                 json(checks.app(app, url, key))
             }
         }
+        // Puts back what one of Relayarr's own apps needs and lost, waiting a while for it to start if it's stopped.
+        post("/apps/{app}/repair") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
+                val done = withTimeoutOrNull(REPAIR_WAIT) { runtime().setup.repair(app.title) }
+                call.respondRedirect("/?saved=${if (done == true) "repaired" else "repairing"}&app=${app.key}")
+            }
+        }
         post("/apps/retry") {
             signedInOr {
                 // Setup again now, as on a start, in the current core's work: a settings change ends it with the rest.
@@ -713,8 +721,11 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
                 }
             }
         }
-        // An app that works but refused what Relayarr set it up with: that's its state, with the fix.
+        // An app that works but refused what Relayarr set it up with, or lost something it needs: that's its state, with the fix.
         if (base.kind != "ok") return base
+        runtime().setup.repairsOf(app.title).takeIf { it.isNotEmpty() }?.let { repairs ->
+            return base.copy(kind = "warn", word = "Needs repair", problem = Problem("${app.title}: ${repairs.joinToString(" ")}", repairButton(app)))
+        }
         return setupTrouble(app)?.let { (word, problem) -> base.copy(kind = "warn", word = word, problem = problem) } ?: base
     }
 
@@ -750,6 +761,8 @@ ${appDetails(app)}
         if (lines.isEmpty()) return ""
         return """<details class="full"><summary>What ${app.title} says</summary><ul>${lines.joinToString("") { "<li>${esc(it)}</li>" }}</ul></details>"""
     }
+
+    private fun repairButton(app: OwnApp) = """<form method="post" action="/apps/${app.key}/repair"><button class="primary">Repair</button></form>"""
 
     private fun link(words: String, href: String) = """<a class="button" href="${esc(href)}">${esc(words)}</a>"""
 
@@ -1027,6 +1040,8 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "apps" -> Ui.notice("ok", "Saved. Relayarr sets up your apps now.")
             "setup" -> Ui.notice("ok", "Saved. Relayarr sets up its apps with these now.")
             "retried" -> Ui.notice("ok", "Setting the apps up again. This page shows how it went in a moment.")
+            "repaired" -> Ui.notice("ok", "Repaired ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
+            "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't repaired yet. If it's starting, try again in a moment; what it said is on its row.")
             "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and films from here.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
             "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")
@@ -1134,6 +1149,7 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
 
         private val CARD_CHECK = 3.seconds
         private val CONTINUE_CHECK = 10.seconds
+        private val REPAIR_WAIT = 60.seconds
         private const val TOO_MANY_CODES = "Too many wrong codes. Wait a while, then try again."
         private const val WRONG_CODE = "That isn't the setup code. Check it in the installer's last lines or Relayarr's log."
 
