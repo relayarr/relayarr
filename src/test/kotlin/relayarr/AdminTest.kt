@@ -246,6 +246,49 @@ class AdminTest {
     }
 
     @Test
+    fun `the household's Sonarr and Radarr each choose the quality profile for what Relayarr adds, the page winning`() = withPage(
+        env = mapOf("RELAYARR_RADARR_PROFILE" to "Ultra-HD"),
+        apps = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v3/qualityprofile" -> respond("""[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"},{"id":7,"name":"Relayarr HD-1080p"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                "/api/v3/system/status" -> respond("""{"version":"4.0.20.3014"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                else -> respondError(HttpStatusCode.NotFound)
+            }
+        }),
+    ) {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        post(
+            "/apps",
+            "sonarr.mode" to "mine", "sonarr.url" to "http://sonarr:8989", "sonarr.apiKey" to "k1",
+            "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k2",
+            "prowlarr.mode" to "own", "sabnzbd.mode" to "own",
+        )
+        assertNull(settings.get().apps["sonarr"]?.profile, "never chosen: as the environment says")
+        val page = get("/apps").bodyAsText()
+        fun dropdown(app: String) = page.substringAfter("<select name=\"$app.profile\">", "").substringBefore("</select>")
+        assertTrue("""<option value="" selected>Automatic: the one most of your shows use</option>""" in dropdown("sonarr"), page)
+        assertTrue("""<option value="HD-1080p">HD-1080p</option>""" in dropdown("sonarr"))
+        assertTrue("""<option value="Ultra-HD" selected>Ultra-HD</option>""" in dropdown("radarr"), "the environment's choice, until one's saved")
+        assertEquals("", dropdown("prowlarr"), "only Sonarr and Radarr have profiles")
+        assertFalse("Relayarr HD-1080p" in dropdown("sonarr"), "Relayarr's own is never one to choose")
+        // Saved as shown, touching neither dropdown: nothing pinned, so the environment keeps applying.
+        post("/apps", "sonarr.profile" to "", "sonarr.profileShown" to "", "radarr.profile" to "Ultra-HD", "radarr.profileShown" to "Ultra-HD", "sonarr.url" to "http://sonarr:8989")
+        assertNull(settings.get().apps["sonarr"]?.profile)
+        assertNull(settings.get().apps["radarr"]?.profile)
+        assertTrue("""<input type="hidden" name="radarr.profileShown" value="Ultra-HD">""" in get("/apps").bodyAsText())
+        post("/apps", "sonarr.profile" to "HD-1080p", "sonarr.profileShown" to "", "radarr.profile" to "", "radarr.profileShown" to "Ultra-HD")
+        val apps = settings.get().apps
+        assertEquals("HD-1080p", apps["sonarr"]?.profile)
+        assertEquals("", apps["radarr"]?.profile)
+        val config = Config(settings.get().asEnv(mapOf("RELAYARR_RADARR_PROFILE" to "Ultra-HD")))
+        assertEquals("HD-1080p", config.sonarrProfile)
+        assertNull(config.radarrProfile, "the page's Automatic wins over the environment's name")
+        // A name Sonarr no longer has stays listed, said so.
+        settings.update { s -> s.copy(apps = s.apps + ("sonarr" to s.apps.getValue("sonarr").copy(profile = "Gone"))) }
+        assertTrue("""<option value="Gone" selected>Gone (not in Sonarr)</option>""" in get("/apps").bodyAsText())
+    }
+
+    @Test
     fun `setup keeps the provider and indexers, a blank password or key keeping the one saved`() = withPage {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563", "usenet.ssl" to "on", "usenet.username" to "me", "usenet.password" to "pw",

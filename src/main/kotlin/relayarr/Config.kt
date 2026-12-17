@@ -25,7 +25,8 @@ data class App(val url: String, val apiKey: String) {
  *   `RELAYARR_COUCHDOG_ADDRESSES`, `RELAYARR_BEHIND_FORWARDING`: the adapter itself.
  * - `SONARR_URL` and `SONARR_API_KEY`, likewise `RADARR_`, `PROWLARR_`, `SABNZBD_` (with `SABNZBD_NZB_KEY`): the apps,
  *   each only when it's there. Their addresses are also where they reach each other, on one network.
- * - `RELAYARR_SETUP`: how the apps are set up ([SetupMode]); `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`,
+ * - `RELAYARR_SETUP`: how the apps are set up ([SetupMode]); `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE`: the
+ *   household's profile for what Relayarr adds to their apps; `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`,
  *   `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER`: where, in the apps.
  * - `USENET_HOST` (and `_PORT`, `_SSL`, `_USERNAME`, `_PASSWORD`, `_CONNECTIONS`), `INDEXER`, `INDEXER_API_KEY`,
  *   `INDEXER_URL`: the household's Usenet provider and indexer, asked of it, never signed up for.
@@ -112,8 +113,19 @@ class Config(env: Map<String, String>) {
     /** Where Sonarr and Radarr reach Relayarr's webhooks (`http://relayarr:8789/hooks` in the compose file); none without. */
     val hooksUrl: String? = env["RELAYARR_HOOKS_URL"]?.takeIf { it.isNotBlank() }?.trimEnd('/')
 
-    /** Whether Relayarr's profile turns down Opus audio, which some TV devices can't play (`RELAYARR_AVOID_OPUS`). */
+    /**
+     * Whether Relayarr's own profile turns down Opus audio, which some TV devices can't play (`RELAYARR_AVOID_OPUS`): in
+     * the apps that are Relayarr's own alone, as the household's keep their own profiles.
+     */
     val avoidOpus: Boolean = env["RELAYARR_AVOID_OPUS"]?.takeIf { it.isNotBlank() }?.toBooleanStrict() ?: false
+
+    /**
+     * The household's quality profile, by name, that the shows (`RELAYARR_SONARR_PROFILE`) and films
+     * (`RELAYARR_RADARR_PROFILE`) Relayarr adds to their own Sonarr and Radarr get: unset, the one most of their titles
+     * use ([relayarr.arr.AddProfile]). Its page's choice wins.
+     */
+    val sonarrProfile: String? = env[PROFILE_SETTING.getValue("SONARR")]?.trim()?.takeIf { it.isNotEmpty() }
+    val radarrProfile: String? = env[PROFILE_SETTING.getValue("RADARR")]?.trim()?.takeIf { it.isNotEmpty() }
     /** Whether Relayarr runs on Windows, where the apps' paths are Windows' own (`RELAYARR_WINDOWS` says so in tests). */
     val windows: Boolean = env["RELAYARR_WINDOWS"]?.isNotBlank() == true || relayarr.apps.Manifest.windows
 
@@ -184,6 +196,9 @@ class Config(env: Map<String, String>) {
         const val DEFAULT_HTTPS_PORT = 8790
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
         private val OFF = setOf("off", "false", "0", "none", "no")
+
+        /** Each app's profile setting, by the app's name (`SONARR`): only Sonarr and Radarr have profiles. */
+        val PROFILE_SETTING = mapOf("SONARR" to "RELAYARR_SONARR_PROFILE", "RADARR" to "RELAYARR_RADARR_PROFILE")
 
         /** A compose mapping's port on this machine: `8790:8790`, `127.0.0.1:8790:8790`, `8790:8790/tcp` → 8790. */
         fun hostPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->

@@ -26,17 +26,17 @@ data class SabTarget(val host: String, val port: Int, val useSsl: Boolean, val a
  * Sonarr's or Radarr's recipe:
  * - its root folder, [folder];
  * - hardlinks on, and the recycle bin in [recycle], kept 7 days;
- * - Relayarr's own profile, "Relayarr HD-1080p": the best copy there is, 1080p first, else 720p, else DVD or SD (never
- *   cinema copies, disc images, remuxes or 4K), upgrading until WEB 1080p (not Blu-ray, which would fetch every web
- *   1080p film again);
- * - with [avoidOpus] (`RELAYARR_AVOID_OPUS`, for TV devices that can't play Opus audio), the custom format "Relayarr
- *   Opus audio" (release title `\bOPUS\b`), scored -10000 in Relayarr's profile;
+ * - owning, Relayarr's own profile, "Relayarr HD-1080p": the best copy there is, 1080p first, else 720p, else DVD or
+ *   SD (never cinema copies, disc images, remuxes or 4K), upgrading until WEB 1080p (not Blu-ray, which would fetch
+ *   every web 1080p film again); and with [avoidOpus] (`RELAYARR_AVOID_OPUS`, for TV devices that can't play Opus
+ *   audio), the custom format "Relayarr Opus audio" (release title `\bOPUS\b`), scored -10000 in it;
  * - SABnzbd ([sab]) as its download client, in its category.
  *
  * Owning ([SetupMode.owns]), each is set to the recipe's value. Adopting, nothing of the household's is edited: what
- * Relayarr adds is its own, named so (its profile, its format, its download client where there's none at all, a root
- * folder where there's none at all), and the rest (hardlinks, the recycle bin) is only suggested. A key it sets, which
- * the app then masks, is set again when it changed ([secrets]).
+ * Relayarr adds is its own, named so (its download client where there's none at all, a root folder where there's none
+ * at all), and the rest (hardlinks, the recycle bin) is only suggested. Adopting adds no profile: titles get the
+ * household's own ([relayarr.arr.AddProfile]), and Relayarr's profile, where an older Relayarr added one, is removed
+ * once no title uses it. A key it sets, which the app then masks, is set again when it changed ([secrets]).
  */
 class ArrRecipe(
     private val client: ApiClient,
@@ -48,6 +48,8 @@ class ArrRecipe(
     private val avoidOpus: Boolean = false,
     private val secrets: Secrets = Secrets(),
     private val hook: HookTarget? = null,
+    /** Which of the household's profiles what Relayarr adds gets: worked out here, adopting, so adds needn't read the library. */
+    private val addProfile: relayarr.arr.AddProfile? = null,
 ) : Recipe {
     override val app: String get() = client.name
 
@@ -121,7 +123,51 @@ class ArrRecipe(
         }
     }
 
-    private suspend fun formatAndProfile(): List<Step> = buildList {
+    /**
+     * Adopting, Relayarr's own profile, left by an older Relayarr, removed: never one of theirs. Whether anything still
+     * uses it (titles, an import list, a Radarr collection) the app checks itself, refusing to remove it: an optional
+     * clean-up, so a refusal, or any failure, is only said in the log, once, and not asked again this start. Once it's
+     * gone, or kept, it isn't looked for again.
+     */
+    private suspend fun oldProfile(): Step? {
+        if (oldProfileSettled) return null
+        val ours = client.get("/api/v3/qualityprofile").arr().firstOrNull { it["name"].str() == PROFILE }
+        val id = ours?.get("id").int()
+        if (id == null) {
+            oldProfileSettled = true
+            return null
+        }
+        return Step("remove the profile \"$PROFILE\", unless something still uses it") {
+            oldProfileSettled = true
+            try {
+                client.delete("/api/v3/qualityprofile/$id")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.info("{}: keeping the profile \"{}\" an older Relayarr added ({}): change what uses it to one of yours, and it's removed on a later start", app, PROFILE, said(e))
+            }
+        }
+    }
+
+    @Volatile private var oldProfileSettled = false
+
+    private suspend fun formatAndProfile(): List<Step> {
+        if (mode.owns) return ownFormatAndProfile()
+        // The household's profile for what Relayarr adds, worked out now: a failure leaves it to the first add.
+        addProfile?.let { picker ->
+            try {
+                picker.warm()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.info("{}: couldn't work out which profile what Relayarr adds gets yet ({})", app, said(e))
+            }
+        }
+        return listOfNotNull(oldProfile())
+    }
+
+    /** Owning, Relayarr's own profile as the recipe has it, and Opus's format and score in it as [avoidOpus] says. */
+    private suspend fun ownFormatAndProfile(): List<Step> = buildList {
         val formats = client.get("/api/v3/customformat").arr()
         val opus = formats.firstOrNull { it["name"].str() == OPUS }
         if (avoidOpus && opus == null) {
@@ -132,7 +178,7 @@ class ArrRecipe(
             })
         }
 
-        // Relayarr's own profile, owning or adopting: it's Relayarr's, so it's kept as the recipe has it.
+        // Relayarr's own profile: it's Relayarr's, so it's kept as the recipe has it.
         val profiles = client.get("/api/v3/qualityprofile").arr()
         val hd = profiles.firstOrNull { it["name"].str() == PROFILE }
         if (hd == null) {
@@ -218,6 +264,7 @@ class ArrRecipe(
     }
 
     companion object {
+        private val log = org.slf4j.LoggerFactory.getLogger(ArrRecipe::class.java)
         const val HOOK_NAME = "Relayarr"
         private const val HOOK_USER = "relayarr"
 

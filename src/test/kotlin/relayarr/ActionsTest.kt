@@ -39,7 +39,11 @@ import kotlin.test.assertTrue
 class ActionsTest {
     /** An app kept in memory: lists by path, items by `path/id`, lookups answered from [catalogue], commands kept. */
     private class App(name: String, val catalogue: Map<String, JsonElement>, val ignoresFilters: Boolean = false) {
+        /** Its quality profiles: stock ones, and Relayarr's. */
+        var profiles = """[{"id":1,"name":"Any"},{"id":4,"name":"HD-1080p"},{"id":5,"name":"Ultra-HD"},{"id":7,"name":"Relayarr HD-1080p"}]"""
         val items = mutableMapOf<String, MutableList<JsonObject>>()
+        /** How many times its whole library was read. */
+        var libraryReads = 0
         val commands = mutableListOf<String>()
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
@@ -50,7 +54,7 @@ class ActionsTest {
                 path.contains("lookup") -> catalogue[request.url.parameters["term"] ?: request.url.parameters["tmdbId"] ?: request.url.parameters["imdbId"] ?: ""]?.let(::ok)
                     ?: if (path.endsWith("/lookup")) ok(JsonArray(emptyList())) else respondError(HttpStatusCode.NotFound)
                 path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
-                path == "/qualityprofile" -> ok(Json.parseToJsonElement("""[{"id":1,"name":"Any"},{"id":7,"name":"Relayarr HD-1080p"}]"""))
+                path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
                 path == "/queue" -> ok(Json.parseToJsonElement("""{"records":[],"totalRecords":0}"""))
                 path == "/episode/monitor" -> {
@@ -60,6 +64,7 @@ class ActionsTest {
                 }
                 request.method == HttpMethod.Get && parts.size > 1 && path in items -> ok(JsonArray(items.getValue(path)))
                 request.method == HttpMethod.Get && parts.size == 1 -> {
+                    if (request.url.parameters.isEmpty()) libraryReads++
                     var list = items[path].orEmpty()
                     if (!ignoresFilters) request.url.parameters.names().forEach { k ->
                         val v = request.url.parameters[k]!!
@@ -106,9 +111,9 @@ class ActionsTest {
     ))
 
     @Test
-    fun `a film new to Radarr is added with Relayarr's profile and looked for, and asked again claims nothing`() = runTest {
+    fun `a film new to Relayarr's own Radarr is added with Relayarr's profile and looked for, and asked again claims nothing`() = runTest {
         val app = radarr()
-        val actions = RadarrActions(app.client, null)
+        val actions = RadarrActions(app.client, null, owns = true)
         val first = actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
         check(first)
         assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = false), first.claim)
@@ -119,6 +124,79 @@ class ActionsTest {
         assertEquals(first.title, again.title)
         assertEquals(relayarr.protocol.Claim(emptyList(), alreadyHere = false, alreadyWanted = true), again.claim)
         assertEquals(1, app.items.getValue("/movie").size)
+    }
+
+    @Test
+    fun `in the household's Radarr a film gets the profile most of their films use, never Relayarr's`() = runTest {
+        val app = radarr()
+        // Theirs: two films on Ultra-HD, one on Any, and two an older Relayarr added with its own.
+        app.items["/movie"] = listOf(5, 1, 5, 7, 7).mapIndexed { i, p -> Json.parseToJsonElement("""{"id":${i + 1},"title":"Film $i","tmdbId":${9000 + i},"qualityProfileId":$p,"monitored":true}""").jsonObject }.toMutableList()
+        RadarrActions(app.client, null).get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(5, app.items.getValue("/movie").last()["qualityProfileId"].int())
+    }
+
+    @Test
+    fun `with no titles yet, the household's stock HD-1080p, else the first profile they have`() = runTest {
+        val app = radarr()
+        RadarrActions(app.client, null).get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(4, app.items.getValue("/movie").single()["qualityProfileId"].int())
+        val bare = radarr()
+        bare.profiles = """[{"id":3,"name":"Relayarr HD-1080p"},{"id":8,"name":"Mine"},{"id":9,"name":"Also mine"}]"""
+        RadarrActions(bare.client, null).get(GetRequest(ids = mapOf("tmdb" to "680")))
+        assertEquals(8, bare.items.getValue("/movie").single()["qualityProfileId"].int())
+        // A tie goes to the one the app lists first.
+        val tied = listOf(Json.parseToJsonElement("""{"id":3,"name":"Relayarr HD-1080p"}"""), Json.parseToJsonElement("""{"id":8,"name":"A"}"""), Json.parseToJsonElement("""{"id":9,"name":"B"}"""))
+        assertEquals(8, relayarr.arr.AddProfile.pick(tied, listOf(9, 8, 3, 3, 3))!!["id"].int())
+    }
+
+    @Test
+    fun `a profile chosen by name wins, in any case, and one they don't have falls back to the most used`() = runTest {
+        val app = sonarr()
+        SonarrActions(app.client, null, profile = "ultra-hd").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(5, app.items.getValue("/series").single()["qualityProfileId"].int())
+        val other = sonarr()
+        SonarrActions(other.client, null, profile = "Gone").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(4, other.items.getValue("/series").single()["qualityProfileId"].int())
+        // Relayarr's own Sonarr: Relayarr's profile, whatever's chosen for the household's.
+        val own = sonarr()
+        SonarrActions(own.client, null, owns = true, profile = "Ultra-HD").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(7, own.items.getValue("/series").single()["qualityProfileId"].int())
+    }
+
+    @Test
+    fun `Relayarr's own profile is never taken as the household's choice, named in any case`() = runTest {
+        val app = sonarr()
+        SonarrActions(app.client, null, profile = "relayarr hd-1080p").get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1)))
+        assertEquals(4, app.items.getValue("/series").single()["qualityProfileId"].int(), "the automatic pick: their stock HD-1080p")
+    }
+
+    @Test
+    fun `the most-used pick is kept for hours, read again once that's passed or its profile is gone`() = runTest {
+        val app = radarr()
+        app.items["/movie"] = mutableListOf(Json.parseToJsonElement("""{"id":1,"title":"Theirs","tmdbId":1,"qualityProfileId":5,"monitored":true}""").jsonObject)
+        val time = kotlin.time.TestTimeSource()
+        val picker = relayarr.arr.AddProfile(app.client, "/api/v3/movie", owns = false, time = time)
+        picker.warm()
+        assertEquals(1, app.libraryReads)
+        // The household moves everything to HD-1080p: kept as it was, for now.
+        app.items.getValue("/movie").replaceAll { JsonObject(it + ("qualityProfileId" to JsonPrimitive(4))) }
+        repeat(3) { assertEquals(5, picker.id()) }
+        assertEquals(1, app.libraryReads, "an add reads the profiles alone")
+        time += relayarr.arr.AddProfile.KEPT_FOR
+        assertEquals(4, picker.id())
+        assertEquals(2, app.libraryReads)
+        // Its profile gone: worked out again at once.
+        app.items.getValue("/movie").replaceAll { JsonObject(it + ("qualityProfileId" to JsonPrimitive(5))) }
+        app.profiles = """[{"id":1,"name":"Any"},{"id":5,"name":"Ultra-HD"}]"""
+        assertEquals(5, picker.id())
+        assertEquals(3, app.libraryReads)
+    }
+
+    @Test
+    fun `the profile is chosen in the environment by name, for the household's Sonarr and Radarr each`() {
+        val config = Config(mapOf("RELAYARR_SONARR_PROFILE" to " HD-1080p ", "RELAYARR_RADARR_PROFILE" to ""))
+        assertEquals("HD-1080p", config.sonarrProfile)
+        assertEquals(null, config.radarrProfile, "blank is unset: the most used")
     }
 
     @Test
