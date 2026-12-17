@@ -13,6 +13,8 @@ import relayarr.downloads.RadarrDownloads
 import relayarr.downloads.Sabnzbd
 import relayarr.downloads.SonarrDownloads
 import relayarr.protocol.DownloadRef
+import relayarr.protocol.EpisodeNumber
+import relayarr.protocol.QueueItem
 import relayarr.protocol.ProtocolJson
 import relayarr.protocol.Statuses
 import java.time.Instant
@@ -144,5 +146,56 @@ class DownloadsTest {
         assertEquals("Inception", downloads.card(4)!!.name)
         assertNull(downloads.card(5))
         assertEquals("https://image.tmdb.org/p.jpg", downloads.describe(DownloadRef(4, name = "Old name")).poster)
+    }
+
+    @Test
+    fun `a season pack is one queue item, with every episode it holds, paused as SABnzbd says`() = runTest {
+        val episodes = (1..2).joinToString(",", "[", "]") { n ->
+            """{"id":$n,"seasonNumber":1,"episodeNumber":$n,"monitored":true,"hasFile":false,"airDateUtc":"2026-01-0${n}T00:00:00Z"}"""
+        }
+        val record = { id: Int, n: Int, job: String ->
+            """{"id":$id,"seriesId":1,"episodeId":$n,"downloadId":"$job","title":"Severance.S01.1080p","status":"paused",
+                |"trackedDownloadState":"downloading","episode":{"id":$n,"seasonNumber":1,"episodeNumber":$n}}""".trimMargin()
+        }
+        val sonarr = app("Sonarr", mapOf(
+            "/api/v3/series/1" to """{"id":1,"title":"Severance","tvdbId":371980,"path":"/tv/Severance"}""",
+            "/api/v3/episode" to episodes,
+            "/api/v3/history/series" to "[]",
+            "/api/v3/queue" to """{"records":[${record(78, 2, "SAB_P")},${record(77, 1, "SAB_P")}]}""",
+        ))
+        var slots = """[{"nzo_id":"SAB_P","status":"Paused","mb":"100","mbleft":"60"}]"""
+        val sab = Sabnzbd(ApiClient(HttpClient(MockEngine { request ->
+            val mode = (request.body as FormDataContent).formData["mode"]
+            respond(if (mode == "queue") """{"queue":{"slots":$slots}}""" else """{"history":{"slots":[]}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        }), "SABnzbd", "http://sab", ""), "sabkey")
+        val downloads = SonarrDownloads(sonarr, sab, clock)
+        val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
+        check(listOf(status))
+        val item = status.items!!.single()
+        assertEquals(77, item.id)
+        assertEquals("Severance.S01.1080p", item.name)
+        assertEquals(listOf(EpisodeNumber(1, 1, 1), EpisodeNumber(1, 2, 2)), item.episodes)
+        assertTrue(item.paused)
+
+        slots = """[{"nzo_id":"SAB_P","status":"Downloading","mb":"100","mbleft":"40"}]"""
+        val later = downloads.progress(listOf(status)).single()
+        check(listOf(later))
+        assertEquals(false, later.items!!.single().paused)
+    }
+
+    @Test
+    fun `a stuck item says what's wrong with it, and a status with nothing queued lists none`() = runTest {
+        val radarr = app("Radarr", mapOf(
+            "/api/v3/movie/4" to movie,
+            "/api/v3/history/movie" to "[]",
+            "/api/v3/queue" to """{"records":[{"id":12,"movieId":4,"downloadId":"SAB_1","title":"Inception.2010.1080p","trackedDownloadState":"importPending",
+                |"trackedDownloadStatus":"warning","statusMessages":[{"messages":["No files found are eligible for import"]}]}]}""".trimMargin(),
+        ))
+        val status = RadarrDownloads(radarr, sab("[]"), clock).status(listOf(DownloadRef(4))).single()
+        check(listOf(status))
+        assertEquals(listOf(QueueItem(12, "Inception.2010.1080p", problem = "No files found are eligible for import")), status.items)
+
+        val empty = app("Radarr", mapOf("/api/v3/movie/4" to movie, "/api/v3/history/movie" to "[]", "/api/v3/queue" to """{"records":[]}"""))
+        assertNull(RadarrDownloads(empty, sab("[]"), clock).status(listOf(DownloadRef(4))).single().items)
     }
 }

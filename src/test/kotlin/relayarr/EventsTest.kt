@@ -86,6 +86,7 @@ class EventsTest {
         val later = EventLog(dir, clock)
         assertEquals(4, later.append("shows-1", event("changed")))
         assertNull(later.after("shows-1", 0), "1 to 3 are gone")
+        assertEquals(4, later.first("shows-1"), "a gone names 4, the first still kept")
         assertEquals(listOf(4L), later.after("shows-1", 3)!!.map { it["seq"]!!.jsonPrimitive.long })
         Files.readAllLines(dir.resolve("shows-1.jsonl")).forEach { Schemas.check("events.json#/\$defs/Event", it) }
     }

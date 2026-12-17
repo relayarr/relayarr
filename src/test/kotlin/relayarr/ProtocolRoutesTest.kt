@@ -312,7 +312,7 @@ class ProtocolRoutesTest {
         val text = test.client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", text)
         val handshake = Json.parseToJsonElement(text).jsonObject
-        assertEquals(5, handshake["revision"]!!.jsonPrimitive.int)
+        assertEquals(7, handshake["revision"]!!.jsonPrimitive.int)
         val pairing = handshake["pairing"]!!.jsonObject
         assertEquals("/", pairing["page"]!!.jsonPrimitive.content)
         assertNull(pairing["port"])

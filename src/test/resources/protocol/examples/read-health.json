@@ -1,0 +1,8 @@
+{
+ "$schema": "calls.json#/$defs/Health",
+ "state": "fine",
+ "eventsSent": {
+  "films-2026-12-16": 31
+ },
+ "reachesCouchdog": true
+}

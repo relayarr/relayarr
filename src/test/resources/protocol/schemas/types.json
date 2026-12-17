@@ -642,12 +642,48 @@
         },
         "ids": {
           "$ref": "types.json#/$defs/Ids"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/QueueItem"
+          }
         }
       },
       "required": [
         "ref",
         "name",
         "state"
+      ]
+    },
+    "QueueItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/EpisodeNumber"
+          }
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
       ]
     },
     "Said": {
@@ -693,6 +729,10 @@
         "said": {
           "type": "string",
           "minLength": 1
+        },
+        "from": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "required": [

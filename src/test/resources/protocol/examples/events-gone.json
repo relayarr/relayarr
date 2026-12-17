@@ -1,0 +1,6 @@
+{
+ "$schema": "types.json#/$defs/Error",
+ "error": "gone",
+ "said": "Events before 212 are no longer kept",
+ "from": 212
+}

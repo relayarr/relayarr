@@ -136,6 +136,10 @@ class EventLog(private val folder: Path, private val clock: Clock = Clock.system
     fun sendable(stream: String, after: Long, limit: Int = PAGE): List<JsonObject> =
         events[stream].orEmpty().filter { it.seq() > after }.take(limit)
 
+    /** The first event [stream] still keeps; keeping none, the number its next event will have. */
+    @Synchronized
+    fun first(stream: String): Long = events[stream]?.firstOrNull()?.seq() ?: ((streams[stream]?.last ?: 0L) + 1)
+
     /** [stream]'s events after [after], at most [limit]; null when some of them are older than it keeps (`gone`). */
     @Synchronized
     fun after(stream: String, after: Long, limit: Int = PAGE): List<JsonObject>? {

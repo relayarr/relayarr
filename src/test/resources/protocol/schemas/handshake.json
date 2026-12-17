@@ -102,6 +102,13 @@
         "page",
         "said"
       ]
+    },
+    "events": {
+      "type": "string",
+      "enum": [
+        "send",
+        "read"
+      ]
     }
   },
   "required": [

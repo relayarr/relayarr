@@ -1,0 +1,6 @@
+{"$schema":"calls.json#/$defs/Statuses","statuses":[
+ {"ref":{"title":12,"seasons":[3]},"name":"Example Show","state":"downloading","sizeBytes":2147483648,"leftBytes":805306368,
+  "progress":0.4,"problem":"An episode's download can't be imported","ids":{"tmdb":"1399"},
+  "items":[{"id":77,"name":"Example.Show.S03E01.1080p.WEB","episodes":[{"season":3,"number":1}],"paused":true},
+           {"id":78,"name":"Example.Show.S03E02.1080p.WEB","episodes":[{"season":3,"number":2}],"problem":"Its file has no video it can read"}]},
+ {"ref":{"title":7},"name":"Example Film","state":"searching","lastSearchedAt":"2026-12-13T19:40:00Z"}]}
