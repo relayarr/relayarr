@@ -7,10 +7,19 @@ package relayarr.popular
 class Change(val what: String, val run: suspend () -> Unit)
 
 /** What an Apply did, or (planning) would do: the changes, in words, and why the app refused one, in its own words. */
-data class Applied(val app: String, val setting: String, val changes: List<String>, val planned: Boolean, val refused: String? = null) {
+data class Applied(
+    val app: String,
+    val setting: String,
+    val changes: List<String>,
+    val planned: Boolean,
+    val refused: String? = null,
+    /** Why nothing was written though something may have been asked: what was kept, and how to change it. */
+    val kept: String? = null,
+) {
     /** One sentence for the page. */
     fun said(): String = when {
         refused != null -> "$app refused: $refused"
+        kept != null -> kept
         changes.isEmpty() -> "$app already has that: nothing to change."
         planned -> "Plan only, so nothing was changed. Applying would ${changes.joinToString("; ")}."
         else -> "Done: ${changes.joinToString("; ").replaceFirstChar(Char::uppercase)}."

@@ -70,10 +70,16 @@ class SabSettings(private val client: ApiClient, private val apiKey: String, pri
      */
     private suspend fun setSchedule(lines: List<String>, inForce: String?) {
         call("set_config", "section" to "misc", "keyword" to "schedlines", "value" to scheduleValue(lines))
-        val loaded = runCatching { restartScheduler() }
+        val notLoaded = try {
+            restartScheduler()
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
         if (inForce != null) call("config", "name" to "speedlimit", "value" to inForce)
-        loaded.exceptionOrNull()?.let { e ->
-            if (e is kotlinx.coroutines.CancellationException) throw e
+        notLoaded?.let { e ->
             throw ApiException("SABnzbd", (e as? ApiException)?.status ?: OK,
                 "it saved the new schedule but didn't load it (${(e as? ApiException)?.said ?: e.message}), so it takes effect once SABnzbd restarts")
         }

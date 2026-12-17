@@ -93,7 +93,8 @@ internal class AppSettings(
                 when (form["choice"]) {
                     "on" -> apply(app.title, setting, plan) { arr(app, client).changes(format, true) }
                     "off" -> apply(app.title, setting, plan) { arr(app, client).changes(format, false) }
-                    else -> Applied(app.title, setting, emptyList(), plan)
+                    "keep" -> Applied(app.title, setting, emptyList(), plan, kept = "Your own score stays as it is, so nothing was changed. Pick On or Off to change it.")
+                    else -> Applied(app.title, setting, emptyList(), plan, kept = "Nothing was changed: pick On or Off first.")
                 }
             }
             OwnApp.SABNZBD -> {
@@ -104,10 +105,10 @@ internal class AppSettings(
                         val scheduled = form["scheduled"] != null
                         val from = form["fullFrom"]?.toIntOrNull()?.takeIf { scheduled && it in HOURS }
                         val until = form["fullUntil"]?.toIntOrNull()?.takeIf { scheduled && it in HOURS }
-                        apply(app.title, setting, plan) {
-                            // A speed schedule of the household's own shape is replaced only when that's asked for.
-                            if (form["replace"] == null && sab.read().speed.custom.isNotEmpty()) emptyList() else sab.speedChanges(limit, from, until)
-                        }
+                        // A speed schedule of the household's own shape is replaced only when that's asked for.
+                        val keeps = form["replace"] == null && runCatching { sab.read().speed.custom.isNotEmpty() }.getOrDefault(false)
+                        if (keeps) Applied(app.title, setting, emptyList(), plan, kept = "Your own speed schedule is kept, so nothing was changed. Tick Replace to use this limit instead.")
+                        else apply(app.title, setting, plan) { sab.speedChanges(limit, from, until) }
                     }
                     REMOVE_FAILED -> apply(app.title, setting, plan) { sab.removeFailedChanges(form["on"] != null) }
                     else -> Applied(app.title, setting, emptyList(), plan, refused = "there's no such setting")
@@ -222,7 +223,7 @@ $body
 <label class="check"><input type="checkbox" name="scheduled"${if (scheduled) " checked" else ""}> Full speed from ${hours("fullFrom", speed.fullFrom ?: NIGHT_FROM)} until ${hours("fullUntil", speed.fullUntil ?: NIGHT_UNTIL)}</label>${if (speed.custom.isNotEmpty()) """
 <label class="check"><input type="checkbox" name="replace"> Replace your speed schedule with this</label>""" else ""}"""
         return setting(OwnApp.SABNZBD, SPEED, "Download speed limit", esc(now),
-            esc("Leave it blank for no limit. Kept as speed lines in SABnzbd's own schedule, so it holds after a restart${if (speed.custom.isNotEmpty()) ". Your speed schedule stays unless you tick Replace" else ""}."), speedForm) +
+            esc("${if (speed.custom.isNotEmpty()) "Your speed schedule stays unless you tick Replace. " else ""}Leave it blank for no limit. Kept as speed lines in SABnzbd's own schedule, so it holds after a restart."), speedForm) +
             setting(OwnApp.SABNZBD, REMOVE_FAILED, "Remove failed downloads automatically", if (state.removeFailed) "On" else "Off",
                 esc("Every night at ${SabSettings.hour(SabSettings.CLEAN_AT)}, SABnzbd removes failed downloads and their files from its history, long after Sonarr and Radarr have seen them fail and looked for another."),
                 """<label class="check"><input type="checkbox" name="on"${if (state.removeFailed) " checked" else ""}> On</label>""")

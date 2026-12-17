@@ -29,7 +29,7 @@ import java.nio.file.Files
  * household's (with a format already on), its Radarr Relayarr's own, its SABnzbd the household's with a speed limit at
  * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). After the port, any of:
  * `plan` (RELAYARR_SETUP=plan), `refusing` (its Radarr refuses every change), `own-schedule` (its SABnzbd has a speed
- * schedule of its own shape).
+ * schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own).
  */
 object SettingsPagePictures {
     @JvmStatic
@@ -66,6 +66,13 @@ object SettingsPagePictures {
             }
         })
         runBlocking { ArrSettings(ApiClient(apps, "Sonarr", "http://sonarr:8989", "k")) { 4 }.changes(ArrSettings.Format.X265, true).forEach { it.run() } }
+        if ("own-score" in args) {
+            // The household's own score on that format: x265 turned down.
+            val p = sonarr.profiles.getValue(4)
+            sonarr.profiles[4] = kotlinx.serialization.json.JsonObject(p + ("formatItems" to kotlinx.serialization.json.JsonArray(p["formatItems"].let { it as kotlinx.serialization.json.JsonArray }.map { item ->
+                kotlinx.serialization.json.JsonObject((item as kotlinx.serialization.json.JsonObject) + ("score" to kotlinx.serialization.json.JsonPrimitive(-10000)))
+            })))
+        }
         val sources = listOf(FakeSource(), FakeSource("films", "movie"))
         val connector = Connector(Pairings(StateStore(dir), sources), sources, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
