@@ -72,6 +72,36 @@ class DownloadsTest {
     }
 
     @Test
+    fun `a download paused once begun stays downloading, with no time left, and one paused before it began is waiting`() = runTest {
+        val radarr = app("Radarr", mapOf(
+            "/api/v3/movie/4" to movie,
+            "/api/v3/history/movie" to """[{"eventType":"grabbed","downloadId":"SAB_1","date":"2026-12-14T11:30:00Z"}]""",
+            "/api/v3/queue" to """{"records":[]}""",
+        ))
+        // As SABnzbd says it: a job paused alone is "Paused"; with all of SABnzbd paused, its jobs are "Queued".
+        for ((allPaused, status, left, state) in listOf(
+            listOf(false, "Paused", 600, "downloading"),
+            listOf(true, "Queued", 600, "downloading"),
+            listOf(false, "Paused", 1000, "queued"),
+            listOf(true, "Queued", 1000, "queued"),
+        )) {
+            val sab = Sabnzbd(ApiClient(HttpClient(MockEngine { request ->
+                val mode = (request.body as FormDataContent).formData["mode"]
+                val slots = """[{"nzo_id":"SAB_1","status":"$status","mb":"1000","mbleft":"$left","timeleft":"0:00:00"}]"""
+                respond(if (mode == "queue") """{"queue":{"paused":$allPaused,"slots":$slots}}""" else """{"history":{"slots":[]}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            }), "SABnzbd", "http://sab", ""), "sabkey")
+            val downloads = RadarrDownloads(radarr, sab, clock)
+            val status = downloads.status(listOf(DownloadRef(title = 4))).single()
+            val case = "all paused: $allPaused, $status, $left MB left"
+            assertEquals(state, status.state, case)
+            assertNull(status.secondsLeft, case)
+            val later = downloads.progress(listOf(status.copy(state = "queued"))).single()
+            assertEquals(state, later.state, case)
+            assertNull(later.secondsLeft, case)
+        }
+    }
+
+    @Test
     fun `on disk, still looked for, stopped, and gone`() = runTest {
         fun radarr(movie: String?) = app("Radarr", buildMap {
             movie?.let { put("/api/v3/movie/4", it) }

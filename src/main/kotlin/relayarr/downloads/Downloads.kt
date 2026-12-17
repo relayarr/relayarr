@@ -160,7 +160,7 @@ abstract class ArrDownloads(
         return sent.map { status ->
             val queued = jobsOf[status.ref.card].orEmpty().mapNotNull { queue.queued[it] }
             if (queued.isEmpty()) return@map status
-            status.withSabnzbd(queued).copy(progress = sharesOf[status.ref.card]?.progress { job -> queue.queued[job]?.let(::fraction) })
+            status.withSabnzbd(queued, queue.paused == true).copy(progress = sharesOf[status.ref.card]?.progress { job -> queue.queued[job]?.let(::fraction) })
         }
     }
 
@@ -248,7 +248,7 @@ abstract class ArrDownloads(
     ): DownloadStatus {
         jobsOf[ref.card] = jobs
         val queued = jobs.mapNotNull { sab.queued[it] }
-        val downloading = queued.filter { it["status"].str() in SAB_DOWNLOADING }
+        val downloading = queued.filter { downloading(it, sab.paused == true) }
         // Finished in SABnzbd but not imported yet: being unpacked, or waiting for the app to pick it up.
         val unpacking = jobs.mapNotNull { sab.finished[it] }.filter { it["status"].str() != SAB_FAILED }
         val problem = problemOf(active)
@@ -269,7 +269,7 @@ abstract class ArrDownloads(
         }
         val withState = copy(state = state, problem = problem, retrying = retrying, items = items(behind(ref, active, queue), sab))
         return when {
-            queued.isNotEmpty() -> withState.withSabnzbd(queued, keepState = true)
+            queued.isNotEmpty() -> withState.withSabnzbd(queued, sab.paused == true, keepState = true)
             active.isNotEmpty() -> withState.copy(
                 sizeBytes = active.sumOf { it["size"].double() ?: 0.0 }.toLong().takeIf { it > 0 },
                 leftBytes = active.sumOf { it["sizeleft"].double() ?: 0.0 }.toLong(),
@@ -279,17 +279,30 @@ abstract class ArrDownloads(
         }
     }
 
-    /** Its progress from SABnzbd's own figures (in MB) for its [queued] jobs; and whether it's downloading or waiting, unless [keepState]. */
-    private fun DownloadStatus.withSabnzbd(queued: List<JsonElement>, keepState: Boolean = false): DownloadStatus = copy(
+    /**
+     * Its progress from SABnzbd's own figures (in MB) for its [queued] jobs ([allPaused]: all of SABnzbd is paused); and
+     * whether it's downloading or waiting, unless [keepState]. A paused job says no time left: SABnzbd's is 0 then.
+     */
+    private fun DownloadStatus.withSabnzbd(queued: List<JsonElement>, allPaused: Boolean, keepState: Boolean = false): DownloadStatus = copy(
         state = when {
             keepState -> state
-            queued.any { it["status"].str() in SAB_DOWNLOADING } -> DOWNLOADING
+            queued.any { downloading(it, allPaused) } -> DOWNLOADING
             else -> QUEUED
         },
         sizeBytes = queued.sumOf { it["mb"].double() ?: 0.0 }.times(BYTES_PER_MB).toLong().takeIf { it > 0 },
         leftBytes = queued.sumOf { it["mbleft"].double() ?: 0.0 }.times(BYTES_PER_MB).toLong(),
-        secondsLeft = queued.mapNotNull { seconds(it["timeleft"].str()) }.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
+        secondsLeft = queued.filterNot { allPaused || it["status"].str() == SAB_PAUSED }
+            .mapNotNull { seconds(it["timeleft"].str()) }.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
     )
+
+    /**
+     * Whether a SABnzbd job is downloading: moving, or paused (on its own, or with all of SABnzbd: [allPaused]) once it's
+     * begun, as a download's state stays what it was while it's paused (spec §6.3). One paused before it began is waiting.
+     */
+    private fun downloading(job: JsonElement, allPaused: Boolean): Boolean {
+        val status = job["status"].str()
+        return status in SAB_DOWNLOADING || (status == SAB_PAUSED || allPaused) && fraction(job) > 0
+    }
 
     /** How much of a SABnzbd job is downloaded, 0–1 (0 when it doesn't say its size). */
     protected fun fraction(job: JsonElement): Double {
