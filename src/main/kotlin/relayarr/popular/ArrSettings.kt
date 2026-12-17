@@ -43,8 +43,7 @@ class ArrSettings(private val client: ApiClient, private val profileId: suspend 
             return when (this) {
                 LANGUAGE -> spec["implementation"].str() == "LanguageSpecification" && negate && value.int() == ORIGINAL_LANGUAGE &&
                     spec.field("exceptLanguage").bool() != true
-                X265 -> spec["implementation"].str() == "ReleaseTitleSpecification" && !negate &&
-                    value.str()?.lowercase()?.let { "265" in it || "hevc" in it } == true
+                X265 -> spec["implementation"].str() == "ReleaseTitleSpecification" && !negate && value.str()?.let(::findsX265) == true
             }
         }
 
@@ -75,12 +74,14 @@ class ArrSettings(private val client: ApiClient, private val profileId: suspend 
         }
     }
 
-    /** How a format stands now: the profile it's read in, the household's format that matches (if any) and its score there. */
-    data class State(val profile: String, val format: String?, val score: Int) {
-        fun on(format: Format): Boolean = when (format) {
-            Format.LANGUAGE -> score <= LANGUAGE_SCORE
-            Format.X265 -> score > 0
-        }
+    /**
+     * How a format stands now: the profile it's read in, the household's format that matches (if any) and its score
+     * there. On is Relayarr's score, off is none; any other is the household's own ([own]), which only an explicit
+     * On or Off changes.
+     */
+    data class State(val profile: String, val format: String?, val score: Int, val onScore: Int) {
+        val on: Boolean get() = format != null && score == onScore
+        val own: Boolean get() = format != null && score != 0 && score != onScore
     }
 
     /** [format] as it stands now, read from the app. */
@@ -88,7 +89,7 @@ class ArrSettings(private val client: ApiClient, private val profileId: suspend 
         val profile = client.get("/api/v3/qualityprofile/${profileId()}")
         val found = client.get("/api/v3/customformat").arr().firstOrNull(format::matches)
         val score = found?.let { f -> profile["formatItems"].arr().firstOrNull { it["format"].int() == f["id"].int() }?.get("score").int() } ?: 0
-        return State(profile["name"].str().orEmpty(), found?.get("name").str(), score)
+        return State(profile["name"].str().orEmpty(), found?.get("name").str(), score, format.onScore)
     }
 
     /** The changes turning [format] [on] (or off) takes: none when it's already so. */
@@ -139,6 +140,21 @@ class ArrSettings(private val client: ApiClient, private val profileId: suspend 
         const val X265_TITLE = """[xh][ ._-]?265|\bHEVC(\b|\d)"""
 
         private fun JsonElement.fieldValue(): JsonElement? = field("value")
+
+        private val X265_TITLES = listOf("Show.S01E01.1080p.WEB.x265-GRP", "Film.2024.1080p.BluRay.HEVC-GRP", "Show.S01E01.1080p.WEB.h265-GRP")
+        private val OTHER_TITLES = listOf("Show.S01E01.1080p.WEB.x264-GRP", "Film.2024.1080p.BluRay.AVC-GRP")
+
+        /**
+         * Whether a release-title [pattern] finds x265 releases: one plainly about x265, HEVC or h265 (no lookaround,
+         * which can mean the opposite), matching sample x265 titles and not others, as the apps match (ignoring case).
+         */
+        fun findsX265(pattern: String): Boolean {
+            val lower = pattern.lowercase()
+            if ("(?" in lower.replace("(?i)", "").replace("(?:", "")) return false
+            if (listOf("265", "hevc").none { it in lower }) return false
+            val regex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull() ?: return false
+            return X265_TITLES.any { regex.containsMatchIn(it) } && OTHER_TITLES.none { regex.containsMatchIn(it) }
+        }
 
         private fun JsonElement.field(name: String): JsonElement? = this["fields"].arr().firstOrNull { it["name"].str() == name }?.get("value")
     }

@@ -69,18 +69,24 @@ class SabSettings(private val client: ApiClient, private val apiKey: String, pri
      * the same: its API keeps a new schedule but doesn't load it), and the speed [inForce] now set at once.
      */
     private suspend fun setSchedule(lines: List<String>, inForce: String?) {
-        call("set_config", "section" to "misc", "keyword" to "schedlines", "value" to lines.joinToString(", "))
-        restartScheduler()
+        call("set_config", "section" to "misc", "keyword" to "schedlines", "value" to scheduleValue(lines))
+        val loaded = runCatching { restartScheduler() }
         if (inForce != null) call("config", "name" to "speedlimit", "value" to inForce)
+        loaded.exceptionOrNull()?.let { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw ApiException("SABnzbd", (e as? ApiException)?.status ?: OK,
+                "it saved the new schedule but didn't load it (${(e as? ApiException)?.said ?: e.message}), so it takes effect once SABnzbd restarts")
+        }
     }
 
     /**
-     * SABnzbd loads its schedule again when its scheduling page saves; asked with nothing to add, that page only saves
-     * and loads it again. It answers by sending the browser back to its page, which is how it says it's done.
+     * SABnzbd loads its schedule again when its scheduling page saves; asked with nothing to add (and its arguments
+     * empty, which it reads whatever else is asked), that page only saves and loads it again. It answers by sending the
+     * browser back to its page, which is how it says it's done.
      */
     private suspend fun restartScheduler() {
         try {
-            client.form("/config/scheduling/addSchedule", "apikey" to apiKey)
+            client.form("/config/scheduling/addSchedule", "apikey" to apiKey, "arguments" to "")
         } catch (e: relayarr.arr.NotItsApi) {
             // Its page, not JSON: it took it.
         } catch (e: ApiException) {
@@ -114,6 +120,16 @@ class SabSettings(private val client: ApiClient, private val apiKey: String, pri
         private val REDIRECTS = 300..399
 
         fun isSpeed(line: String) = line.split(" ").getOrNull(4) == SPEEDLIMIT
+
+        /**
+         * The schedule's [lines] as `set_config` keeps them: SABnzbd splits a value on commas, and one with no comma on
+         * every space, so a single line gets a comma after it to stay one line.
+         */
+        fun scheduleValue(lines: List<String>): String = when (lines.size) {
+            0 -> ""
+            1 -> lines.single() + ","
+            else -> lines.joinToString(", ")
+        }
 
         /**
          * The schedule's speed lines for a [limit] in MB/s: none without one; one line at all hours (every day at
@@ -157,5 +173,25 @@ class SabSettings(private val client: ApiClient, private val apiKey: String, pri
         fun mb(value: Double): String = if (value == Math.floor(value)) value.toLong().toString() else value.toString()
 
         fun hour(h: Int) = "%02d:00".format(h)
+
+        private val DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+        /** One speed line of SABnzbd's schedule in words: "50% from 09:00, Mon–Fri". */
+        fun describe(line: String): String {
+            val p = line.split(" ")
+            if (p.size < 6) return line
+            val time = "%02d:%02d".format(p[2].toIntOrNull() ?: return line, p[1].toIntOrNull() ?: return line)
+            val days = when (p[3]) {
+                EVERY_DAY -> "every day"
+                "12345" -> "Mon–Fri"
+                "67" -> "Sat–Sun"
+                else -> p[3].mapNotNull { c -> c.digitToIntOrNull()?.let { DAYS.getOrNull(it - 1) } }.joinToString(", ").ifEmpty { "every day" }
+            }
+            val speed = when (val v = p[5]) {
+                "0" -> "full speed"
+                else -> parseMb(v)?.let { "${mb(it)} MB/s" } ?: v
+            }
+            return "$speed from $time, $days${if (p[0] != "1") " (turned off)" else ""}"
+        }
     }
 }

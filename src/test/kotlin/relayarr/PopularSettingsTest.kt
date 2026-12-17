@@ -121,12 +121,21 @@ class PopularSettingsTest {
         var schedulerRestarts = 0
         val calls = mutableListOf<String>()
         var locked = false
+        var pageRefused = false
+
+        /** A list setting as SABnzbd 5.1.3's `OptionList.set` keeps a string: split on commas, or with none, on every space. */
+        fun optionList(value: String): List<String> =
+            if ('"' !in value && ',' !in value) value.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            else Regex("""'.*?'|".*?"|[^'",\s][^,]*""").findAll(value).map { it.value }.toList()
 
         suspend fun MockRequestHandleScope.handle(request: HttpRequestData): HttpResponseData {
             val form = formOf(request)
             assertTrue("apikey" !in request.url.parameters, "the key never in the address")
             if (request.url.encodedPath == "/config/scheduling/addSchedule") {
                 assertEquals("sab-key", form["apikey"])
+                // As SABnzbd 5.1.3's: it strips its arguments before anything else, so without them it fails (500).
+                if ("arguments" !in form) return respondError(HttpStatusCode.InternalServerError)
+                if (pageRefused) return respondError(HttpStatusCode.Forbidden)
                 schedulerRestarts++
                 return respond("", HttpStatusCode.SeeOther, headersOf("Location", "/config/scheduling/"))
             }
@@ -138,7 +147,7 @@ class PopularSettingsTest {
                 "get_config" -> json(buildJsonObject { put("config", buildJsonObject { put("misc", buildJsonObject { put("schedlines", JsonArray(lines.map(::JsonPrimitive))) }) }) })
                 "set_config" -> {
                     assertEquals("schedlines", form["keyword"])
-                    lines = form["value"]!!.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    lines = optionList(form["value"]!!)
                     json(buildJsonObject { put("config", buildJsonObject {}) })
                 }
                 "config" -> {
@@ -179,7 +188,7 @@ class PopularSettingsTest {
     fun `only the original language adds its format where there's none, scores it -10000, and turns off to 0`() = runBlocking {
         val fake = FakeArr()
         val settings = arrSettings(fake)
-        assertFalse(settings.read(ArrSettings.Format.LANGUAGE).on(ArrSettings.Format.LANGUAGE))
+        assertFalse(settings.read(ArrSettings.Format.LANGUAGE).on)
         val done = apply("Sonarr", "language", plan = false) { settings.changes(ArrSettings.Format.LANGUAGE, true) }
         assertNull(done.refused)
         assertEquals(listOf("POST /api/v3/customformat", "PUT /api/v3/qualityprofile/4"), fake.changes)
@@ -191,7 +200,7 @@ class PopularSettingsTest {
         assertEquals(-10000, fake.score(4, "Not original language"))
         assertEquals(0, fake.score(1, "Not original language"), "only the profile titles get")
         val state = settings.read(ArrSettings.Format.LANGUAGE)
-        assertTrue(state.on(ArrSettings.Format.LANGUAGE))
+        assertTrue(state.on)
         assertEquals("HD-1080p", state.profile)
         // Again: nothing to change.
         assertTrue(settings.changes(ArrSettings.Format.LANGUAGE, true).isEmpty())
@@ -225,7 +234,7 @@ class PopularSettingsTest {
         apply("Sonarr", "x265", plan = false) { settings.changes(ArrSettings.Format.X265, true) }
         assertEquals("x265 (Relayarr)", fake.formats.last()["name"].str())
         assertEquals(ArrSettings.X265_SCORE, fake.score(4, "x265 (Relayarr)"))
-        assertTrue(settings.read(ArrSettings.Format.X265).on(ArrSettings.Format.X265))
+        assertTrue(settings.read(ArrSettings.Format.X265).on)
 
         val refusing = FakeArr().apply { refuse = "Must be unique" }
         val refused = apply("Sonarr", "x265", plan = false) { arrSettings(refusing).changes(ArrSettings.Format.X265, true) }
@@ -271,6 +280,11 @@ class PopularSettingsTest {
         // No window: one line, all day. No limit: no speed lines at all.
         apply("SABnzbd", "speed", plan = false) { sab.speedChanges(8.0, null, null) }
         assertEquals(listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 8M"), fake.lines)
+        // One line alone stays one line, never its words.
+        fake.lines = emptyList()
+        apply("SABnzbd", "speed", plan = false) { sab.speedChanges(8.0, null, null) }
+        assertEquals(listOf("1 0 0 1234567 speedlimit 8M"), fake.lines)
+        fake.lines = listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 8M")
         assertEquals(8.0, sab.read().speed.limit)
         apply("SABnzbd", "speed", plan = false) { sab.speedChanges(null, null, null) }
         assertEquals(listOf("1 30 2 1234567 pause"), fake.lines)
@@ -289,6 +303,14 @@ class PopularSettingsTest {
         assertTrue(sab.removeFailedChanges(true).isEmpty())
         apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(false) }
         assertTrue(fake.lines.isEmpty())
+        // Its scheduling page refusing to load it: saved, and said so.
+        fake.pageRefused = true
+        val unloaded = apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(true) }
+        assertEquals(listOf("1 0 4 1234567 remove_failed"), fake.lines)
+        assertTrue(unloaded.refused!!.startsWith("it saved the new schedule but didn't load it"), unloaded.refused)
+        assertTrue("takes effect once SABnzbd restarts" in unloaded.refused!!)
+        fake.pageRefused = false
+        fake.lines = emptyList()
         fake.locked = true
         val refused = apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(true) }
         assertEquals("Configuration locked", refused.refused)
@@ -340,11 +362,11 @@ class PopularSettingsTest {
             assertTrue("Off" in page.setting("sabnzbd.removefailed"))
             assertTrue("radarr." !in page, "only the apps Relayarr uses")
 
-            val applied = post("/settings/app/sonarr/language", "on" to "on")
+            val applied = post("/settings/app/sonarr/language", "choice" to "on")
             assertEquals(HttpStatusCode.OK, applied.status)
             val after = applied.bodyAsText()
             assertTrue("Done: Add the custom format" in after, after.substringAfter("sonarr-settings").take(800))
-            assertTrue("Now: <span data-now>On · the custom format &quot;Not original language&quot;, scored -10000 in &quot;HD-1080p&quot;</span>" in after.setting("sonarr.language"))
+            assertTrue("Now: <span data-now>On · the custom format &quot;Not original language&quot;, scored -10000 in <span class=\"nowrap\">&quot;HD-1080p&quot;</span></span>" in after.setting("sonarr.language"))
 
             post("/settings/app/sabnzbd/speed", "limit" to "4", "scheduled" to "on", "fullFrom" to "1", "fullUntil" to "7")
             assertTrue("4 MB/s, full speed from 01:00 until 07:00" in get("/settings").bodyAsText().setting("sabnzbd.speed"))
@@ -357,7 +379,7 @@ class PopularSettingsTest {
         withPage(SetupMode.PLAN, arr, sab) {
             val page = get("/settings").bodyAsText()
             assertTrue("Relayarr only plans changes to your Sonarr (<code>RELAYARR_SETUP=plan</code>)" in page)
-            val planned = post("/settings/app/sonarr/language", "on" to "on").bodyAsText()
+            val planned = post("/settings/app/sonarr/language", "choice" to "on").bodyAsText()
             assertTrue("Plan only, so nothing was changed. Applying would add the custom format &quot;Not original language&quot;" in planned, planned.substringAfter("sonarr-settings").take(800))
             post("/settings/app/sabnzbd/speed", "limit" to "4")
             post("/settings/app/sabnzbd/removefailed", "on" to "on")
@@ -377,10 +399,71 @@ class PopularSettingsTest {
     }
 
     @Test
+    fun `a score of the household's own is shown as theirs, kept by an untouched Apply, and changed only by an explicit On or Off`() {
+        val arr = FakeArr(listOf(format(3, "No HEVC here", "ReleaseTitleSpecification", false, JsonPrimitive("\\b(x265|HEVC)\\b"))))
+        arr.profiles[4] = JsonObject(arr.profiles.getValue(4) + ("formatItems" to buildJsonArray { add(buildJsonObject { put("format", 3); put("name", "No HEVC here"); put("score", -10000) }) }))
+        withPage(SetupMode.ADOPT, arr, FakeSab()) {
+            val row = get("/settings").bodyAsText().setting("sonarr.x265")
+            assertTrue("Now: <span data-now>Your own score (-10000)" in row, row)
+            assertTrue("""value="keep" checked> Keep your own score (-10000)""" in row, row)
+            val kept = post("/settings/app/sonarr/x265", "choice" to "keep").bodyAsText()
+            assertTrue("already has that: nothing to change" in kept)
+            assertTrue(arr.changes.isEmpty(), "never reset by an Apply that picked nothing: ${arr.changes}")
+            post("/settings/app/sonarr/x265")
+            assertTrue(arr.changes.isEmpty(), "nor by one with no choice at all")
+            post("/settings/app/sonarr/x265", "choice" to "off")
+            assertEquals(0, arr.score(4, "No HEVC here"), "Off, picked: 0")
+            post("/settings/app/sonarr/x265", "choice" to "on")
+            assertEquals(ArrSettings.X265_SCORE, arr.score(4, "No HEVC here"))
+        }
+    }
+
+    @Test
+    fun `a speed schedule of the household's own is described, and kept by an Apply that doesn't ask to replace it`() {
+        val sab = FakeSab(listOf("1 30 2 1234567 pause", "1 0 9 12345 speedlimit 50%", "0 0 18 67 speedlimit 2M"))
+        withPage(SetupMode.ADOPT, FakeArr(), sab) {
+            val row = get("/settings").bodyAsText().setting("sabnzbd.speed")
+            assertTrue("Your own speed schedule: 50% from 09:00, Mon–Fri; 2 MB/s from 18:00, Sat–Sun (turned off)" in row, row)
+            assertTrue("name=\"replace\"" in row)
+            post("/settings/app/sabnzbd/speed", "limit" to "")
+            assertEquals(listOf("1 30 2 1234567 pause", "1 0 9 12345 speedlimit 50%", "0 0 18 67 speedlimit 2M"), sab.lines, "untouched")
+            post("/settings/app/sabnzbd/speed", "limit" to "3", "replace" to "on")
+            assertEquals(listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 3M"), sab.lines)
+        }
+    }
+
+    @Test
+    fun `x265 is matched only by a plain positive pattern for it`() {
+        assertTrue(ArrSettings.findsX265("""[xh][ ._-]?265|\bHEVC(\b|\d)"""))
+        assertTrue(ArrSettings.findsX265("""\b(x265|HEVC)\b"""))
+        assertTrue(ArrSettings.findsX265("""(?i)h\.?265"""))
+        assertFalse(ArrSettings.findsX265("""^(?!.*(x265|HEVC))"""), "a negative lookahead means the opposite")
+        assertFalse(ArrSettings.findsX265("""(?<!x)265"""))
+        assertFalse(ArrSettings.findsX265("""x264"""))
+        assertFalse(ArrSettings.findsX265(""".*"""), "matching everything isn't about x265")
+        assertFalse(ArrSettings.findsX265("""265("""), "a pattern that isn't one")
+    }
+
+    @Test
+    fun `with RELAYARR_SETUP=own the household's Sonarr has Relayarr's profile, as titles do, and no picker`() = withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE) }, FakeSab()) {
+        val page = get("/settings").bodyAsText()
+        val row = page.setting("sonarr.profile")
+        assertTrue("<b>Relayarr HD-1080p</b>" in row && "<select" !in row, row)
+        assertTrue("in <span class=\"nowrap\">&quot;Relayarr HD-1080p&quot;</span>" in page.setting("sonarr.language"))
+    }
+
+    @Test
+    fun `the page after choosing a profile shows the new one at once, the formats read in it`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
+        val after = post("/settings/app/sonarr/profile", "profile" to "Any").bodyAsText()
+        assertTrue("Now: <span data-now><b>Any</b></span>" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))
+        assertTrue("in <span class=\"nowrap\">&quot;Any&quot;</span>" in after.setting("sonarr.language"))
+    }
+
+    @Test
     fun `an app's refusal shows its reason beside the setting`() {
         val arr = FakeArr().apply { refuse = "Profile is in use" }
         withPage(SetupMode.ADOPT, arr, FakeSab()) {
-            val r = post("/settings/app/sonarr/x265", "on" to "on")
+            val r = post("/settings/app/sonarr/x265", "choice" to "on")
             assertEquals(HttpStatusCode.UnprocessableEntity, r.status)
             assertTrue("Sonarr refused: Profile is in use" in r.bodyAsText())
         }

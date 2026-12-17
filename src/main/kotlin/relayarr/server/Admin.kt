@@ -84,9 +84,12 @@ class Admin(
     private val httpClient = http
 
     /** The apps' popular settings on the Settings tab, each applied only by its own Apply. */
-    private val appSettings = AppSettings(http, own, runtime) { app, profile ->
+    private val appSettings = AppSettings(http, own, runtime, saveProfile = { app, profile ->
         settings.update { s -> s.copy(apps = s.apps + (app.key to (s.apps[app.key] ?: preset(app)).copy(profile = profile))) }
-    }
+    }, chosenNow = { app ->
+        // As the core will have it once rebuilt: the page's choice ("" for Automatic) winning over the environment's.
+        (settings.get().apps[app.key]?.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] })?.trim()?.ifEmpty { null }
+    })
 
     /** Sign-in tries that failed lately, by client and username: past [TRIES] a minute, that one waits. */
     private val signIns = TryLimit(TRIES, java.time.Duration.ofMinutes(1))

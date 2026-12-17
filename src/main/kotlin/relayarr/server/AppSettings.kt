@@ -36,9 +36,17 @@ internal class AppSettings(
     private val runtime: () -> Core,
     /** The profile the titles Relayarr adds to the household's [OwnApp] get, as chosen here: "" for Automatic. */
     private val saveProfile: (OwnApp, String) -> Unit,
+    /**
+     * The profile chosen for [OwnApp] now, by name (null for Automatic), as saved this moment: the core is rebuilt
+     * for a new choice in the background, so the page shown after choosing goes by this.
+     */
+    private val chosenNow: (OwnApp) -> String? = { null },
 ) {
     /** Whether Apply only plans for [app]: one of the household's, while setup only plans or is off. */
     fun plans(app: OwnApp): Boolean = !own.runs(app) && runtime().config.setup in setOf(SetupMode.PLAN, SetupMode.OFF)
+
+    /** Whether what Relayarr adds to [app] gets Relayarr's own profile: the same rule as the core's ([relayarr.Runtime]). */
+    private fun owns(app: OwnApp): Boolean = runtime().config.setup.owns || own.runs(app)
 
     private fun arrClient(app: OwnApp): ApiClient? = when (app) {
         OwnApp.SONARR -> runtime().sonarr
@@ -48,11 +56,23 @@ internal class AppSettings(
 
     private fun sab(): SabSettings? = runtime().config.sabnzbd?.let { SabSettings(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey) }
 
-    private fun chosenProfile(app: OwnApp): String? = if (app == OwnApp.RADARR) runtime().config.radarrProfile else runtime().config.sonarrProfile
+    private fun chosenProfile(app: OwnApp): String? = chosenNow(app)
 
-    /** The profile the titles Relayarr adds to [app] get, as [AddProfile] picks it: where its formats are scored. */
-    private fun picker(app: OwnApp, client: ApiClient) =
-        AddProfile(client, if (app == OwnApp.RADARR) "/api/v3/movie" else "/api/v3/series", owns = own.runs(app), chosen = chosenProfile(app))
+    /** Pickers made here, where the core has none for the choice now: kept, with their cache, by app and choice. */
+    private val pickers = java.util.concurrent.ConcurrentHashMap<Triple<OwnApp, String, Boolean>, AddProfile>()
+
+    /**
+     * The profile the titles Relayarr adds to [app] get: the core's own [AddProfile] (its pick kept, so the library is
+     * read only as often as adding reads it), or, while the core is being rebuilt for a new choice, one for that choice.
+     */
+    private fun picker(app: OwnApp, client: ApiClient): AddProfile {
+        val core = if (app == OwnApp.RADARR) runtime().profiles.films else runtime().profiles.shows
+        val chosen = chosenProfile(app)
+        if (core != null && core.chosen == chosen) return core
+        return pickers.getOrPut(Triple(app, chosen.orEmpty(), owns(app))) {
+            AddProfile(client, if (app == OwnApp.RADARR) "/api/v3/movie" else "/api/v3/series", owns = owns(app), chosen = chosen)
+        }
+    }
 
     private fun arr(app: OwnApp, client: ApiClient) = ArrSettings(client) { picker(app, client).id() }
 
@@ -63,13 +83,18 @@ internal class AppSettings(
             OwnApp.SONARR, OwnApp.RADARR -> {
                 val client = arrClient(app) ?: return Applied(app.title, setting, emptyList(), plan, refused = "Relayarr doesn't use a ${app.title} now")
                 if (setting == PROFILE) {
-                    if (own.runs(app)) return Applied(app.title, setting, emptyList(), false, refused = "Relayarr's own ${app.title} keeps its own profile")
+                    if (owns(app)) return Applied(app.title, setting, emptyList(), false, refused = "Relayarr's own ${app.title} keeps its own profile")
                     val picked = form["profile"]?.trim().orEmpty()
                     saveProfile(app, picked)
                     return Applied(app.title, setting, listOf(if (picked.isEmpty()) "give what it adds the profile most of your titles use" else "give what it adds the profile \"$picked\""), planned = false)
                 }
                 val format = ArrSettings.Format.entries.firstOrNull { it.key == setting } ?: return Applied(app.title, setting, emptyList(), plan, refused = "there's no such setting")
-                apply(app.title, setting, plan) { arr(app, client).changes(format, form["on"] != null) }
+                // Only an explicit On or Off changes it: the household's own score stays unless one is picked.
+                when (form["choice"]) {
+                    "on" -> apply(app.title, setting, plan) { arr(app, client).changes(format, true) }
+                    "off" -> apply(app.title, setting, plan) { arr(app, client).changes(format, false) }
+                    else -> Applied(app.title, setting, emptyList(), plan)
+                }
             }
             OwnApp.SABNZBD -> {
                 val sab = sab() ?: return Applied(app.title, setting, emptyList(), plan, refused = "Relayarr doesn't use a SABnzbd now")
@@ -79,7 +104,10 @@ internal class AppSettings(
                         val scheduled = form["scheduled"] != null
                         val from = form["fullFrom"]?.toIntOrNull()?.takeIf { scheduled && it in HOURS }
                         val until = form["fullUntil"]?.toIntOrNull()?.takeIf { scheduled && it in HOURS }
-                        apply(app.title, setting, plan) { sab.speedChanges(limit, from, until) }
+                        apply(app.title, setting, plan) {
+                            // A speed schedule of the household's own shape is replaced only when that's asked for.
+                            if (form["replace"] == null && sab.read().speed.custom.isNotEmpty()) emptyList() else sab.speedChanges(limit, from, until)
+                        }
                     }
                     REMOVE_FAILED -> apply(app.title, setting, plan) { sab.removeFailedChanges(form["on"] != null) }
                     else -> Applied(app.title, setting, emptyList(), plan, refused = "there's no such setting")
@@ -141,34 +169,38 @@ $body
 
     private suspend fun arrCard(app: OwnApp, client: ApiClient): String {
         val profiles = client.get("/api/v3/qualityprofile").arr()
+        // Worked out once for the card: its formats are read in this profile.
         val picked = picker(app, client).id()
         val pickedName = profiles.firstOrNull { it["id"].toString() == picked.toString() }?.get("name").str().orEmpty()
         val titles = if (app == OwnApp.RADARR) "films" else "shows"
-        val settings = arr(app, client)
-        val profileRow = if (own.runs(app)) {
-            setting(app, PROFILE, "Quality profile for new $titles", "<b>${esc(pickedName)}</b>", "Relayarr's own ${app.title} gives what it adds Relayarr's own profile.", null)
+        val settings = ArrSettings(client) { picked }
+        val profileRow = if (owns(app)) {
+            setting(app, PROFILE, "Quality profile for new $titles", "<b>${esc(pickedName)}</b>", esc(if (own.runs(app)) "Relayarr's own ${app.title} gives what it adds Relayarr's own profile." else "With RELAYARR_SETUP=own, what Relayarr adds gets Relayarr's own profile."), null)
         } else {
             val chosen = chosenProfile(app).orEmpty()
             val names = profiles.mapNotNull { it["name"].str() }.filter { it != ArrRecipe.PROFILE }
             val options = listOf("" to "Automatic: the one most of your $titles use") + names.map { it to it }
             val selected = names.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: ""
             setting(app, PROFILE, "Quality profile for new $titles", "<b>${esc(pickedName)}</b>${if (selected.isEmpty()) " (Automatic)" else ""}",
-                "The $titles Relayarr adds to your ${app.title} get this profile. The settings below are scored in it.",
+                esc("The $titles Relayarr adds to your ${app.title} get this profile. The settings below are scored in it."),
                 """<select name="profile" aria-label="Quality profile">${options.joinToString("") { (v, w) -> """<option value="${esc(v)}"${if (v == selected) " selected" else ""}>${esc(w)}</option>""" }}</select>""")
         }
         val formats = ArrSettings.Format.entries.map { format ->
             val state = settings.read(format)
-            val on = state.on(format)
+            val profile = "<span class=\"nowrap\">&quot;${esc(state.profile)}&quot;</span>"
             val now = when {
-                state.format == null -> "Off"
-                on -> "On"
+                state.own -> "Your own score (${state.score})"
+                state.on -> "On"
                 else -> "Off"
-            } + (state.format?.let { " · the custom format \"$it\", scored ${state.score} in \"${state.profile}\"" } ?: " · no custom format for it yet")
+            } + (state.format?.let { " · the custom format &quot;${esc(it)}&quot;, scored ${state.score} in $profile" } ?: " · no custom format for it yet")
             val hint = when (format) {
-                ArrSettings.Format.LANGUAGE -> "Turns down releases in any language but the title's own (a dubbed film, say). Applying adds the custom format \"${format.formatName}\" where there's none like it, and scores it ${ArrSettings.LANGUAGE_SCORE} in \"${state.profile}\"; off, 0."
-                ArrSettings.Format.X265 -> "Among releases otherwise alike, prefers x265 (HEVC), which is often half the size. Applying adds the custom format \"${format.formatName}\" where there's none like it, and scores it +${ArrSettings.X265_SCORE} in \"${state.profile}\"; off, 0."
+                ArrSettings.Format.LANGUAGE -> "Turns down releases in any language but the title's own (a dubbed film, say). On adds the custom format &quot;${format.formatName}&quot; where there's none like it, and scores it ${ArrSettings.LANGUAGE_SCORE} in $profile; Off scores it 0."
+                ArrSettings.Format.X265 -> "Among releases otherwise alike, prefers x265 (HEVC), which is often half the size. On adds the custom format &quot;${format.formatName}&quot; where there's none like it, and scores it +${ArrSettings.X265_SCORE} in $profile; Off scores it 0."
             }
-            setting(app, format.key, format.title, esc(now), hint, """<label class="check"><input type="checkbox" name="on"${if (on) " checked" else ""}> On</label>""")
+            fun choice(value: String, words: String, checked: Boolean) = """<label class="check"><input type="radio" name="choice" value="$value"${if (checked) " checked" else ""}> $words</label>"""
+            val controls = """<div class="choices">""" + (if (state.own) choice("keep", "Keep your own score (${state.score})", true) else "") +
+                choice("on", "On", state.on) + choice("off", "Off", !state.on && !state.own) + "</div>"
+            setting(app, format.key, format.title, now, hint, controls)
         }.joinToString("")
         return profileRow + formats
     }
@@ -177,7 +209,7 @@ $body
         val state = sab.read()
         val speed = state.speed
         val now = when {
-            speed.custom.isNotEmpty() -> "Your own speed schedule: ${speed.custom.joinToString(" · ")}"
+            speed.custom.isNotEmpty() -> "Your own speed schedule: ${speed.custom.joinToString("; ", transform = SabSettings::describe)}"
             speed.limit == null && speed.nowBytes > 0 -> "${SabSettings.mb(speed.nowBytes / BYTES_PER_MB)} MB/s for now (not kept across a restart)"
             speed.limit == null -> "No limit"
             speed.fullFrom != null && speed.fullUntil != null -> "${SabSettings.mb(speed.limit)} MB/s, full speed from ${SabSettings.hour(speed.fullFrom)} until ${SabSettings.hour(speed.fullUntil)}"
@@ -187,20 +219,21 @@ $body
         fun hours(name: String, chosen: Int) = """<select name="$name" aria-label="$name">${HOURS.joinToString("") { h -> """<option value="$h"${if (h == chosen) " selected" else ""}>${SabSettings.hour(h)}</option>""" }}</select>"""
         val speedForm = """
 <div class="row"><label class="field"><span>Limit, in MB/s</span><input type="number" name="limit" min="0" step="0.1" value="${speed.limit?.let(SabSettings::mb).orEmpty()}" placeholder="No limit"></label></div>
-<label class="check"><input type="checkbox" name="scheduled"${if (scheduled) " checked" else ""}> Full speed from ${hours("fullFrom", speed.fullFrom ?: NIGHT_FROM)} until ${hours("fullUntil", speed.fullUntil ?: NIGHT_UNTIL)}</label>"""
+<label class="check"><input type="checkbox" name="scheduled"${if (scheduled) " checked" else ""}> Full speed from ${hours("fullFrom", speed.fullFrom ?: NIGHT_FROM)} until ${hours("fullUntil", speed.fullUntil ?: NIGHT_UNTIL)}</label>${if (speed.custom.isNotEmpty()) """
+<label class="check"><input type="checkbox" name="replace"> Replace your speed schedule with this</label>""" else ""}"""
         return setting(OwnApp.SABNZBD, SPEED, "Download speed limit", esc(now),
-            "Leave it blank for no limit. Kept as speed lines in SABnzbd's own schedule, so it holds after a restart${if (speed.custom.isNotEmpty()) "; applying replaces the speed lines it has" else ""}.", speedForm) +
+            esc("Leave it blank for no limit. Kept as speed lines in SABnzbd's own schedule, so it holds after a restart${if (speed.custom.isNotEmpty()) ". Your speed schedule stays unless you tick Replace" else ""}."), speedForm) +
             setting(OwnApp.SABNZBD, REMOVE_FAILED, "Remove failed downloads automatically", if (state.removeFailed) "On" else "Off",
-                "Every night at ${SabSettings.hour(SabSettings.CLEAN_AT)}, SABnzbd removes failed downloads and their files from its history, long after Sonarr and Radarr have seen them fail and looked for another.",
+                esc("Every night at ${SabSettings.hour(SabSettings.CLEAN_AT)}, SABnzbd removes failed downloads and their files from its history, long after Sonarr and Radarr have seen them fail and looked for another."),
                 """<label class="check"><input type="checkbox" name="on"${if (state.removeFailed) " checked" else ""}> On</label>""")
     }
 
-    /** One setting: its [title], its value [now] (HTML), what it does, and its form ([controls], then Apply), or none. */
+    /** One setting: its [title], its value [now] and what it does ([hint]), both HTML, and its form ([controls], then Apply), or none. */
     private fun setting(app: OwnApp, key: String, title: String, now: String, hint: String, controls: String?) = """
 <form method="post" action="/settings/app/${app.key}/$key#${app.key}-settings" class="setting" data-setting="${app.key}.$key" novalidate>
 <h3>${esc(title)}</h3>
 <p class="now">Now: <span data-now>$now</span></p>
-<p class="quiet">${esc(hint)}</p>
+<p class="quiet">$hint</p>
 ${controls?.let { "$it\n<div class=\"actions\"><button class=\"primary\">Apply</button></div>" } ?: ""}
 </form>"""
 

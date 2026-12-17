@@ -101,5 +101,7 @@ ol.steps { padding-left: 1.25rem; } ol.steps li { margin: .35rem 0; }
 .setting .actions { margin-top: .6rem; }
 label.check { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin: .35rem 0; }
 label.check select { width: auto; }
+.choices { display: flex; gap: .25rem 1.25rem; flex-wrap: wrap; }
+.nowrap { white-space: nowrap; }
 """
 }
