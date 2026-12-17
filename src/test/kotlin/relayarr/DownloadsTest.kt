@@ -148,8 +148,10 @@ class DownloadsTest {
         assertEquals("https://image.tmdb.org/p.jpg", downloads.describe(DownloadRef(4, name = "Old name")).poster)
     }
 
-    /** Sonarr with Severance's episodes (S01E01-02, S02E01-02, none on disk) and a queue of [records], its pages noted in [pagesRead]. */
-    /** Sonarr with one show of four episodes, all followed but [unfollowed], and [records] in its queue (null: unread). */
+    /**
+     * Sonarr with Severance's episodes (S01E01-02, S02E01-02, none on disk), all followed but [unfollowed], and a queue of
+     * [records] (null: unread), its pages noted in [pagesRead].
+     */
     private fun sonarr(records: () -> List<String>?, pagesRead: MutableList<Int> = mutableListOf(), unfollowed: Set<Int> = emptySet()) = ApiClient(HttpClient(MockEngine { request ->
         fun ok(body: String) = respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         when (request.url.encodedPath) {
@@ -264,6 +266,33 @@ class DownloadsTest {
         val followed = downloads.status(listOf(DownloadRef(1))).single()
         assertEquals("downloading", followed.state)
         assertEquals(listOf(91), followed.items!!.map { it.id })
+    }
+
+    @Test
+    fun `a download Sonarr can't match to an episode is the whole show's, stuck with its problem, and no season's`() = runTest {
+        val unmatched = """{"id":95,"seriesId":1,"downloadId":"SAB_U","title":"Severance.S02.Extras","status":"completed",
+            |"trackedDownloadState":"importBlocked","trackedDownloadStatus":"warning",
+            |"statusMessages":[{"messages":["Unable to parse episodes"]}]}""".trimMargin()
+        val downloads = SonarrDownloads(sonarr({ listOf(unmatched) }), sab("[]"), clock)
+        val (whole, season) = downloads.status(listOf(DownloadRef(1), DownloadRef(1, seasons = listOf(2))))
+        check(listOf(whole, season))
+        assertEquals("importing", whole.state)
+        val item = whole.items!!.single()
+        assertEquals(95, item.id)
+        assertNull(item.episodes, "not known")
+        assertEquals("Unable to parse episodes", item.problem)
+        assertNull(season.items)
+    }
+
+    @Test
+    fun `progress with SABnzbd absent or not answering answers the statuses as they were, without items`() = runTest {
+        val down = Sabnzbd(ApiClient(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), "SABnzbd", "http://sab", ""), "sabkey")
+        for (sab in listOf(null, down)) {
+            val downloads = SonarrDownloads(sonarr({ listOf(record(77, 1)) }), sab, clock)
+            val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
+            assertEquals(listOf(77), status.items!!.map { it.id })
+            assertEquals(status.copy(items = null), downloads.progress(listOf(status)).single(), "SABnzbd: $sab")
+        }
     }
 
     @Test

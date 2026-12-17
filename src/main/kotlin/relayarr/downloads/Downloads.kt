@@ -384,8 +384,10 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
         val ready = aired.count { it["hasFile"].bool() == true }
         val missing = aired.filter { it["hasFile"].bool() != true }
         val wanted = missing.filter { it["monitored"].bool() == true }
-        // Only what the card follows: an episode grabbed by hand, which the show doesn't follow, isn't the card's.
-        val active = queue.filter { ofTitle(ref, it) && scoped(it) }
+        // Only what the card follows: an episode grabbed by hand, which the show doesn't follow, isn't the card's. A
+        // download Sonarr can't match to an episode (stuck, often) is the whole show's: its episodes aren't known.
+        val whole = ref.seasons.isEmpty() && ref.episodes.isEmpty()
+        val active = queue.filter { ofTitle(ref, it) && (scoped(it) || whole && episodeOf(it) == null) }
         val records = history.await().filter(::scoped)
         val jobs = pendingJobs(records)
         DownloadStatus(
