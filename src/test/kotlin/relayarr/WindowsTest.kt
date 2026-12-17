@@ -136,6 +136,10 @@ class WindowsTest {
         Files.createDirectories(program.parent)
         Files.copy(original, program)
         program.toFile().setExecutable(true)
+        // macOS kills a copy of one of its own programs that runs from elsewhere unless the copy is signed again.
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            check(ProcessBuilder("codesign", "--force", "--sign", "-", program.toString()).redirectErrorStream(true).start().waitFor() == 0)
+        }
         return ProcessBuilder(listOf(program.toString()) + if (windows) listOf("-n", "60", "127.0.0.1") else listOf("60")).start()
     }
 
