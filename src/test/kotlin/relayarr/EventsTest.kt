@@ -86,6 +86,7 @@ class EventsTest {
         val later = EventLog(dir, clock)
         assertEquals(4, later.append("shows-1", event("changed")))
         assertNull(later.after("shows-1", 0), "1 to 3 are gone")
+        assertEquals(4, later.first("shows-1"), "a gone names 4, the first still kept")
         assertEquals(listOf(4L), later.after("shows-1", 3)!!.map { it["seq"]!!.jsonPrimitive.long })
         Files.readAllLines(dir.resolve("shows-1.jsonl")).forEach { Schemas.check("events.json#/\$defs/Event", it) }
     }
@@ -242,6 +243,29 @@ class EventsTest {
     }
 
     @Test
+    fun `a stuck pack names the item downloads status names, read from the whole queue`() = testApplication {
+        val log = EventLog(Files.createTempDirectory("relayarr-events"), clock)
+        val delivery = Delivery(log, CoroutineScope(SupervisorJob()), { Couchdog { HttpStatusCode.ServiceUnavailable to "{}" }.client }, retry = 1.seconds)
+        delivery.sync(listOf(pairing()))
+        val events = Events(log, delivery, { listOf(pairing()) }, PathMap(), Seen(Files.createTempDirectory("relayarr-seen")))
+        // 250 other downloads, then the pack's records in an order that isn't their ids'.
+        val records = (1000 until 1250).map { """{"id":$it,"seriesId":9,"downloadId":"SAB_$it"}""" } +
+            listOf(82, 77, 79).map { """{"id":$it,"seriesId":1,"downloadId":"SAB_P"}""" }
+        val sonarr = ApiClient(HttpClient(MockEngine { request ->
+            val page = request.url.parameters["page"]!!.toInt()
+            respond("""{"totalRecords":${records.size},"records":${records.drop((page - 1) * 200).take(200).joinToString(",", "[", "]")}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        }), "Sonarr", "http://sonarr", "key")
+        routing { hookRoutes("secret", events, mapOf("sonarr" to "shows"), mapOf("sonarr" to sonarr)) }
+        client.post("/hooks/sonarr") {
+            basicAuth("relayarr", "secret")
+            contentType(ContentType.Application.Json)
+            setBody(hook("ManualInteractionRequired", "\"series\":{\"id\":1,\"title\":\"Severance\"},\"downloadId\":\"SAB_P\""))
+        }
+        val stuck = log.after("shows-1", 0)!!.single { it["type"]!!.jsonPrimitive.content == "stuck" }
+        assertEquals(77, stuck["item"]!!.jsonPrimitive.int)
+    }
+
+    @Test
     fun `history catches up the imports a webhook missed, once whoever saw them first`() = runBlocking {
         val dir = Files.createTempDirectory("relayarr-events")
         val log = EventLog(dir, clock)
@@ -258,7 +282,7 @@ class EventsTest {
         watch.look(app)
         assertEquals(0, log.stream("shows-1")!!.last, "the first look only notes where the history is")
         // A webhook saw the first import; the history then has both, and an upgrade's import beside its deletion.
-        events.imported("shows", 1, listOf(relayarr.events.EventEpisode(1, 1, 22)), "SAB_1", "2026-12-14T11:00:00Z")
+        events.imported("shows", 1, listOf(relayarr.protocol.EpisodeNumber(1, 1, 22)), "SAB_1", "2026-12-14T11:00:00Z")
         since = """[
             {"id":11,"date":"2026-12-14T11:00:00Z","eventType":"downloadFolderImported","seriesId":1,"episodeId":22,"downloadId":"SAB_1","episode":{"seasonNumber":1,"episodeNumber":1}},
             {"id":12,"date":"2026-12-14T11:05:00Z","eventType":"downloadFolderImported","seriesId":1,"episodeId":23,"downloadId":"SAB_2","episode":{"seasonNumber":1,"episodeNumber":2}},

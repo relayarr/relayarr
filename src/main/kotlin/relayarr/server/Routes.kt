@@ -155,7 +155,7 @@ fun Application.connector(connector: Connector, page: Boolean = true, more: io.k
     install(StatusPages) {
         exception<Refusal> { call, e ->
             e.retryAfterSeconds?.let { call.response.header("Retry-After", it.toString()) }
-            call.respondError(e.status, WireError(e.error, e.said))
+            call.respondError(e.status, WireError(e.error, e.said, e.from))
         }
         exception<ApiException> { call, e ->
             log.warn("{}", e.message)
@@ -304,7 +304,8 @@ private fun io.ktor.server.routing.Route.sourceRoutes(connector: Connector) {
         if (stream != paired.stream) throw Refusal.unknownStream()
         val after = call.request.queryParameters["after"]?.let { number(it, "after") }?.toLong() ?: 0L
         val log = connector.streams?.log ?: return@get respond(EventPage.serializer(), EventPage(emptyList()))
-        val page = log.after(stream, after, EVENTS_PAGE + 1) ?: throw Refusal(HttpStatusCode.Gone, "gone", "Those events are older than the 7 days kept.")
+        val page = log.after(stream, after, EVENTS_PAGE + 1)
+            ?: throw Refusal(HttpStatusCode.Gone, "gone", "Those events are older than the 7 days kept.", from = log.first(stream))
         val shown = page.take(EVENTS_PAGE)
         val next = if (page.size > EVENTS_PAGE) shown.last()["seq"]?.jsonPrimitive?.content?.toLong() else null
         respond(EventPage.serializer(), EventPage(shown, next))

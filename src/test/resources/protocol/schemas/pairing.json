@@ -37,6 +37,10 @@
           "type": "string",
           "minLength": 32
         },
+        "revision": {
+          "type": "integer",
+          "minimum": 6
+        },
         "sources": {
           "type": "array",
           "items": {

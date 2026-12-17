@@ -1,5 +1,6 @@
 package relayarr.events
 
+import relayarr.protocol.EpisodeNumber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
@@ -90,7 +91,7 @@ class HistoryCatchUp(
                     emptyList()
                 } else {
                     val e = record["episode"]
-                    listOfNotNull(e["seasonNumber"].int()?.let { s -> e["episodeNumber"].int()?.let { n -> EventEpisode(s, n, record["episodeId"].int()) } })
+                    listOfNotNull(e["seasonNumber"].int()?.let { s -> e["episodeNumber"].int()?.let { n -> EpisodeNumber(s, n, record["episodeId"].int()) } })
                 }
                 // A show's import names its episodes; one whose record doesn't say which is a change, as with the webhook.
                 if (!app.films && episodes.isEmpty()) {

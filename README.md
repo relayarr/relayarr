@@ -370,7 +370,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 
 ## What it does so far
 
-- The handshake (`GET /couchdog/source`, revision 5 of the protocol, naming its pairing page), pairing (`POST` and
+- The handshake (`GET /couchdog/source`, revision 7 of the protocol, naming its pairing page), pairing (`POST` and
   `DELETE /couchdog/pair`: codes in its log and on its page, tokens, the certificate's check over https, events only
   back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
@@ -378,7 +378,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 - Setting up the apps it installed, once, and repairing what they need; adding what it needs to yours when you ask
   (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
-  with progress from SABnzbd's own queue, and what's wrong when one is stuck.
+  with progress from SABnzbd's own queue, what's wrong when one is stuck, and the queue items behind each, by which
+  Couchdog fixes, pauses or resumes one.
 - Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds
   to each), and from their history for whatever a webhook missed, each import told once. Each stream's events are
   kept 7 days and sent in order until Couchdog has taken them, tried again within a minute while it can't.
@@ -406,8 +407,8 @@ windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/
 windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, a % in a path)
 ```
 
-The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r5`'s. Its conformance kit (the
-[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at the same tag) runs in CI
+The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r7`'s. Its conformance kit (the
+[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at `v1.r7` with its clarification, commit `7b6cf4c`) runs in CI
 against `./gradlew kitTarget --args=8789`: Relayarr's protocol over two sources kept in memory, which prints its code:
 
 ```sh

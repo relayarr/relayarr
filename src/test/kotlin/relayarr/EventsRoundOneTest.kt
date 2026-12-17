@@ -23,7 +23,7 @@ import kotlinx.serialization.json.put
 import relayarr.arr.ApiClient
 import relayarr.downloads.FinishedWatch
 import relayarr.events.Delivery
-import relayarr.events.EventEpisode
+import relayarr.protocol.EpisodeNumber
 import relayarr.events.EventLog
 import relayarr.events.Events
 import relayarr.events.HistoryCatchUp
@@ -109,8 +109,8 @@ class EventsRoundOneTest {
     fun `an upgrade told by the webhook is never told by the history as a first copy`() = runBlocking {
         val dir = Files.createTempDirectory("relayarr-events")
         val (log, events) = eventsOn(dir)
-        events.upgraded("shows", 1, listOf(EventEpisode(1, 1, 22)), "SAB_9")
-        events.imported("shows", 1, listOf(EventEpisode(1, 1, 22)), "SAB_9", "2026-12-14T11:00:00Z")
+        events.upgraded("shows", 1, listOf(EpisodeNumber(1, 1, 22)), "SAB_9")
+        events.imported("shows", 1, listOf(EpisodeNumber(1, 1, 22)), "SAB_9", "2026-12-14T11:00:00Z")
         assertEquals(0, log.stream("shows-1")!!.last)
     }
 

@@ -1,0 +1,1 @@
+{"$schema":"handshake.json","protocol":[1],"revision":6,"instance":"i","name":"n","sources":[{"key":"films","kind":"movie","name":"Films","speed":"right_away","gives":"stream"}],"pairing":{"page":"/","said":"s"},"events":"poll"}

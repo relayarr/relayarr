@@ -22,7 +22,7 @@ val ProtocolJson = Json {
 val SPOKEN_MAJORS = listOf(1)
 
 /** The revision of the spec this connector was written to (spec §3). */
-const val REVISION = 5
+const val REVISION = 7
 
 /** `handshake.json`: `GET /couchdog/source`. */
 @Serializable
@@ -162,7 +162,7 @@ data class Said(val said: String, val details: kotlinx.serialization.json.JsonEl
 
 /** `types.json#/$defs/Error`. */
 @Serializable
-data class WireError(val error: String, val said: String? = null)
+data class WireError(val error: String, val said: String? = null, val from: Long? = null)
 
 @Serializable
 data class TitlePage(val titles: List<Title>, val next: Int? = null)
@@ -256,7 +256,28 @@ data class DownloadStatus(
     val problem: String? = null,
     val lastSearchedAt: String? = null,
     val ids: Map<String, String>? = null,
+    /** Its queue items (revision 7, spec §6.3): listed by a source with `fixes_stuck` or `controls_downloads`. */
+    val items: List<QueueItem>? = null,
 )
+
+/**
+ * `types.json#/$defs/QueueItem`: [id] is Sonarr's or Radarr's queue item id, the `item` that `POST queue/{item}/fix`
+ * and `downloads/control` take.
+ */
+@Serializable
+data class QueueItem(
+    val id: Int,
+    val name: String? = null,
+    /** Absent when it isn't known (spec §6.3). */
+    val episodes: List<EpisodeNumber>? = null,
+    /** Paused by anyone; absent when it can't be told. */
+    val paused: Boolean? = null,
+    val problem: String? = null,
+)
+
+/** `types.json#/$defs/EpisodeNumber`. */
+@Serializable
+data class EpisodeNumber(val season: Int, val number: Int, val id: Int? = null)
 
 @Serializable
 data class Refs(val refs: List<DownloadRef>)

@@ -1,0 +1,17 @@
+{
+ "$schema": "handshake.json",
+ "protocol": [1],
+ "revision": 6,
+ "instance": "5d2a7c90-1e3b-4f6a-8c4d-2b9e0f7a6c13",
+ "name": "Example archive",
+ "sources": [
+  {"key": "films", "kind": "movie", "name": "Films", "speed": "right_away", "gives": "stream",
+   "pieces": ["reads_ahead", "finds_titles"], "setup": []}
+ ],
+ "update": "reports",
+ "events": "read",
+ "pairing": {
+  "page": "/pair",
+  "said": "Open Example archive's page and enter the code it gives you."
+ }
+}

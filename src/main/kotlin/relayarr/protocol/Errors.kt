@@ -11,6 +11,8 @@ class Refusal(
     val error: String,
     val said: String? = null,
     val retryAfterSeconds: Long? = null,
+    /** With `gone` from `GET events` (revision 6, spec §7): the first event the stream still keeps. */
+    val from: Long? = null,
 ) : Exception("${status.value} $error${said?.let { ": $it" } ?: ""}") {
     companion object {
         fun badRequest(said: String) = Refusal(HttpStatusCode.BadRequest, "bad_request", said)
