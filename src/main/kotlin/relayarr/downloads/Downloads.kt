@@ -248,7 +248,7 @@ abstract class ArrDownloads(
     ): DownloadStatus {
         jobsOf[ref.card] = jobs
         val queued = jobs.mapNotNull { sab.queued[it] }
-        val downloading = queued.filter { downloading(it, sab.paused == true) }
+        val downloading = queued.filter(::downloading)
         // Finished in SABnzbd but not imported yet: being unpacked, or waiting for the app to pick it up.
         val unpacking = jobs.mapNotNull { sab.finished[it] }.filter { it["status"].str() != SAB_FAILED }
         val problem = problemOf(active)
@@ -260,7 +260,7 @@ abstract class ArrDownloads(
             downloading.isNotEmpty() -> DOWNLOADING
             queued.isNotEmpty() -> QUEUED
             unpacking.isNotEmpty() && !done -> IMPORTING
-            active.any { it["status"].str() == "downloading" } -> DOWNLOADING
+            active.any(::begun) -> DOWNLOADING
             active.isNotEmpty() -> QUEUED
             done -> ON_DISK
             retrying -> QUEUED
@@ -273,7 +273,8 @@ abstract class ArrDownloads(
             active.isNotEmpty() -> withState.copy(
                 sizeBytes = active.sumOf { it["size"].double() ?: 0.0 }.toLong().takeIf { it > 0 },
                 leftBytes = active.sumOf { it["sizeleft"].double() ?: 0.0 }.toLong(),
-                secondsLeft = active.mapNotNull { seconds(it["timeleft"].str()) }.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
+                secondsLeft = active.takeIf { records -> records.none { it["status"].str() == "paused" } }
+                    ?.mapNotNull { seconds(it["timeleft"].str()) }?.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
             )
             else -> withState
         }
@@ -281,27 +282,33 @@ abstract class ArrDownloads(
 
     /**
      * Its progress from SABnzbd's own figures (in MB) for its [queued] jobs ([allPaused]: all of SABnzbd is paused); and
-     * whether it's downloading or waiting, unless [keepState]. A paused job says no time left: SABnzbd's is 0 then.
+     * whether it's downloading or waiting, unless [keepState]. With a job paused, no time left: it won't finish while
+     * paused, and SABnzbd says 0.
      */
     private fun DownloadStatus.withSabnzbd(queued: List<JsonElement>, allPaused: Boolean, keepState: Boolean = false): DownloadStatus = copy(
         state = when {
             keepState -> state
-            queued.any { downloading(it, allPaused) } -> DOWNLOADING
+            queued.any(::downloading) -> DOWNLOADING
             else -> QUEUED
         },
         sizeBytes = queued.sumOf { it["mb"].double() ?: 0.0 }.times(BYTES_PER_MB).toLong().takeIf { it > 0 },
         leftBytes = queued.sumOf { it["mbleft"].double() ?: 0.0 }.times(BYTES_PER_MB).toLong(),
-        secondsLeft = queued.filterNot { allPaused || it["status"].str() == SAB_PAUSED }
-            .mapNotNull { seconds(it["timeleft"].str()) }.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
+        secondsLeft = queued.takeUnless { allPaused || it.any { job -> job["status"].str() == SAB_PAUSED } }
+            ?.mapNotNull { seconds(it["timeleft"].str()) }?.maxOrNull()?.takeIf { it <= BELIEVABLE_WAIT },
     )
 
     /**
-     * Whether a SABnzbd job is downloading: moving, or paused (on its own, or with all of SABnzbd: [allPaused]) once it's
-     * begun, as a download's state stays what it was while it's paused (spec §6.3). One paused before it began is waiting.
+     * Whether a SABnzbd job is downloading: once part of it is, paused or not, as a download's state stays what it was
+     * while it's paused (spec §6.3). Not by its status: SABnzbd calls every job it isn't holding "Downloading", those
+     * waiting their turn too, and "Queued" while all of it is paused.
      */
-    private fun downloading(job: JsonElement, allPaused: Boolean): Boolean {
-        val status = job["status"].str()
-        return status in SAB_DOWNLOADING || (status == SAB_PAUSED || allPaused) && fraction(job) > 0
+    private fun downloading(job: JsonElement): Boolean = fraction(job) > 0
+
+    /** Whether an app's queue record is downloading (SABnzbd unread): moving, or paused once part of it is downloaded. */
+    private fun begun(record: JsonElement): Boolean {
+        val size = record["size"].double() ?: 0.0
+        return record["status"].str() == "downloading" ||
+            record["status"].str() == "paused" && size > 0 && (record["sizeleft"].double() ?: size) < size
     }
 
     /** How much of a SABnzbd job is downloaded, 0–1 (0 when it doesn't say its size). */
@@ -348,7 +355,6 @@ abstract class ArrDownloads(
         private const val BYTES_PER_MB = 1024.0 * 1024.0
         const val SAB_FAILED = "Failed"
         private const val SAB_PAUSED = "Paused"
-        private val SAB_DOWNLOADING = setOf("Downloading", "Fetching")
         private const val NOT_FOUND = 404
         private val IMPORTING_STATES = setOf("importPending", "importBlocked", "importing")
         private val TROUBLE = setOf("warning", "error")
