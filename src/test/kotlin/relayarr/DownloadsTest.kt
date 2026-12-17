@@ -121,14 +121,18 @@ class DownloadsTest {
     }
 
     @Test
-    fun `with SABnzbd unread, the app's own paused record stays downloading once begun`() = runTest {
+    fun `with SABnzbd unread, the app's own record is downloading once begun, paused or not`() = runTest {
         fun radarr(status: String, left: Int) = app("Radarr", mapOf(
             "/api/v3/movie/4" to movie,
             "/api/v3/history/movie" to "[]",
             "/api/v3/queue" to """{"records":[{"id":12,"movieId":4,"downloadId":"SAB_1","title":"Inception.2010.1080p","status":"$status",
                 |"size":1000,"sizeleft":$left,"timeleft":"00:00:00","trackedDownloadState":"downloading","trackedDownloadStatus":"ok"}]}""".trimMargin(),
         ))
-        for ((status, left, state) in listOf(listOf("paused", 600, "downloading"), listOf("paused", 1000, "queued"), listOf("queued", 1000, "queued"))) {
+        // Part of it downloaded is downloading whatever the app calls it, so pausing a record waiting its turn changes nothing.
+        for ((status, left, state) in listOf(
+            listOf("paused", 600, "downloading"), listOf("paused", 1000, "queued"), listOf("queued", 1000, "queued"),
+            listOf("queued", 600, "downloading"), listOf("downloading", 1000, "queued"),
+        )) {
             val answer = RadarrDownloads(radarr(status as String, left as Int), null, clock).status(listOf(DownloadRef(title = 4))).single()
             assertEquals(state, answer.state, "$status, $left left")
             if (status == "paused") assertNull(answer.secondsLeft)
