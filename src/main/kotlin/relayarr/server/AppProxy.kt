@@ -102,6 +102,9 @@ internal class AppProxy(
         @Volatile var given: Pair<String, String>? = null
         val lock = Mutex()
         @Volatile var generation = 0
+        /** The sign-in [generation] whose password the app turned down, and when: requests that waited share that answer. */
+        @Volatile var refusedAt: Int? = null
+        @Volatile var refusedWhen: Instant = Instant.EPOCH
         @Volatile var used: Instant = Instant.EPOCH
     }
 
@@ -240,11 +243,13 @@ internal class AppProxy(
         call.response.headers.append("Referrer-Policy", "same-origin")
         // Only a path of this host's (origin-form): never an address of another, which would take the app's sign-in there.
         val uri = call.request.uri
-        if (!uri.startsWith("/") || uri.startsWith("//")) return call.respondText("That isn't a page of ${app.title}'s.", status = HttpStatusCode.BadRequest)
+        if (!uri.startsWith("/") || uri.startsWith("//")) return call.here().respondText("That isn't a page of ${app.title}'s.", status = HttpStatusCode.BadRequest)
         // Another port of this same host (another app's pages, or Relayarr's) may link here, but not fetch from here.
+        // Nor frame it: from there only a page opened as a page (a frame's load is a navigation too).
         val site = call.request.headers["Sec-Fetch-Site"]
-        if ((site == "same-site" || site == "cross-site") && call.request.headers["Sec-Fetch-Mode"] != "navigate") {
-            return call.respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
+        val dest = call.request.headers["Sec-Fetch-Dest"]
+        if ((site == "same-site" || site == "cross-site") && (call.request.headers["Sec-Fetch-Mode"] != "navigate" || (dest != null && dest != "document"))) {
+            return call.here().respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
         }
         sweep()
         if (call.request.path() == ENTER) return enter(call, app)
@@ -254,17 +259,23 @@ internal class AppProxy(
         val navigation = call.request.httpMethod == HttpMethod.Get && call.request.headers[HttpHeaders.Accept]?.contains("text/html") == true
         if (session == null) {
             // Opened from Relayarr's page, where its sign-in is: never from a cookie Relayarr's page set for itself.
-            return if (navigation) call.respondRedirect(pageAddress(call, "/open/${app.key}")) else call.respondText("Open ${app.title} from Relayarr's page first.", status = HttpStatusCode.Unauthorized)
+            return if (navigation) call.here().respondRedirect(pageAddress(call, "/open/${app.key}")) else call.here().respondText("Open ${app.title} from Relayarr's page first.", status = HttpStatusCode.Unauthorized)
         }
         val upgrade = call.request.headers[HttpHeaders.Upgrade]?.equals("websocket", ignoreCase = true) == true
         // What changes something, and every WebSocket, only from the app's own pages: never another origin's.
         if ((upgrade || call.request.httpMethod !in setOf(HttpMethod.Get, HttpMethod.Head)) && !sameOrigin(call)) {
-            return call.respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
+            return call.here().respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
         }
-        val target = target(app) ?: return call.respondText("Relayarr doesn't use a ${app.title} now. Choose one on Your apps.", status = HttpStatusCode.NotFound)
+        val target = target(app) ?: return call.here().respondText("Relayarr doesn't use a ${app.title} now. Choose one on Your apps.", status = HttpStatusCode.NotFound)
         val state = signedFor(session, target)
         if (upgrade) return call.respond(WebSocketUpgrade(call) { webSocket(this, call, target, state) })
         proxy(call, target, state, navigation)
+    }
+
+    /** [call], its answer from Relayarr itself on an app's port marked as never to be framed by another origin. */
+    private fun ApplicationCall.here(): ApplicationCall = apply {
+        response.headers.append(X_FRAME_OPTIONS, "SAMEORIGIN")
+        response.headers.append("Content-Security-Policy", FRAME_ANCESTORS)
     }
 
     /** Whether [call] came from this same origin: its `Origin` (scheme, host and port) is the address it reached; none, as browsers do for a plain page. */
@@ -278,7 +289,7 @@ internal class AppProxy(
     private suspend fun enter(call: ApplicationCall, app: OwnApp) {
         val handover = call.request.queryParameters["token"]?.let { handovers.remove(it) }
             ?.takeIf { it.app == app && !it.until.isBefore(clock.instant()) && settings.live(it.session) }
-            ?: return call.respondRedirect(pageAddress(call, "/open/${app.key}"))
+            ?: return call.here().respondRedirect(pageAddress(call, "/open/${app.key}"))
         val id = Passwords.token()
         appSessions[id] = AppSession(handover.session, app, clock.instant())
         call.response.cookies.append(
@@ -287,7 +298,7 @@ internal class AppProxy(
                 extensions = mapOf("SameSite" to "Strict"),
             ),
         )
-        call.respondRedirect((target(app)?.base ?: "") + "/")
+        call.here().respondRedirect((target(app)?.base ?: "") + "/")
     }
 
     /** The username and password Relayarr signs in to [target] with by itself, if it has them. */
@@ -346,16 +357,26 @@ internal class AppProxy(
     private suspend fun ensureSignedIn(target: Target, state: Signed, seen: Int?): SignIn = state.lock.withLock {
         if (seen == null && (state.cookies.isNotEmpty() || state.basic != null)) return@withLock SignIn.Took
         if (seen != null && state.generation != seen) return@withLock SignIn.Took
+        // Turned down just now, for the same sign-in: the same answer, never another try with the same password.
+        if (state.refusedAt == state.generation && clock.instant().isBefore(state.refusedWhen.plus(REFUSAL_HOLDS))) return@withLock SignIn.Refused
         val (username, password) = credentials(target, state) ?: return@withLock SignIn.NoCredentials
         state.cookies.clear()
         state.basic = null
-        signIn(target, username, password, state).also { if (it == SignIn.Took) state.generation++ else if (it == SignIn.Refused) refused(target, state) }
+        signIn(target, username, password, state).also {
+            if (it == SignIn.Took) {
+                state.generation++
+            } else if (it == SignIn.Refused) {
+                state.refusedAt = state.generation
+                state.refusedWhen = clock.instant()
+                refused(target, state)
+            }
+        }
     }
 
     /** [target] didn't answer as it should: its state said, the password kept. */
     private suspend fun unavailable(call: ApplicationCall, target: Target, why: String) {
         log.info("{} didn't answer its login through Relayarr: {}", target.app.title, why)
-        call.respondText("${target.app.title} didn't answer as it should ($why): it may be starting or updating. Try again in a moment.", status = HttpStatusCode.BadGateway)
+        call.here().respondText("${target.app.title} didn't answer as it should ($why): it may be starting or updating. Try again in a moment.", status = HttpStatusCode.BadGateway)
     }
 
     /** The cookies an app set (or took away), kept for its session. */
@@ -404,7 +425,7 @@ internal class AppProxy(
                     SignIn.NoCredentials -> return@forward ask(call, target, navigation, refused = false)
                     is SignIn.Unavailable -> { unavailable(call, target, signedIn.why); return@forward false }
                 }
-                call.respondText("Relayarr signed in to ${target.app.title} again: try that once more.", status = HttpStatusCode.Conflict)
+                call.here().respondText("Relayarr signed in to ${target.app.title} again: try that once more.", status = HttpStatusCode.Conflict)
                 false
             }
             if (!retry) return
@@ -421,9 +442,9 @@ internal class AppProxy(
     /** Asks for [target]'s sign-in, on Relayarr's page: a page sent there, a script told plainly. Answers the call; returns false. */
     private suspend fun ask(call: ApplicationCall, target: Target, navigation: Boolean, refused: Boolean): Boolean {
         if (navigation && !target.own) {
-            call.respondRedirect(pageAddress(call, "/app-sign-in/${target.app.key}${if (refused) "?refused=1" else ""}"))
+            call.here().respondRedirect(pageAddress(call, "/app-sign-in/${target.app.key}${if (refused) "?refused=1" else ""}"))
         } else {
-            call.respondText("Sign in to ${target.app.title} on Relayarr's page first.", status = HttpStatusCode.Unauthorized)
+            call.here().respondText("Sign in to ${target.app.title} on Relayarr's page first.", status = HttpStatusCode.Unauthorized)
         }
         return false
     }
@@ -457,6 +478,9 @@ internal class AppProxy(
                     if (name.lowercase() in RESPONSE_DROPPED) return@forEach
                     values.forEach { value -> append(name, if (name.equals(HttpHeaders.Location, ignoreCase = true)) local(target, value) else value) }
                 }
+                // Never framed by another origin (another app's port, or Relayarr's), where the app doesn't say so itself.
+                if (response.headers[X_FRAME_OPTIONS] == null) append(X_FRAME_OPTIONS, "SAMEORIGIN")
+                if (response.headers.getAll("Content-Security-Policy").orEmpty().none { "frame-ancestors" in it }) append("Content-Security-Policy", FRAME_ANCESTORS)
             }
             val channel = response.bodyAsChannel()
             call.respond(object : OutgoingContent.ReadChannelContent() {
@@ -561,6 +585,11 @@ internal class AppProxy(
 
         /** What SABnzbd's login page says when it turns a password down. */
         private const val SAB_REFUSED = "Authentication failed"
+        private const val FRAME_ANCESTORS = "frame-ancestors 'self'"
+        private const val X_FRAME_OPTIONS = "X-Frame-Options"
+
+        /** How long a refused sign-in is the answer for every request that met the app's login meanwhile. */
+        private val REFUSAL_HOLDS: Duration = Duration.ofSeconds(30)
         private val IDLE: Duration = Duration.ofHours(12)
         private const val SWEEP_EVERY = 60L
         private const val MOST = 1000

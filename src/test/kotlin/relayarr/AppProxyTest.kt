@@ -492,9 +492,23 @@ class AppProxyTest {
         assertEquals(HttpStatusCode.Forbidden, fetch("cross-site", "no-cors"))
         assertEquals(HttpStatusCode.OK, fetch("same-origin", "cors"))
         assertEquals(HttpStatusCode.OK, fetch("same-site", "navigate"), "a link from Relayarr's page")
-        // Relayarr's Open isn't fetched from elsewhere either.
+        // Relayarr's Open fetched from elsewhere hands out nothing: it goes to Your apps.
         val opened = client.get("$pageAt/open/sonarr") { header("Cookie", "${Admin.COOKIE}=$cookie"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "no-cors") }
-        assertEquals(HttpStatusCode.Forbidden, opened.status)
+        assertEquals("/apps", opened.headers["Location"])
+        // Nor framed from there: a frame's load is a navigation, but not a page's.
+        suspend fun framed(dest: String) = client.get("$sonarrAt/") {
+            header("Cookie", "${AppProxy.cookieOf(OwnApp.SONARR)}=$app"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "navigate"); header("Sec-Fetch-Dest", dest)
+        }
+        assertEquals(HttpStatusCode.Forbidden, framed("iframe").status)
+        assertEquals(HttpStatusCode.Forbidden, framed("frame").status)
+        val page = framed("document")
+        assertEquals(HttpStatusCode.OK, page.status)
+        // And every answer on an app's port says it's framed by itself alone, Relayarr's own included.
+        assertEquals("SAMEORIGIN", page.headers["X-Frame-Options"])
+        assertEquals("frame-ancestors 'self'", page.headers["Content-Security-Policy"])
+        val own = get("$sonarrAt/")
+        assertEquals("SAMEORIGIN", own.headers["X-Frame-Options"], "Relayarr's redirect too")
+        assertEquals("frame-ancestors 'self'", own.headers["Content-Security-Policy"])
     }
 
     @Test
@@ -540,5 +554,44 @@ class AppProxyTest {
         assertEquals(8791, Config(emptyMap()).appPortsPublished[OwnApp.SONARR])
         val moved = Config(mapOf("RELAYARR_APPS_PORT" to "9791", "RELAYARR_PUBLISH_APPS" to "8791-8794:8791-8794")).portsSaid()
         assertTrue(moved.any { it.first && "RELAYARR_PUBLISH_APPS publishes container ports from 8791, but the apps' pages listen from 9791" in it.second }, "$moved")
+    }
+
+    @Test
+    fun `after a restart the app's port sends the browser back through Open, which takes it as the navigation it is`() = relayarr(FakeSonarr()) {
+        signIn()
+        post("/app-sign-in/sonarr", "username" to "them", "password" to "their password", "save" to "on")
+        open()
+        // Relayarr restarted: its app port sessions were in memory, so the tab's cookie is one it doesn't know.
+        suspend fun navigate(url: String, appCookie: String? = null) = client.get(url) {
+            header("Cookie", listOfNotNull("${Admin.COOKIE}=$cookie", appCookie?.let { "${AppProxy.cookieOf(OwnApp.SONARR)}=$it" }).joinToString("; "))
+            header("Accept", "text/html"); header("Sec-Fetch-Site", "same-site"); header("Sec-Fetch-Mode", "navigate"); header("Sec-Fetch-Dest", "document")
+        }
+        val back = navigate("$sonarrAt/", appCookie = "from-before-the-restart").headers["Location"]!!
+        assertEquals("$pageAt/open/sonarr", back)
+        // The chain went through the app's port, so Open sees same-site: a navigation, so it opens.
+        val handover = navigate(back).headers["Location"]!!
+        assertTrue(handover.startsWith("$sonarrAt${AppProxy.ENTER}?token="), handover)
+        val entered = navigate(handover)
+        val app = entered.headers.getAll("Set-Cookie")!!.single().substringAfter('=').substringBefore(';')
+        assertEquals("<html>Sonarr's own page</html>", navigate("$sonarrAt/", app).bodyAsText())
+        // A token used up (a slow first load) goes back through Open the same way.
+        assertEquals("$pageAt/open/sonarr", navigate(handover).headers["Location"])
+    }
+
+    @Test
+    fun `Relayarr's own app turning its sign-in down is tried once for requests at once`() {
+        val free = runCatching { java.net.ServerSocket(OwnApp.SONARR.port, 1, java.net.InetAddress.getByName("127.0.0.1")).close() }.isSuccess
+        org.junit.Assume.assumeTrue("port ${OwnApp.SONARR.port} is free", free)
+        // A Sonarr whose account isn't the one Relayarr made for it.
+        val sonarr = FakeSonarr(port = OwnApp.SONARR.port, password = "not the one Relayarr made", username = OwnApps.USERNAME)
+        relayarr(sonarr, ownApps = setOf(OwnApp.SONARR)) {
+            signIn()
+            val app = open()
+            val answers = kotlinx.coroutines.coroutineScope { val scope = this
+                (1..10).map { scope.async(kotlinx.coroutines.Dispatchers.IO) { get("$sonarrAt/initialize.json", app, accept = "application/json").status } }.map { it.await() }
+            }
+            assertTrue(answers.all { it == HttpStatusCode.Unauthorized }, "$answers")
+            assertEquals(1, sonarr.logins, "one try, its answer shared")
+        }
     }
 }

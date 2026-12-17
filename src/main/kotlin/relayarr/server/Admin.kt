@@ -224,9 +224,10 @@ class Admin(
         get("/open/{app}") {
             signedInOr {
                 val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
-                // Opened from Relayarr's own page (or typed in), never fetched from another port's.
-                val site = call.request.header("Sec-Fetch-Site")
-                if (site != null && site != "same-origin" && site != "none") return@signedInOr forbidden()
+                // Opened as a page: from Relayarr's (or an app's port sending the browser back here, after a restart), never
+                // fetched from another port's, which goes to Your apps instead.
+                val mode = call.request.header("Sec-Fetch-Mode")
+                if (mode != null && mode != "navigate") return@signedInOr call.respondRedirect("/apps")
                 val to = proxy.openAddress(call, app, AppProxy.sessionOf(call.request.cookies[COOKIE])!!) ?: return@signedInOr call.respondRedirect("/apps")
                 call.respondRedirect(to)
             }
