@@ -154,7 +154,16 @@ class OwnApps(
     /** Starts every chosen app: each fetched first, if it isn't there yet, then kept up by the supervisor. */
     fun start() {
         started = true
+        if (shared) letGoOwnBuilds()
         for (app in chosen) supervisor.start(app.key) { launchFor(app) }
+    }
+
+    /** With a shared folder, the builds fetched into the data folder's own `apps/` before it (its keys stay). */
+    private fun letGoOwnBuilds() {
+        if (!Files.isDirectory(apps)) return
+        val names = manifest.keys.map { "$it-" }
+        Files.list(apps).use { paths -> paths.filter { p -> Files.isDirectory(p) && names.any { p.fileName.toString().startsWith(it) } }.toList() }
+            .forEach { runCatching { AppFetch.deleteTree(it) }.onSuccess { _ -> log.info("Let go of {}: the apps are fetched into RELAYARR_APPS_DIR", it) } }
     }
 
     /**
@@ -365,7 +374,8 @@ class OwnApps(
     }
 
     private fun launch(app: OwnApp, build: AppFetch): Launch {
-        val appData = data.resolve(app.key)
+        // Whole, as a leftover in a shared folder is known by it (its arguments name this Relayarr's data).
+        val appData = data.resolve(app.key).toAbsolutePath().normalize()
         val log = appData.resolve("relayarr-run.log")
         val check: suspend () -> String? = { versionCheck(app, build) ?: if (Manifest.windows) portCheck(app) else null }
         if (app == OwnApp.SABNZBD) {

@@ -934,4 +934,37 @@ class AdminTest {
         }
     }
 
+
+    @Test
+    fun `setup json keeps what the installer found for an app it installs, and counts other bodies for the account against the limit`() = withPage(
+        env = mapOf("SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "found-key"),
+    ) {
+        assertEquals(HttpStatusCode.OK, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "pw"}, "run": ["sabnzbd"]}""").status)
+        assertEquals(AppChoice(AppChoice.OWN, "http://sab:8080", "found-key"), settings.get().apps["sabnzbd"], "kept, to copy its provider from")
+        repeat(10) { assertEquals(HttpStatusCode.Conflict, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "guess $it"}}""").status) }
+        assertEquals(HttpStatusCode.TooManyRequests, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "guess"}}""").status)
+    }
+
+    @Test
+    fun `a waiting quick setting the app didn't answer for waits for the next time`() {
+        var answering = false
+        withPage(
+            env = mapOf("SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "sab-key"),
+            apps = HttpClient(MockEngine { request ->
+                if (!answering && request.url.host == "sab" && (request.body as? io.ktor.client.request.forms.FormDataContent)?.formData?.get("mode") == "get_config") throw java.io.IOException("no route")
+                respond(
+                    if ((request.body as? io.ktor.client.request.forms.FormDataContent)?.formData?.get("mode") == "get_config") """{"config":{"misc":{"schedlines":[]}}}""" else """{"version":"4.5.1","queue":{},"status":true}""",
+                    HttpStatusCode.OK, headersOf("Content-Type", "application/json"),
+                )
+            }),
+        ) {
+            assertEquals(HttpStatusCode.OK, setUp("""{"code": "$CODE", "account": {"username": "admin", "password": "pw"}, "apps": {"sabnzbd": {"url": "http://sab:8080", "apiKey": "sab-key"}}, "quick": {"sabnzbd": {"removefailed": true}}}""").status)
+            admin.applyWaiting()
+            assertTrue(Files.exists(dir.resolve("quick-waiting.json")), "kept: SABnzbd didn't answer")
+            answering = true
+            admin.applyWaiting()
+            assertFalse(Files.exists(dir.resolve("quick-waiting.json")))
+        }
+    }
+
 }

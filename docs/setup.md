@@ -99,7 +99,7 @@ JSON
   `removefailed` (`true` or `false`) and `speed` (`limit` in MB/s, left out for none; `scheduled` with `fullFrom` and
   `fullUntil`, the hours it downloads at full speed; `replace` to replace a speed schedule of its own). Each waits
   until its app can take it (one Relayarr installs, once it's fetched and set up; the household's, as soon as Relayarr
-  uses it), and the log says how it went. Giving one for the household's app is allowing Relayarr to change it, as
+  uses it), and the log says how it went; one the app didn't answer for is tried again the next time. Giving one for the household's app is allowing Relayarr to change it, as
   Allow does on the page. Settings left out keep their defaults.
 - **The answer says how each part went**: `{"account": "made", "apps": {"sonarr": "fetching", "radarr": "connected",
   …}, "usenet": {"ok": true, "said": "…"}, "indexers": [{"name": "NZBgeek", "tested": false, "said": "…"}, {"name":
@@ -110,6 +110,7 @@ JSON
   so is one of the household's apps that doesn't answer. A body that isn't JSON is a 400.
 - **Sending the same body again** is answered as the first time and changes nothing, so a script can retry after a
   timeout without knowing whether the first try landed. A retry sent while the first is still under way waits for it.
+  A body naming the same username that isn't the same body is a 409, counted with wrong codes.
 - Passwords and keys are never in the answer or the log.
 
 **Fetched apps shared between installs**: with `RELAYARR_APPS_DIR` set, Relayarr fetches the apps' builds into that
@@ -118,7 +119,10 @@ may share it. An app already there is used once it passes its tree hash, checked
 that doesn't is moved aside (`<app>-<version>.bad-<n>`) and fetched again. One not there is fetched into it as usual,
 holding its lock file there (`<app>-<version>.lock`) meanwhile, so a second Relayarr fetching the same version waits
 and uses the first's copy. Nothing in it is deleted while another install may use it: pruning old versions is left to
-whoever manages the folder. The Relayarrs sharing it run as the same user (`PUID` and `PGID`). In a container, mount
+whoever manages the folder. Builds fetched into the data folder's own `apps/` before it are let go at start. With
+a shared folder, an app left running by an earlier Relayarr is ended at start only when its arguments name this
+Relayarr's data folder; on Windows, where they can't be read, it isn't (there the apps end with Relayarr however it
+ends). The Relayarrs sharing it run as the same user (`PUID` and `PGID`). In a container, mount
 the folder too (a `compose.override.yaml` adding a volume at the path `RELAYARR_APPS_DIR` names); an empty one is given
 to that user at start, as the media folder is.
 

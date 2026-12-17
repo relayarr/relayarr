@@ -22,8 +22,9 @@ internal class QuickWaiting(private val folder: Path) {
     @Synchronized
     fun add(app: String, settings: Map<String, Map<String, String>>) = save(get() + (app to (get()[app].orEmpty() + settings)))
 
+    /** [app]'s settings now [left] waiting: none, and it's gone. */
     @Synchronized
-    fun remove(app: String) = save(get() - app)
+    fun set(app: String, left: Map<String, Map<String, String>>) = save(if (left.isEmpty()) get() - app else get() + (app to left))
 
     private fun save(all: Map<String, Map<String, Map<String, String>>>) {
         if (all.isEmpty()) return Files.deleteIfExists(file).let { }

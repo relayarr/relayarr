@@ -73,7 +73,7 @@ internal class UnattendedSetup(
         val body = runCatching { ProtocolJson.parseToJsonElement(text) }.getOrNull() as? JsonObject
             ?: return problem(HttpStatusCode.BadRequest, "The body isn't a JSON object.")
         val canonical = body.toString()
-        settings.get().let { if (it.account != null) return done(it, body, canonical) }
+        settings.get().let { if (it.account != null) return done(it, body, canonical, client) }
         if (codes.blocked(client)) return problem(HttpStatusCode.TooManyRequests, "Too many wrong codes. Wait a while, then try again.")
         val code = (body["code"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (!setupCode.matches(code)) {
@@ -114,10 +114,12 @@ internal class UnattendedSetup(
                 })
             }
         }
-        plan.quick.forEach { (app, quick) -> waiting.add(app.key, quick) }
         var made = false
         settings.update { s ->
-            if (s.account != null) s else s.copy(
+            if (s.account != null) s else s.also {
+                // Written before the settings are, as saving them starts applying what waits.
+                plan.quick.forEach { (app, quick) -> waiting.add(app.key, quick) }
+            }.copy(
                 account = Account.of(plan.username, plan.password),
                 name = plan.name ?: s.name,
                 apps = plan.apps,
@@ -128,11 +130,7 @@ internal class UnattendedSetup(
                 unattended = Unattended.of(canonical, answer),
             ).also { made = true }
         }
-        if (!made) {
-            // The page made the account in between: what this one left waiting goes.
-            plan.quick.keys.forEach { waiting.remove(it.key) }
-            return done(settings.get(), body, canonical)
-        }
+        if (!made) return done(settings.get(), body, canonical, client)
         setupCode.used()
         val installs = OwnApp.entries.filter { plan.apps[it.key]?.mode == AppChoice.OWN }.map { it.title }
         val theirs = OwnApp.entries.filter { plan.apps[it.key]?.mode == AppChoice.MINE }.map { it.title }
@@ -143,11 +141,20 @@ internal class UnattendedSetup(
         Answer(HttpStatusCode.OK, answer)
     }
 
-    /** Once the account exists: the same body that set Relayarr up is answered as it was; anything else is too late. */
-    private fun done(s: Settings, body: JsonObject, canonical: String): Answer {
+    /**
+     * Once the account exists: the same body that set Relayarr up is answered as it was; anything else is too late. A
+     * body naming the account that isn't the one is counted in [codes], as each costs a password's hashing.
+     */
+    private fun done(s: Settings, body: JsonObject, canonical: String, client: String): Answer {
+        val tooLate = problem(HttpStatusCode.Conflict, "Relayarr is set up already: change it on its page.")
+        val record = s.unattended ?: return tooLate
         val username = ((body["account"] as? JsonObject)?.get("username") as? JsonPrimitive)?.content?.trim()
-        val record = s.unattended?.takeIf { username != null && username == s.account?.username && it.matches(canonical) }
-            ?: return problem(HttpStatusCode.Conflict, "Relayarr is set up already: change it on its page.")
+        if (username == null || username != s.account?.username) return tooLate
+        if (codes.blocked(client)) return problem(HttpStatusCode.TooManyRequests, "Too many tries. Wait a while, then try again.")
+        if (!record.matches(canonical)) {
+            codes.failed(client)
+            return tooLate
+        }
         return Answer(HttpStatusCode.OK, record.answer)
     }
 
@@ -178,7 +185,8 @@ internal class UnattendedSetup(
         }.orEmpty()
         val apps = OwnApp.entries.associate { app ->
             app.key to when {
-                app in run -> AppChoice(AppChoice.OWN)
+                // The installer's findings stay known, as on the page, to copy the provider and indexers from.
+                app in run -> preset(app).let { AppChoice(AppChoice.OWN, it.url, it.apiKey) }
                 else -> mine[app.key] ?: preset(app)
             }
         }

@@ -120,19 +120,26 @@ class Admin(
      * Applies the Quick settings waiting for their app ([QuickWaiting]): with [setUp], those of that app (by title),
      * when it's one Relayarr installed and it was just set up; without, those of the household's own apps, which take
      * them as soon as Relayarr uses them. Each is applied as on the page, the profile last (choosing it changes the
-     * settings, which ends the setup this may run in), and said in the log; the app's are kept until all are.
+     * settings, which ends the setup this may run in), and said in the log. One the app didn't answer for waits for the
+     * next time; the rest are done with, applied or refused.
      */
     suspend fun applyWaiting(setUp: String? = null) = waitingLock.withLock {
         for ((key, waiting) in waitingQuick.get()) {
             val app = OwnApp.entries.firstOrNull { it.key == key } ?: continue
             val mode = settings.get().apps[key]?.mode
             if (if (setUp != null) mode != AppChoice.OWN || app.title != setUp else mode != AppChoice.MINE) continue
+            val left = waiting.toMutableMap()
             for ((setting, fields) in waiting.entries.sortedBy { it.key == AppSettings.PROFILE }) {
                 val applied = appSettings.apply(app, setting, io.ktor.http.Parameters.build { fields.forEach { (k, v) -> append(k, v) } })
+                if (applied.refused?.startsWith(relayarr.popular.NO_ANSWER) == true) {
+                    log.info("{}: Quick setting {} from POST /setup.json waits: {}", app.title, setting, applied.said())
+                    continue
+                }
                 if (applied.refused != null) log.warn("{}: Quick setting {} from POST /setup.json: {}", app.title, setting, applied.said())
                 else log.info("{}: Quick setting {} from POST /setup.json: {}", app.title, setting, applied.said())
+                left -= setting
+                waitingQuick.set(key, left)
             }
-            waitingQuick.remove(key)
         }
     }
 

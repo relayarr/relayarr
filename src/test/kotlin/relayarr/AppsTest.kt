@@ -420,6 +420,11 @@ class AppsTest {
         assertTrue(own.fetchOf(OwnApp.SONARR)!!.installed.startsWith(shared))
         own.key(OwnApp.SONARR)
         assertTrue(Files.exists(data.resolve("apps/keys.json")))
+        // Builds fetched into its own apps/ before are let go at start; its keys stay.
+        Files.createDirectories(data.resolve("apps/sonarr-4.0.0/Sonarr"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = shared).start()
+        assertFalse(Files.exists(data.resolve("apps/sonarr-4.0.0")))
+        assertTrue(Files.exists(data.resolve("apps/keys.json")))
         scope.cancel()
     }
 
