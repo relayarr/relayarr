@@ -230,8 +230,14 @@ fun main(args: Array<String>) {
             if (tls != null && httpsPort != null) {
                 sslConnector(tls.keyStore, Tls.ALIAS, { tls.password }, { tls.password }) { port = httpsPort; host = config.host }
             }
+            // The apps' own pages, each on a port of its own (its own origin), over HTTPS too while HTTPS is on.
+            for (appPort in config.appPorts.values) connector { port = appPort; host = config.host }
+            if (tls != null) {
+                for (appPort in config.appHttpsPorts.values) sslConnector(tls.keyStore, Tls.ALIAS, { tls.password }, { tls.password }) { port = appPort; host = config.host }
+            }
         },
     ) {
+        with(admin) { appPorts() }
         connector(connector, page = false) {
             hookRoutes()
             with(admin) { routes() }

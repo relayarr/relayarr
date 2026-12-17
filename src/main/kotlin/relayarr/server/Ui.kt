@@ -94,6 +94,7 @@ progress { width: 100%; height: .5rem; accent-color: var(--accent); }
 details summary { cursor: pointer; color: var(--link); }
 ol.steps { padding-left: 1.25rem; } ol.steps li { margin: .35rem 0; }
 .narrow { max-width: 24rem; margin: 2rem auto; }
+.open { display: flex; align-items: center; gap: .3rem .6rem; flex-wrap: wrap; margin: .5rem 0; }
 .quiet { color: var(--quiet); }
 .group { font-size: 1.3rem; margin: 2rem 0 .25rem; }
 .setting { border-top: 1px solid var(--line); padding: .85rem 0 .25rem; } .setting:first-of-type { border-top: none; }

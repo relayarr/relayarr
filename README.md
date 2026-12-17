@@ -74,8 +74,8 @@ An app chosen as **Install for me** is fetched as you save (Sonarr, Radarr and P
 5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
 checked against the sha256 it pins and the tree hash of what it unpacks, its progress shown on the page. Then Relayarr
 runs it: started and stopped with it, started again after a crash, its output kept in its data folder
-(`/relayarr/<app>/relayarr-run.log`, rotated at 10 MB with one older copy). Their pages are reached in its container
-alone.
+(`/relayarr/<app>/relayarr-run.log`, rotated at 10 MB with one older copy). Their pages listen in its container alone,
+and open through Relayarr's page ([Opening the apps](#opening-the-apps)).
 
 What each app runs from is read-only, and is checked against its pinned tree hash again before every start: one that
 has changed isn't started, and is fetched afresh (its sources' health says so meanwhile). When a new Relayarr pins a
@@ -245,6 +245,34 @@ it would change, and changes nothing; on the apps Relayarr runs itself it always
   - **Remove failed downloads automatically**: a `remove_failed` line in its schedule, every night at 04:00, which
     removes failed downloads and their files, long after Sonarr and Radarr have seen them fail.
 
+## Opening the apps
+
+Each card on Your apps has **Open Sonarr** (and Radarr, Prowlarr, SABnzbd): the app's own pages, through Relayarr,
+behind Relayarr's own sign-in. Each app opens on a port of its own (Sonarr on 8791, Radarr 8792, Prowlarr 8793,
+SABnzbd 8794; over HTTPS 8795 to 8798, while HTTPS is on), so each is its own origin: an app's pages can't act on
+Relayarr's, nor Relayarr's on an app's, and no app's URL base has to change. The pages work as they are, their live
+updates too (Sonarr's and Radarr's SignalR, over WebSockets): Relayarr passes every request on, and only turns a
+redirect to the app's own address into one through Relayarr.
+
+- **Who gets in**: only a browser signed in to Relayarr, by its **Open** button. Browsers send cookies to every port
+  of a host, so Relayarr's own cookie reaches the apps' ports too, and counts for nothing there: Open hands the app's
+  port a one-time token, which gives that port a cookie of its own (`relayarr_sonarr`, and so on), good as long as the
+  Relayarr session it came from. Opened any other way, an app's port sends the browser back to Relayarr's page.
+  Signing out of Relayarr ends it.
+- **The apps Relayarr runs** open signed in: Relayarr signs in to them with the password it made, so their login is
+  never seen.
+- **Your own apps** keep their login. The first time you open one, Relayarr asks for that app's username and password
+  on its own page, and signs in for you. Tick **Save password** and Relayarr keeps it like its other secrets (in
+  `/relayarr/app-logins.json`, owner-only, never shown again, and kept only for that address) and signs in by itself
+  from then on; unticked, it's for that session only. If you change the app's password, the saved one stops working:
+  Relayarr forgets it, asks again, and you enter the new one. **Forget saved password** on the app's card forgets it.
+  Nobody gets in without both Relayarr's password and the app's.
+- The app's own cookies stay with Relayarr, for that session and that app: they're never handed to the browser, and
+  the browser's cookies (Relayarr's among them) never reach the app.
+- **Ports**: `RELAYARR_APPS_PORT` and `RELAYARR_APPS_HTTPS_PORT` move them (the first app's; the rest follow), `off`
+  for none. The compose file publishes them as the same ports on this machine (`RELAYARR_PUBLISH_APPS`,
+  `RELAYARR_PUBLISH_APPS_HTTPS` to change that); on Windows, Setup lets them through the firewall with the rest.
+
 ## Settings
 
 The adapter reads its settings from its environment (`compose.yaml` passes them from `.env`):
@@ -268,6 +296,8 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
 | `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
 | `RELAYARR_PORT` | Where it answers over plain HTTP inside its container (8789). |
+| `RELAYARR_APPS_PORT`, `RELAYARR_APPS_HTTPS_PORT` | Where the apps' own pages open from its page, each on a port of its own: Sonarr, Radarr, Prowlarr and SABnzbd in turn from the port given (8791, and over HTTPS 8795 while HTTPS is on); `off` for none. See [Opening the apps](#opening-the-apps). |
+| `RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS` | The ports the compose file publishes for them: `8791-8794:8791-8794` and `8795-8798:8795-8798`. |
 | `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too, once its address is in `RELAYARR_COUCHDOG_ADDRESSES`: see [A Couchdog on the same machine](#a-couchdog-on-the-same-machine)) and `8790:8790` (HTTPS, for Couchdog on another machine). |
 | `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it (in a container, with its address in `RELAYARR_COUCHDOG_ADDRESSES`). mDNS advertises each port with its `tls=`. |
 | `RELAYARR_PATHS` | Where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's). Pairing checks every root folder is one of Couchdog's. |
@@ -341,6 +371,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   downloads, and following a show by TheTVDB's numbering. Each action is done once per key (`Idempotency-Key`), and
   asked again with the same key gets the same answer.
 - The apps' most-asked-for settings on its page, each applied only when you press its Apply (above).
+- The apps' own pages, opened through its page behind its sign-in, the app's login done by Relayarr (above).
 - Running Sonarr, Radarr, Prowlarr and SABnzbd itself: upstream's own builds fetched and checked, supervised as its
   children.
 - Updating itself in its container: getting the new version ready, then switching to it when Couchdog asks (`GET` and

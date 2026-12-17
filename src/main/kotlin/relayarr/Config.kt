@@ -54,6 +54,16 @@ class Config(env: Map<String, String>) {
         else -> given.toIntOrNull() ?: error("RELAYARR_HTTPS_PORT: \"$given\" isn't a port (RELAYARR_HTTPS=off turns HTTPS off)")
     }
 
+    /**
+     * Where the apps' own pages open through Relayarr, each on a port of its own so each is its own origin
+     * ([relayarr.server.AppProxy]): from `RELAYARR_APPS_PORT` (8791 by default) Sonarr, Radarr, Prowlarr and SABnzbd in
+     * turn, over plain HTTP; `off` for none.
+     */
+    val appPorts: Map<relayarr.apps.OwnApp, Int> = portsFrom(env["RELAYARR_APPS_PORT"], DEFAULT_APPS_PORT, "RELAYARR_APPS_PORT")
+
+    /** The same over HTTPS, while HTTPS is on: from `RELAYARR_APPS_HTTPS_PORT` (8795 by default); `off` for none. */
+    val appHttpsPorts: Map<relayarr.apps.OwnApp, Int> = if (httpsPort == null) emptyMap() else portsFrom(env["RELAYARR_APPS_HTTPS_PORT"], DEFAULT_APPS_HTTPS_PORT, "RELAYARR_APPS_HTTPS_PORT")
+
     /** Where compose publishes each port (`RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS`), as given: null when not. */
     val publish: String? = env["RELAYARR_PUBLISH"]?.takeIf { it.isNotBlank() }
     val publishHttps: String? = env["RELAYARR_PUBLISH_HTTPS"]?.takeIf { it.isNotBlank() }
@@ -67,6 +77,10 @@ class Config(env: Map<String, String>) {
      */
     fun portsSaid(): List<Pair<Boolean, String>> = buildList {
         add(false to "Relayarr's page: plain HTTP on port $port${hostPortOf(publish)?.let { " (published on this machine as $it)" } ?: ""}")
+        if (appPorts.isNotEmpty() || appHttpsPorts.isNotEmpty()) {
+            val ports = { m: Map<relayarr.apps.OwnApp, Int> -> m.entries.joinToString { "${it.key.title} ${it.value}" } }
+            add(false to "The apps' own pages, opened from Relayarr's page: ${ports(appPorts).ifEmpty { "none" }} over plain HTTP${if (appHttpsPorts.isNotEmpty()) "; ${ports(appHttpsPorts)} over HTTPS" else ""}")
+        }
         val https = httpsPort
         if (https == null) {
             add(false to "HTTPS is off: only a Couchdog on this same machine (or its containers' network) can pair, over plain HTTP")
@@ -194,6 +208,19 @@ class Config(env: Map<String, String>) {
     companion object {
         const val DEFAULT_PORT = 8789
         const val DEFAULT_HTTPS_PORT = 8790
+        const val DEFAULT_APPS_PORT = 8791
+        const val DEFAULT_APPS_HTTPS_PORT = 8795
+
+        /** The apps' ports from [given] (the first one; `off` for none), one after another in the apps' order. */
+        private fun portsFrom(given: String?, default: Int, name: String): Map<relayarr.apps.OwnApp, Int> {
+            val first = when (val g = given?.trim()?.lowercase()) {
+                null, "" -> default
+                in OFF -> return emptyMap()
+                else -> g.toIntOrNull()?.takeIf { it in 1..(MAX_PORT - relayarr.apps.OwnApp.entries.size + 1) } ?: error("$name: \"$given\" isn't a port (off for none)")
+            }
+            return relayarr.apps.OwnApp.entries.withIndex().associate { (i, app) -> app to first + i }
+        }
+        private const val MAX_PORT = 65535
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
         private val OFF = setOf("off", "false", "0", "none", "no")
 

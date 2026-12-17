@@ -42,6 +42,7 @@ import relayarr.protocol.ProtocolJson
 import relayarr.server.Ui.esc
 import relayarr.settings.Account
 import relayarr.settings.AppChoice
+import relayarr.settings.AppLogins
 import relayarr.settings.IndexerSettings
 import relayarr.settings.Passwords
 import relayarr.settings.Settings
@@ -77,11 +78,16 @@ class Admin(
     private val releaseCheckOn: () -> Boolean = { true },
     /** Whether it updates itself (it runs under the launcher, [relayarr.update.SelfUpdate]). */
     private val updatesItself: Boolean = false,
+    /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
+    upstream: HttpClient = AppProxy.client(),
 ) {
     enum class Platform { CONTAINER, WINDOWS }
 
     private val checks = Checks(http)
     private val httpClient = http
+
+    /** The apps' own pages, opened through Relayarr behind its sign-in. */
+    private val proxy = AppProxy(upstream, own, runtime, AppLogins(runtime().config.data), settings)
 
     /** The apps' popular settings on the Settings tab, each applied only by its own Apply. */
     private val appSettings = AppSettings(http, own, runtime, saveProfile = { app, profile ->
@@ -178,12 +184,13 @@ class Admin(
         }
         post("/sign-out") {
             if (!sameOrigin()) return@post forbidden()
+            AppProxy.sessionOf(call.request.cookies[COOKIE])?.let(proxy::signedOut)
             settings.signOut(call.request.cookies[COOKIE])
             call.response.cookies.append(Cookie(COOKIE, "", maxAge = 0, path = "/", httpOnly = true))
             call.respondRedirect("/sign-in")
         }
 
-        get("/apps") { signedInOr { html(Ui.layout("Your apps", apps(), Ui.Tab.APPS, signedIn = true, script = APPS_SCRIPT)) } }
+        get("/apps") { signedInOr { html(Ui.layout("Your apps", apps(forgot = OwnApp.entries.firstOrNull { it.key == call.request.queryParameters["forgot"] }), Ui.Tab.APPS, signedIn = true, script = APPS_SCRIPT)) } }
         post("/apps") {
             signedInOr {
                 val form = call.receiveParameters()
@@ -211,6 +218,46 @@ class Admin(
                 // Setup again now, as on a start, in the current core's work: a settings change ends it with the rest.
                 retry()
                 call.respondRedirect("/apps?retried=1")
+            }
+        }
+        // "Open Sonarr": a one-time handover to the app's own port, where it opens signed in ([AppProxy]).
+        get("/open/{app}") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                val to = proxy.openAddress(call, app, AppProxy.sessionOf(call.request.cookies[COOKIE])!!) ?: return@signedInOr call.respondRedirect("/apps")
+                call.respondRedirect(to)
+            }
+        }
+        get("/app-sign-in/{app}") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                html(Ui.layout("Sign in to ${app.title}", appSignIn(app, refused = call.request.queryParameters["refused"] != null), Ui.Tab.APPS, signedIn = true))
+            }
+        }
+        post("/app-sign-in/{app}") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                val form = call.receiveParameters()
+                val username = form["username"].orEmpty().trim()
+                val password = form["password"].orEmpty()
+                val session = AppProxy.sessionOf(call.request.cookies[COOKIE])!!
+                val took = try {
+                    proxy.signInGiven(app, session, username, password, save = form["save"] != null)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} didn't answer (${relayarr.popular.reason(e)}). Try again in a moment.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.BadGateway)
+                }
+                if (!took) return@signedInOr html(Ui.layout("Sign in to ${app.title}", appSignIn(app, problem = "${app.title} turned down that username and password.", username = username), Ui.Tab.APPS, signedIn = true), HttpStatusCode.Unauthorized)
+                // Opened on its own port now, signed in.
+                call.respondRedirect("/open/${app.key}")
+            }
+        }
+        post("/apps/forget-password") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.receiveParameters()["app"] } ?: return@signedInOr call.respondRedirect("/apps")
+                proxy.forget(app)
+                call.respondRedirect("/apps?forgot=${app.key}")
             }
         }
         get("/apps/status") { signedInOr { call.respondText(appsStatus().toString(), ContentType.Application.Json) } }
@@ -323,6 +370,19 @@ class Admin(
         }
     }
 
+    /**
+     * The apps' own ports: every request there is the app's ([AppProxy.handle]), answered before any of Relayarr's own
+     * routes, which never answer there.
+     */
+    fun io.ktor.server.application.Application.appPorts() {
+        intercept(io.ktor.server.application.ApplicationCallPipeline.Plugins) {
+            val call = context
+            val app = proxy.appOf(call) ?: return@intercept
+            proxy.handle(call, app)
+            finish()
+        }
+    }
+
     // -- Signing in --------------------------------------------------------------------------------------------------
 
     private fun RoutingContext.signedIn(): Boolean = settings.signedIn(call.request.cookies[COOKIE])
@@ -430,6 +490,24 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
 <div class="copy"><code id="reset">docker compose exec relayarr relayarr reset-password</code><button type="button" data-copy="reset">Copy</button></div>"""
     }
 
+    /**
+     * Relayarr asking for one of the household's apps' sign-in, the first time it's opened through Relayarr (or when a
+     * saved one was turned down): kept for this session, or saved with the box ticked.
+     */
+    private fun appSignIn(app: OwnApp, refused: Boolean = false, problem: String? = null, username: String = "") = """
+<div class="narrow">
+<h1>Sign in to ${app.title}</h1>
+<p class="lead">Relayarr opens your ${app.title} for you, signed in. Enter the username and password you sign in to ${app.title} with.</p>
+${if (refused) Ui.notice("error", "${app.title} turned down the password Relayarr had for it (has it changed?), so Relayarr forgot it. Enter the one ${app.title} has now.") else ""}
+${problem?.let { Ui.notice("error", it) } ?: ""}
+<form method="post" class="card" novalidate>
+${Ui.field("Username", "username", username, attrs = "autocomplete=\"off\" required${if (username.isEmpty()) " autofocus" else ""}")}
+${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"off\" required${if (username.isNotEmpty()) " autofocus" else ""}")}
+<label class="field"><span><input type="checkbox" name="save"> Save password</span><small>Saved, Relayarr signs in to ${app.title} by itself from now on, and keeps the password like its other secrets: never shown again, and only for this address. Not saved, it's for this session only. If you change ${app.title}'s password, the saved one stops working: Relayarr asks again here, and you enter the new one. You can forget a saved password on Your apps.</small></label>
+<div class="actions"><button class="primary">Sign in and open ${app.title}</button><a href="/apps">Cancel</a></div>
+</form>
+</div>"""
+
     /** Each app's choice: saved, else what the installer found ("Use mine", with its address and key), else "Install for me". */
     private fun preset(app: OwnApp): AppChoice {
         val url = env["${app.name}_URL"]?.takeIf { it.isNotBlank() }
@@ -475,7 +553,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
             """<input type="hidden" name="${app.key}.profileShown" value="${esc(selected)}">"""
     }
 
-    private suspend fun apps(): String = coroutineScope {
+    private suspend fun apps(forgot: OwnApp? = null): String = coroutineScope {
         val saved = settings.get().apps
         val first = saved.isEmpty()
         val checked = OwnApp.entries.associateWith { app ->
@@ -492,6 +570,7 @@ ${failureNotice()}
 ${releaseNotice()}
 <p class="lead">Relayarr gets your shows and films with Sonarr, Radarr, Prowlarr and SABnzbd. Use the ones you already run, or let Relayarr install its own. You can switch any time.</p>
 ${if (first) Ui.notice("quiet", "Nothing is installed until you save. Relayarr preset each app from what its installer found.") else ""}
+${forgot?.let { Ui.notice("ok", "Relayarr forgot ${it.title}'s saved password. It asks for it the next time you open ${it.title}.") } ?: ""}
 <form method="post" novalidate>
 $cards
 <div class="actions"><button class="primary">Save</button><span class="quiet" id="saved"></span></div>
@@ -541,6 +620,7 @@ $cards
 <p class="state" data-state>$pill</p>
 ${if (downloading) """<progress max="100" data-progress${(own.status(app) as? OwnApps.Status.Downloading)?.percent?.let { " value=\"$it\"" } ?: ""}></progress>""" else ""}
 ${problem ?: ""}
+${if (saved != null) openApp(app) else ""}
 ${appDetails(app)}
 <div class="choice" role="radiogroup" aria-label="${app.title}">
 <label><input type="radio" name="${app.key}.mode" value="${AppChoice.MINE}"${if (mine) " checked" else ""}> Use mine</label>
@@ -557,6 +637,24 @@ ${profileField(app, choice, profiles)}
 </div>
 <p class="quiet" data-when="${AppChoice.OWN}"${if (mine) " hidden" else ""}>Relayarr downloads ${app.title} ${build?.version.orEmpty()} from its makers${size?.let { " (about $it MB)" } ?: ""}, checks it, and runs it for you.${if (first) " Nothing downloads until you save." else ""}</p>
 </section>"""
+    }
+
+    /**
+     * "Open Sonarr": its own page, through Relayarr. One of the household's needs its URL base set first (an Apply of its
+     * own in Settings), and says whether Relayarr signs in to it with a saved password, which can be forgotten here.
+     */
+    private fun openApp(app: OwnApp): String {
+        val target = proxy.target(app) ?: return ""
+        // Relayarr's own opens once it's running.
+        if (target.own && own.status(app) != OwnApps.Status.Running) return ""
+        if (!proxy.opens(app)) return ""
+        val link = """<a class="button" href="/open/${app.key}" target="_blank" rel="noopener">Open ${app.title}</a>"""
+        val login = when {
+            target.own -> ""
+            proxy.saved(app) -> """ <span class="quiet">Relayarr signs in with your saved password.</span> <button type="submit" class="link" formaction="/apps/forget-password" formnovalidate name="app" value="${app.key}">Forget saved password</button>"""
+            else -> """ <span class="quiet">Relayarr asks for ${app.title}'s username and password the first time.</span>"""
+        }
+        return """<p class="open">$link$login</p>"""
     }
 
     /** What the app says itself, and what went wrong setting it up, in full: kept here and in the log, never sent to Couchdog. */

@@ -52,7 +52,9 @@ by default, with a self-signed certificate whose check the Connect page shows be
 it connects (spec §5: a client offers a connector on another machine only over HTTPS). The Connect page gives the
 HTTPS address, and the plain one for a Couchdog on the same machine (which, reaching the container through a
 published port, pairs at an address `RELAYARR_COUCHDOG_ADDRESSES` names: README, "A Couchdog on the same machine"). mDNS advertises each port with its `tls=`. The
-installer prints the page's link and the HTTPS address. `RELAYARR_HTTPS=off` turns HTTPS off. One setting, `RELAYARR_HTTPS_PORT`, names the port HTTPS listens on and (unless `RELAYARR_PUBLISH_HTTPS` says otherwise) where compose publishes it; Relayarr logs both ports and the Connect page's address at start, and warns where they don't match.
+installer prints the page's link and the HTTPS address. `RELAYARR_HTTPS=off` turns HTTPS off. One setting, `RELAYARR_HTTPS_PORT`, names the port HTTPS listens on and (unless `RELAYARR_PUBLISH_HTTPS` says otherwise) where compose publishes it; Relayarr logs both ports and the Connect page's address at start, and warns where they don't match. The apps' own
+pages open from Relayarr's page on ports of their own, 8791-8794 (and 8795-8798 over HTTPS), each its own origin; mDNS
+doesn't advertise them, as only Relayarr's page links to them (README, "Opening the apps").
 
 **Where events go**: back only to the Couchdog that paired (spec §5, revision 5). The address a pairing names must be
 the one its request came from, or a name resolving to it (events then go to that address, never to the name looked up

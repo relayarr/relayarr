@@ -2,6 +2,8 @@ package relayarr
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.server.engine.applicationEnvironment
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import kotlinx.coroutines.CoroutineScope
@@ -27,22 +29,28 @@ import java.nio.file.Files
  * Relayarr's page with sample apps, for pictures of its Settings tab and app cards: run with the test classes on the
  * class path (`relayarr.SettingsPagePictures 8789`), sign in as `admin` with `a long password`. Its Sonarr is the
  * household's (with a format already on), its Radarr Relayarr's own, its SABnzbd the household's with a speed limit at
- * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). After the port, any of:
- * `plan` (RELAYARR_SETUP=plan), `refusing` (its Radarr refuses every change), `own-schedule` (its SABnzbd has a speed
- * schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own).
+ * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). The apps open on
+ * the ports after it (Sonarr's 2 after it, then Radarr's, Prowlarr's and SABnzbd's).
+ *
+ * After the port, any of: `plan` (RELAYARR_SETUP=plan), `refusing` (its Radarr refuses every change), `own-schedule`
+ * (its SABnzbd has a speed schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own), and `sonarr=<address> key=<API key>` for a real Sonarr in
+ * place of the sample one, to try opening it through Relayarr.
  */
 object SettingsPagePictures {
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toInt() ?: Config.DEFAULT_PORT
         val mode = if ("plan" in args) SetupMode.PLAN else SetupMode.ADOPT
+        val realSonarr = args.firstOrNull { it.startsWith("sonarr=") }?.substringAfter('=')
+        val sonarrUrl = realSonarr ?: "http://sonarr:8989"
+        val sonarrKey = args.firstOrNull { it.startsWith("key=") }?.substringAfter('=') ?: "k"
         val dir = Files.createTempDirectory("relayarr-pictures")
         val settings = SettingsStore(dir)
         settings.update {
             it.copy(
                 account = Account.of("admin", "a long password"),
                 apps = mapOf(
-                    "sonarr" to AppChoice(AppChoice.MINE, "http://sonarr:8989", "k"),
+                    "sonarr" to AppChoice(AppChoice.MINE, sonarrUrl, sonarrKey),
                     "radarr" to AppChoice(AppChoice.OWN),
                     "prowlarr" to AppChoice(AppChoice.MINE, "http://prowlarr:9696", "k"),
                     "sabnzbd" to AppChoice(AppChoice.MINE, "http://sabnzbd:8080", "sab-key"),
@@ -65,7 +73,8 @@ object SettingsPagePictures {
                 else -> with(sonarr) { handle(request) }
             }
         })
-        runBlocking { ArrSettings(ApiClient(apps, "Sonarr", "http://sonarr:8989", "k")) { 4 }.changes(ArrSettings.Format.X265, true).forEach { it.run() } }
+        val sonarrHttp = if (realSonarr != null) HttpClient(io.ktor.client.engine.okhttp.OkHttp) else apps
+        if (realSonarr == null) runBlocking { ArrSettings(ApiClient(apps, "Sonarr", sonarrUrl, "k")) { 4 }.changes(ArrSettings.Format.X265, true).forEach { it.run() } }
         if ("own-score" in args) {
             // The household's own score on that format: x265 turned down.
             val p = sonarr.profiles.getValue(4)
@@ -79,10 +88,22 @@ object SettingsPagePictures {
         val own = OwnApps(setOf(OwnApp.RADARR), dir, apps, Supervisor(scope), "python3", scope = scope)
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
-        val env = mapOf("RELAYARR_DATA" to dir.toString(), "RELAYARR_SETUP" to mode.name, "SABNZBD_URL" to "http://sabnzbd:8080", "SABNZBD_API_KEY" to "sab-key")
-        val core = Core(Config(env), ApiClient(apps, "Sonarr", "http://sonarr:8989", "k"), ApiClient(apps, "Radarr", OwnApp.RADARR.url, "k"), sources,
+        val env = mapOf(
+            "RELAYARR_DATA" to dir.toString(), "RELAYARR_SETUP" to mode.name, "RELAYARR_PORT" to port.toString(), "RELAYARR_HTTPS" to "off",
+            "RELAYARR_APPS_PORT" to (port + 2).toString(),
+            "SONARR_URL" to sonarrUrl, "SONARR_API_KEY" to sonarrKey, "PROWLARR_URL" to "http://prowlarr:9696", "PROWLARR_API_KEY" to "k",
+            "SABNZBD_URL" to "http://sabnzbd:8080", "SABNZBD_API_KEY" to "sab-key",
+        )
+        val config = Config(env)
+        val core = Core(config, ApiClient(sonarrHttp, "Sonarr", sonarrUrl, sonarrKey), ApiClient(apps, "Radarr", OwnApp.RADARR.url, "k"), sources,
             relayarr.setup.Setup(emptyList(), mode), relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, apps, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "SAMPLE-CODE-2345"))
-        embeddedServer(Netty, port = port) { connector(connector, page = false) { with(admin) { routes() } } }.start(wait = true)
+        embeddedServer(Netty, applicationEnvironment(), configure = {
+            connector { this.port = port }
+            for (appPort in config.appPorts.values) connector { this.port = appPort }
+        }) {
+            with(admin) { appPorts() }
+            connector(connector, page = false) { with(admin) { routes() } }
+        }.start(wait = true)
     }
 }
