@@ -148,13 +148,16 @@ class DownloadsTest {
         assertEquals("https://image.tmdb.org/p.jpg", downloads.describe(DownloadRef(4, name = "Old name")).poster)
     }
 
-    /** Sonarr with Severance's episodes (S01E01-02, S02E01-02, none on disk) and a queue of [records], its pages noted in [pagesRead]. */
-    private fun sonarr(records: () -> List<String>?, pagesRead: MutableList<Int> = mutableListOf()) = ApiClient(HttpClient(MockEngine { request ->
+    /**
+     * Sonarr with Severance's episodes (S01E01-02, S02E01-02, none on disk), all followed but [unfollowed], and a queue of
+     * [records] (null: unread), its pages noted in [pagesRead].
+     */
+    private fun sonarr(records: () -> List<String>?, pagesRead: MutableList<Int> = mutableListOf(), unfollowed: Set<Int> = emptySet()) = ApiClient(HttpClient(MockEngine { request ->
         fun ok(body: String) = respond(body, HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         when (request.url.encodedPath) {
             "/api/v3/series/1" -> ok("""{"id":1,"title":"Severance","tvdbId":371980,"path":"/tv/Severance"}""")
             "/api/v3/episode" -> ok(listOf(1 to 1, 1 to 2, 2 to 1, 2 to 2).mapIndexed { i, (season, n) ->
-                """{"id":${i + 1},"seasonNumber":$season,"episodeNumber":$n,"monitored":true,"hasFile":false,"airDateUtc":"2026-01-0${i + 1}T00:00:00Z"}"""
+                """{"id":${i + 1},"seasonNumber":$season,"episodeNumber":$n,"monitored":${i + 1 !in unfollowed},"hasFile":false,"airDateUtc":"2026-01-0${i + 1}T00:00:00Z"}"""
             }.joinToString(",", "[", "]"))
             "/api/v3/history/series" -> ok("[]")
             "/api/v3/queue" -> {
@@ -227,45 +230,69 @@ class DownloadsTest {
     }
 
     @Test
-    fun `progress answers the items there are now, whatever items it was sent`() = runTest {
-        var queue = listOf(record(77, 1), record(78, 2))
+    fun `progress asks SABnzbd alone, and leaves queue items out`() = runTest {
+        val pagesRead = mutableListOf<Int>()
+        val modes = mutableListOf<String>()
         var slots = """[{"nzo_id":"SAB_P","status":"Downloading","mb":"100","mbleft":"60"}]"""
         val sab = Sabnzbd(ApiClient(HttpClient(MockEngine { request ->
-            val mode = (request.body as FormDataContent).formData["mode"]
+            val mode = (request.body as FormDataContent).formData["mode"]!!
+            modes += mode
             respond(if (mode == "queue") """{"queue":{"slots":$slots}}""" else """{"history":{"slots":[]}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
         }), "SABnzbd", "http://sab", ""), "sabkey")
-        val downloads = SonarrDownloads(sonarr({ queue }), sab, clock)
+        val downloads = SonarrDownloads(sonarr({ listOf(record(77, 1), record(78, 2)) }, pagesRead), sab, clock)
         val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
-        assertEquals(false, status.items!!.single().paused)
+        assertEquals(listOf(77), status.items!!.map { it.id })
+        pagesRead.clear()
+        modes.clear()
 
-        slots = """[{"nzo_id":"SAB_P","status":"Paused","mb":"100","mbleft":"40"}]"""
-        val sentWithout = downloads.progress(listOf(status.copy(items = null))).single()
-        check(listOf(sentWithout))
-        assertEquals(listOf(QueueItem(77, "Severance.S01-S02.1080p", listOf(EpisodeNumber(1, 1, 1), EpisodeNumber(1, 2, 2)), paused = true)), sentWithout.items)
-
-        // Another release of the season joins: one item more, with no status asked since.
-        queue = listOf(record(77, 1), record(78, 2), record(90, 2, job = "SAB_Q", title = "Severance.S01E02.720p"))
-        assertEquals(listOf(77, 90), downloads.progress(listOf(status)).single().items!!.map { it.id })
-
-        // After a restart, before any status: the same items.
-        assertEquals(listOf(77, 90), SonarrDownloads(sonarr({ queue }), sab, clock).progress(listOf(status.copy(items = null))).single().items!!.map { it.id })
-
-        // The queue unread: the items as sent.
-        val unread: List<String>? = null
-        assertEquals(status.items, SonarrDownloads(sonarr({ unread }), sab, clock).progress(listOf(status)).single().items)
-
-        queue = emptyList()
-        assertNull(downloads.progress(listOf(status)).single().items, "gone from the queue since")
+        slots = """[{"nzo_id":"SAB_P","status":"Downloading","mb":"100","mbleft":"40"}]"""
+        val later = downloads.progress(listOf(status)).single()
+        check(listOf(later))
+        assertEquals(40L * 1024 * 1024, later.leftBytes)
+        assertNull(later.items, "Couchdog reads items from downloads/status (spec §6.3)")
+        assertEquals(listOf("queue"), modes, "one request to SABnzbd")
+        assertEquals(emptyList(), pagesRead, "Sonarr's queue unread")
     }
 
     @Test
-    fun `a copy grabbed after a failed one is listed by progress, though the status had no items`() = runTest {
-        var queue = emptyList<String>()
-        val downloads = SonarrDownloads(sonarr({ queue }), sab("[]"), clock)
-        val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
-        assertNull(status.items)
-        queue = listOf(record(91, 1, job = "SAB_R"))
-        assertEquals(listOf(91), downloads.progress(listOf(status)).single().items!!.map { it.id })
+    fun `a whole-show card counts the downloads of what the show follows, not an episode grabbed by hand`() = runTest {
+        var queue = listOf(record(90, 4, job = "SAB_H", title = "Severance.S02E02.720p"))
+        val downloads = SonarrDownloads(sonarr({ queue }, unfollowed = setOf(4)), sab("[]"), clock)
+        val byHand = downloads.status(listOf(DownloadRef(1))).single()
+        assertEquals("searching", byHand.state)
+        assertNull(byHand.items)
+
+        queue = queue + record(91, 1, job = "SAB_F", title = "Severance.S01E01.1080p")
+        val followed = downloads.status(listOf(DownloadRef(1))).single()
+        assertEquals("downloading", followed.state)
+        assertEquals(listOf(91), followed.items!!.map { it.id })
+    }
+
+    @Test
+    fun `a download Sonarr can't match to an episode is the whole show's, stuck with its problem, and no season's`() = runTest {
+        val unmatched = """{"id":95,"seriesId":1,"downloadId":"SAB_U","title":"Severance.S02.Extras","status":"completed",
+            |"trackedDownloadState":"importBlocked","trackedDownloadStatus":"warning",
+            |"statusMessages":[{"messages":["Unable to parse episodes"]}]}""".trimMargin()
+        val downloads = SonarrDownloads(sonarr({ listOf(unmatched) }), sab("[]"), clock)
+        val (whole, season) = downloads.status(listOf(DownloadRef(1), DownloadRef(1, seasons = listOf(2))))
+        check(listOf(whole, season))
+        assertEquals("importing", whole.state)
+        val item = whole.items!!.single()
+        assertEquals(95, item.id)
+        assertNull(item.episodes, "not known")
+        assertEquals("Unable to parse episodes", item.problem)
+        assertNull(season.items)
+    }
+
+    @Test
+    fun `progress with SABnzbd absent or not answering answers the statuses as they were, without items`() = runTest {
+        val down = Sabnzbd(ApiClient(HttpClient(MockEngine { respondError(HttpStatusCode.ServiceUnavailable) }), "SABnzbd", "http://sab", ""), "sabkey")
+        for (sab in listOf(null, down)) {
+            val downloads = SonarrDownloads(sonarr({ listOf(record(77, 1)) }), sab, clock)
+            val status = downloads.status(listOf(DownloadRef(1, seasons = listOf(1)))).single()
+            assertEquals(listOf(77), status.items!!.map { it.id })
+            assertEquals(status.copy(items = null), downloads.progress(listOf(status)).single(), "SABnzbd: $sab")
+        }
     }
 
     @Test
