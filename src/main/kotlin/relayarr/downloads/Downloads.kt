@@ -124,9 +124,6 @@ abstract class ArrDownloads(
     /** Whether a queue record is of [ref]'s series or movie. */
     protected abstract fun ofTitle(ref: DownloadRef, record: JsonElement): Boolean
 
-    /** Whether a queue record is part of what [ref] follows, from the record alone: [status] and [progress] choose alike. */
-    protected open fun queuedFor(ref: DownloadRef, record: JsonElement): Boolean = ofTitle(ref, record)
-
     /** One card's status, given its app's [queue] and SABnzbd's [sab] jobs. */
     protected abstract suspend fun one(ref: DownloadRef, queue: List<JsonElement>, sab: Sabnzbd.Jobs): DownloadStatus
 
@@ -152,28 +149,24 @@ abstract class ArrDownloads(
             ((done + jobs.entries.sumOf { (id, job) -> (now(id) ?: job.fraction) * job.episodes }) / total).coerceIn(0.0, 1.0)
     }
 
-    override suspend fun progress(statuses: List<DownloadStatus>): List<DownloadStatus> = coroutineScope {
-        if (statuses.isEmpty()) return@coroutineScope statuses
-        // The items there are now (spec §6.3), chosen as status chooses them, whatever items the statuses were sent with.
-        val queue = async { runCatching { queue() }.getOrNull() }
-        val jobs = async { sab?.queue() }
-        val records = queue.await()
-        val now = jobs.await()
-        statuses.map { status ->
-            val card = status.ref.card
-            val queued = if (now == null) emptyList() else jobsOf[card].orEmpty().mapNotNull { now.queued[it] }
-            val moved = if (queued.isEmpty()) status else {
-                status.withSabnzbd(queued).copy(progress = sharesOf[card]?.progress { job -> now?.queued?.get(job)?.let(::fraction) })
-            }
-            // With the app's queue unread, the items as they were sent.
-            val items = if (records == null) status.items else items(behind(status.ref, records), now ?: Sabnzbd.Jobs())
-            moved.copy(items = items)
+    /**
+     * One request to SABnzbd, as often as Couchdog asks: no queue items, which it may leave out (spec §6.3) and Couchdog
+     * reads from [status] alone, so no request to the app's queue either.
+     */
+    override suspend fun progress(statuses: List<DownloadStatus>): List<DownloadStatus> {
+        val sent = statuses.map { it.copy(items = null) }
+        if (sab == null || sent.all { jobsOf[it.ref.card].isNullOrEmpty() }) return sent
+        val queue = sab.queue() ?: return sent
+        return sent.map { status ->
+            val queued = jobsOf[status.ref.card].orEmpty().mapNotNull { queue.queued[it] }
+            if (queued.isEmpty()) return@map status
+            status.withSabnzbd(queued).copy(progress = sharesOf[status.ref.card]?.progress { job -> queue.queued[job]?.let(::fraction) })
         }
     }
 
-    /** Every record in [queue] of the downloads behind [ref]: all of each download's records, whichever episodes [ref] is about. */
-    private fun behind(ref: DownloadRef, queue: List<JsonElement>): List<JsonElement> {
-        val downloads = queue.filter { queuedFor(ref, it) }.map(::downloadOf).toSet()
+    /** Every record in [queue] of the downloads of [active]: all of each download's records, whichever episodes [ref] is about. */
+    private fun behind(ref: DownloadRef, active: List<JsonElement>, queue: List<JsonElement>): List<JsonElement> {
+        val downloads = active.map(::downloadOf).toSet()
         return queue.filter { ofTitle(ref, it) && downloadOf(it) in downloads }
     }
 
@@ -274,7 +267,7 @@ abstract class ArrDownloads(
             wanted -> SEARCHING
             else -> STOPPED
         }
-        val withState = copy(state = state, problem = problem, retrying = retrying, items = items(behind(ref, queue), sab))
+        val withState = copy(state = state, problem = problem, retrying = retrying, items = items(behind(ref, active, queue), sab))
         return when {
             queued.isNotEmpty() -> withState.withSabnzbd(queued, keepState = true)
             active.isNotEmpty() -> withState.copy(
@@ -366,12 +359,6 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
     override fun itemPath(id: Int) = "/api/v3/series/$id"
     override fun ofTitle(ref: DownloadRef, record: JsonElement) = record["seriesId"].int() == ref.title
 
-    /** Of [ref]'s show, and of its episodes, else of its seasons; a card for the whole show takes any of the show's. */
-    override fun queuedFor(ref: DownloadRef, record: JsonElement): Boolean = ofTitle(ref, record) && when {
-        ref.episodes.isNotEmpty() -> episodeOf(record) in ref.episodes
-        ref.seasons.isNotEmpty() -> (record["episode"]["seasonNumber"].int() ?: record["seasonNumber"].int()) in ref.seasons
-        else -> true
-    }
     override suspend fun queue() = readQueue("includeEpisode" to true)
 
     override fun episodesOf(record: JsonElement): List<EpisodeNumber> {
@@ -397,7 +384,8 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
         val ready = aired.count { it["hasFile"].bool() == true }
         val missing = aired.filter { it["hasFile"].bool() != true }
         val wanted = missing.filter { it["monitored"].bool() == true }
-        val active = queue.filter { queuedFor(ref, it) }
+        // Only what the card follows: an episode grabbed by hand, which the show doesn't follow, isn't the card's.
+        val active = queue.filter { ofTitle(ref, it) && scoped(it) }
         val records = history.await().filter(::scoped)
         val jobs = pendingJobs(records)
         DownloadStatus(
@@ -466,7 +454,7 @@ class RadarrDownloads(radarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
         val history = async { found { arr.get("/api/v3/history/movie", "movieId" to ref.title) }.arr() }
         val movie = found.await() ?: return@coroutineScope gone(ref)
         val records = history.await()
-        val active = queue.filter { queuedFor(ref, it) }
+        val active = queue.filter { ofTitle(ref, it) }
         DownloadStatus(
             ref = ref,
             name = movie["title"].str()?.takeIf { it.isNotBlank() } ?: ref.name ?: "Title ${ref.title}",

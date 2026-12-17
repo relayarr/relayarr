@@ -378,8 +378,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 - Setting up the apps it installed, once, and repairing what they need; adding what it needs to yours when you ask
   (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
-  with progress from SABnzbd's own queue, what's wrong when one is stuck, and the queue items behind each, by which
-  Couchdog fixes, pauses or resumes one.
+  with progress from SABnzbd's own queue (one request to it, as often as Couchdog asks), what's wrong when one is
+  stuck, and the queue items behind each, by which Couchdog fixes, pauses or resumes one.
 - Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds
   to each), and from their history for whatever a webhook missed, each import told once. Each stream's events are
   kept 7 days and sent in order until Couchdog has taken them, tried again within a minute while it can't.
@@ -408,7 +408,7 @@ windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit
 ```
 
 The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r7`'s. Its conformance kit (the
-[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at `v1.r7` with its clarification, commit `7b6cf4c`) runs in CI
+[protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at `v1.r7` with its clarifications, commit `34a7917`) runs in CI
 against `./gradlew kitTarget --args=8789`: Relayarr's protocol over two sources kept in memory, which prints its code:
 
 ```sh
