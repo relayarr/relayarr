@@ -457,6 +457,14 @@ class PopularSettingsTest {
     }
 
     @Test
+    fun `a profile is chosen for Relayarr's own Sonarr too, and kept for what it adds`() =
+        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab()) {
+            val r = post("/settings/app/sonarr/profile", "profile" to relayarr.setup.ArrRecipe.PROFILE_4K)
+            assertTrue(r.status.value < 400, "${r.status}")
+            assertEquals(relayarr.setup.ArrRecipe.PROFILE_4K, settings.get().apps.getValue("sonarr").profile)
+        }
+
+    @Test
     fun `the page after choosing a profile shows the new one at once, the formats read in it`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
         val after = post("/settings/app/sonarr/profile", "profile" to "Any").bodyAsText()
         assertTrue("Now: <span data-now><b>Any</b></span>" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))

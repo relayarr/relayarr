@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -19,9 +21,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * How Relayarr sets the apps up, on every start (`RELAYARR_SETUP`):
- * - [OWN]: they're Relayarr's own (its compose file made them): every setting of its recipe is set to the recipe's
- *   value, and anything else the household changed stays.
+ * How Relayarr sets the apps up (`RELAYARR_SETUP`):
+ * - [OWN]: they're Relayarr's own (its compose file made them): the first time, every setting of its recipe is set to
+ *   the recipe's value; after that, only what was never set up before is ([SetUpRecord]). What was set up and then
+ *   changed in the app stays as it is: what Relayarr needs to work is said to need a repair ([Setup.repairsOf]).
  * - [PLAN]: the default, for apps it didn't make: it says in its log, and in its sources' health, what it would add
  *   and what it would suggest, changing nothing: a dry run.
  * - [ADOPT]: once the household has seen the plan. It never edits anything of theirs: it only adds what's missing,
@@ -49,8 +52,21 @@ private class Final(message: String) : Exception(message)
 /**
  * One change to one app: [what] it is, in words for the log, and how it's made. A [suggestion] changes something of
  * the household's: never made when adopting, only said.
+ *
+ * Owning, [keys] are the things it sets up ([Recipe.managed]): once they're set up ([SetUpRecord]), the step is made
+ * again only when Relayarr wants other values for them, or by a repair when Relayarr needs them to work ([repair]: what's
+ * wrong, in a sentence for someone who doesn't know the app). One without [repair] is a preference: left as it is.
+ * One without [keys] is made whenever it's needed. A [blocking] one keeps the rest of the recipe from being read until
+ * it's made (the app answers nothing else), so nothing else is recorded as set up meanwhile.
  */
-class Step(val what: String, val suggestion: Boolean = false, val run: suspend () -> Unit)
+class Step(
+    val what: String,
+    val suggestion: Boolean = false,
+    val keys: Set<String> = emptySet(),
+    val repair: String? = null,
+    val blocking: Boolean = false,
+    val run: suspend () -> Unit,
+)
 
 /** A recipe for an app Relayarr runs itself: its own, set up as [SetupMode.OWN] whatever `RELAYARR_SETUP` says. */
 interface Owned
@@ -62,20 +78,41 @@ interface Recipe {
 
     /** The steps still to take, read from the app as it is now: none when nothing's missing. */
     suspend fun steps(): List<Step>
+
+    /**
+     * Owning, every thing it sets up, by its key ([Step.keys]), to the values Relayarr wants it set up with, in words of
+     * its own (a setting saved on Relayarr's page changes them): known without asking the app.
+     */
+    fun managed(): Map<String, String> = emptyMap()
+
+    /** Of [managed], what an install from before [SetUpRecord] has set up already: all but what's new since. */
+    fun migrated(): Set<String> = managed().keys
 }
 
 /**
  * Runs each recipe, on every start: steps until there are none left (a step can make another needed, as a custom
- * format added must then be scored), each app waited for while it's starting. What went wrong, and what's only
- * suggested, is kept by app for the sources' health.
+ * format added must then be scored), each app waited for while it's starting. Owning, only what [record] doesn't have
+ * as set up already is set up; what Relayarr needs that was set up and then changed waits for a [repair]. What went
+ * wrong, what needs a repair, and what's only suggested, is kept by app for the sources' health.
  */
 class Setup(
     private val recipes: List<Recipe>,
     private val mode: SetupMode,
     private val retryEvery: Duration = 10.seconds,
     private val attempts: Int = 60,
+    private val record: SetUpRecord = SetUpRecord(),
 ) {
+    init {
+        record.migrate(recipes.filter(::owning))
+    }
+
     private val failed = ConcurrentHashMap<String, String>()
+
+    /** What Relayarr needs in each app that was set up and then changed: a sentence each, for a repair. */
+    private val repairs = ConcurrentHashMap<String, List<String>>()
+
+    /** One app's setup at a time: a repair waits for a run under way, and the other way round. */
+    private val locks = ConcurrentHashMap<String, Mutex>()
 
     /** What went wrong setting each app up, in full: for Relayarr's log and page, never Couchdog. */
     private val details = ConcurrentHashMap<String, String>()
@@ -91,7 +128,27 @@ class Setup(
      * What couldn't be set up of the apps the source [key] runs on (Sonarr for `shows`, Radarr for `films`, and
      * Prowlarr and SABnzbd for both): real failures alone, for its health.
      */
-    fun problemsFor(key: String): List<String> = failed.filterKeys(appsOf(key)).values.toList()
+    fun problemsFor(key: String): List<String> = failed.filterKeys(appsOf(key)).values.toList() +
+        repairs.filter { (app, said) -> appsOf(key)(app) && said.isNotEmpty() && !failed.containsKey(app) }.keys.sorted().map { "$it needs a repair on Relayarr's page." }
+
+    /**
+     * What [app] needs that was set up and has been changed or removed in it since, in a sentence each for someone who
+     * doesn't know the app ("Its link to SABnzbd was removed."): what [repair] puts back. Empty when nothing does.
+     */
+    fun repairsOf(app: String): List<String> = repairs[app].orEmpty()
+
+    /**
+     * Puts back now what [app] needs that was changed ([repairsOf]), and anything never set up, then reads it again.
+     * True when nothing needs a repair any more and nothing was refused ([refusalsOf] and [detailsOf] say what was);
+     * false too for an app Relayarr doesn't set up.
+     */
+    suspend fun repair(app: String): Boolean {
+        val recipe = recipes.firstOrNull { it.app == app && owning(it) } ?: return false
+        runOne(recipe, repairing = true, tries = 1)
+        return repairsOf(app).isEmpty() && !failed.containsKey(app)
+    }
+
+    private fun owning(recipe: Recipe) = recipe is Owned || mode.owns
 
     /** The steps [app] refused outright this start: what Relayarr asked ("add the indexer NZBgeek") to the app's words. */
     fun refusalsOf(app: String): Map<String, String> = refusedSteps[app].orEmpty()
@@ -124,16 +181,20 @@ class Setup(
         return true
     }
 
-    private suspend fun runOne(recipe: Recipe) {
+    private suspend fun runOne(recipe: Recipe, repairing: Boolean = false, tries: Int = attempts) =
+        locks.computeIfAbsent(recipe.app) { Mutex() }.withLock { runLocked(recipe, repairing, tries) }
+
+    private suspend fun runLocked(recipe: Recipe, repairing: Boolean, tries: Int) {
         // Steps an app refused outright are left out for the rest of this start, whatever happens to the others:
         // asking again won't change its mind, and may ask a third party (an indexer) each time.
         val refused = mutableMapOf<String, String>()
+        val refusedKeys = mutableSetOf<String>()
         // Asked afresh: what it refused last time is said again only if it's refused again.
         refusedSteps.remove(recipe.app)
         var attempt = 0
         while (true) {
             try {
-                apply(recipe, refused)
+                apply(recipe, refused, refusedKeys, repairing)
                 if (refused.isEmpty()) {
                     failed.remove(recipe.app)
                     details.remove(recipe.app)
@@ -148,9 +209,10 @@ class Setup(
                 log.warn("{}: {}", recipe.app, e.message)
                 return
             } catch (e: Exception) {
-                failed[recipe.app] = "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
-                details[recipe.app] = "Relayarr couldn't set ${recipe.app} up: ${said(e)}"
-                if (++attempt >= attempts) {
+                failed[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}. Relayarr's page has the details."
+                else "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
+                details[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}: ${said(e)}" else "Relayarr couldn't set ${recipe.app} up: ${said(e)}"
+                if (++attempt >= tries) {
                     log.warn("Couldn't set {} up: {}", recipe.app, said(e))
                     return
                 }
@@ -160,15 +222,23 @@ class Setup(
         }
     }
 
-    private suspend fun apply(recipe: Recipe, refused: MutableMap<String, String>) {
+    private suspend fun apply(recipe: Recipe, refused: MutableMap<String, String>, refusedKeys: MutableSet<String>, repairing: Boolean) {
         // An app Relayarr runs is its own; the household's are as RELAYARR_SETUP says.
         val mode = if (recipe is Owned) SetupMode.OWN else mode
+        val managed = if (mode.owns) recipe.managed() else emptyMap()
         var taken = 0
         repeat(ROUNDS) {
             val all = recipe.steps()
             val suggestions = all.filter { it.suggestion && !mode.owns }
             suggested[recipe.app] = suggestions.map { "Relayarr suggests that ${recipe.app} ${it.what}" }
-            val steps = all.filter { (!it.suggestion || mode.owns) && it.what !in refused }
+            val (steps, held) = all.filter { (!it.suggestion || mode.owns) && it.what !in refused }.partition { step ->
+                !mode.owns || step.keys.isEmpty() || (repairing && step.repair != null) ||
+                    step.keys.any { record.state(recipe.app, it, managed[it].orEmpty()) != SetUpRecord.State.SET_UP }
+            }
+            if (mode.owns) {
+                repairs[recipe.app] = held.mapNotNull { it.repair }.distinct()
+                held.filter { it.repair == null }.forEach { log.debug("{}: left as it was changed there: {}", recipe.app, it.what) }
+            }
             if (mode == SetupMode.PLAN) {
                 steps.forEach { log.info("Would {} in {}", it.what, recipe.app) }
                 suggestions.forEach { log.info("Would suggest that {} {}", recipe.app, it.what) }
@@ -177,6 +247,9 @@ class Setup(
             }
             suggestions.forEach { log.info("Suggested, not done: {} {}", recipe.app, it.what) }
             if (steps.isEmpty()) {
+                // Everything else is as set up now, or kept as the household changed it: recorded, so it stays so.
+                if (mode.owns && held.none { it.blocking }) record.record(recipe.app, managed - refusedKeys)
+                repairs[recipe.app].orEmpty().forEach { log.warn("{} needs a repair on Relayarr's page: {}", recipe.app, it) }
                 if (taken == 0 && refused.isEmpty()) log.info("{} is set up: nothing to change", recipe.app)
                 if (refused.isNotEmpty()) throw Final("refused what Relayarr set: ${refused.values.joinToString("; ")}")
                 return
@@ -187,6 +260,7 @@ class Setup(
                 try {
                     step.run()
                     taken++
+                    if (mode.owns) record.record(recipe.app, step.keys.associateWith { managed[it].orEmpty() })
                     null
                 } catch (e: CancellationException) {
                     throw e
@@ -196,6 +270,7 @@ class Setup(
             }
             failures.filter { (_, e) -> e is ApiException && e.status in REFUSED }.forEach { (step, e) ->
                 refused[step.what] = "couldn't ${step.what} (${said(e)})"
+                refusedKeys += step.keys
                 refusedSteps[recipe.app] = refusedSteps[recipe.app].orEmpty() + (step.what to said(e))
                 log.warn("{} refused: couldn't {} ({})", recipe.app, step.what, said(e))
             }

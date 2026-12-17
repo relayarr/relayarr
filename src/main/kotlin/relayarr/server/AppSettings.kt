@@ -83,7 +83,6 @@ internal class AppSettings(
             OwnApp.SONARR, OwnApp.RADARR -> {
                 val client = arrClient(app) ?: return Applied(app.title, setting, emptyList(), plan, refused = "Relayarr doesn't use a ${app.title} now")
                 if (setting == PROFILE) {
-                    if (owns(app)) return Applied(app.title, setting, emptyList(), false, refused = "Relayarr's own ${app.title} keeps its own profile")
                     val picked = form["profile"]?.trim().orEmpty()
                     saveProfile(app, picked)
                     return Applied(app.title, setting, listOf(if (picked.isEmpty()) "give what it adds the profile most of your titles use" else "give what it adds the profile \"$picked\""), planned = false)

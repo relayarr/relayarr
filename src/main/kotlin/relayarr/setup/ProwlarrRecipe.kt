@@ -26,8 +26,9 @@ data class Indexer(val name: String, val apiKey: String, val url: String? = null
  * Prowlarr's recipe: Sonarr and Radarr as its applications ([apps]), so the indexers entered once in it are pushed to
  * both (fully synced), and the household's [indexers]. Prowlarr reaches itself at [prowlarrUrl] as the apps see it.
  * An application is matched by what it is (Sonarr, Radarr), never its address: there's never a second Sonarr pushed
- * to fully. Adopting, one is added, as Relayarr's, only where Prowlarr has none of that kind; owning, Relayarr keeps
- * its own pointing where it should. Keys the app masks are set again when they changed ([secrets]).
+ * to fully. Adopting, one is added, as Relayarr's, only where Prowlarr has none of that kind; owning, Relayarr sets
+ * its own up pointing where it should, and puts it back only by a repair ([Setup.repair]), as the indexers: each is
+ * what Relayarr needs to work. Keys the app masks are set again when they changed ([secrets]).
  */
 class ProwlarrRecipe(
     private val client: ApiClient,
@@ -38,6 +39,14 @@ class ProwlarrRecipe(
     private val secrets: Secrets = Secrets(),
 ) : Recipe {
     override val app: String get() = client.name
+
+    override fun managed(): Map<String, String> = if (!mode.owns) emptyMap() else buildMap {
+        for (target in apps) put(appKey(target), listOf(target.prowlarrUrl ?: prowlarrUrl, target.url, target.apiKey).joinToString(" "))
+        for (indexer in indexers) put(indexerKey(indexer), listOfNotNull(indexer.apiKey, indexer.url).joinToString(" "))
+    }
+
+    private fun appKey(target: PushedTo) = "app:${target.implementation.lowercase()}"
+    private fun indexerKey(indexer: Indexer) = "indexer:${indexer.name.lowercase()}"
 
     override suspend fun steps(): List<Step> = buildList {
         val existing = client.get("/api/v1/applications").arr()
@@ -51,7 +60,7 @@ class ProwlarrRecipe(
             val kind = existing.filter { it["implementation"].str() == target.implementation }
             val ours = kind.firstOrNull { it["name"].str() == "Relayarr ${target.implementation}" } ?: kind.firstOrNull().takeIf { mode.owns }
             if (kind.isEmpty()) {
-                add(Step("add ${target.implementation} at ${target.url}, to push indexers to") {
+                add(Step("add ${target.implementation} at ${target.url}, to push indexers to", keys = setOf(appKey(target)), repair = "Its connection to ${target.implementation}, which passes it your indexers, was removed.") {
                     val schema = client.get("/api/v1/applications/schema").arr().first { it["implementation"].str() == target.implementation }.jsonObject
                     val made = JsonObject(schema.withFields(want) + ("name" to JsonPrimitive("Relayarr ${target.implementation}")) + ("syncLevel" to JsonPrimitive(FULL_SYNC)))
                     client.post("/api/v1/applications", made, "forceSave" to true)
@@ -61,7 +70,7 @@ class ProwlarrRecipe(
                 val differing = fieldsDiffering(ours, want, secrets, secretKey)
                 val syncs = ours["syncLevel"].str() == FULL_SYNC
                 if (differing.isNotEmpty() || !syncs) {
-                    add(Step("set ${target.implementation}'s ${(differing + if (syncs) emptyList() else listOf("syncLevel")).joinToString()}") {
+                    add(Step("set ${target.implementation}'s ${(differing + if (syncs) emptyList() else listOf("syncLevel")).joinToString()}", keys = setOf(appKey(target)), repair = "Its connection to ${target.implementation}, which passes it your indexers, was changed.") {
                         val made = JsonObject(ours.jsonObject.withFields(want) + ("syncLevel" to JsonPrimitive(FULL_SYNC)))
                         client.put("/api/v1/applications/${ours["id"].int()}", made, "forceSave" to true)
                         secrets.set("$secretKey:apiKey", want.getValue("apiKey").toString())
@@ -80,7 +89,7 @@ class ProwlarrRecipe(
         val secretKey = "Prowlarr:indexer:${indexer.name.lowercase()}"
         val ours = client.get("/api/v1/indexer").arr().firstOrNull { it["name"].str().equals(indexer.name, ignoreCase = true) }
         if (ours == null) {
-            return Step("add the indexer ${indexer.name}") {
+            return Step("add the indexer ${indexer.name}", keys = setOf(indexerKey(indexer)), repair = "Your indexer ${indexer.name} was removed from it.") {
                 val schema = client.get("/api/v1/indexer/schema").arr().firstOrNull { it["name"].str().equals(indexer.name, ignoreCase = true) }?.jsonObject
                     ?: error("Prowlarr has no indexer called \"${indexer.name}\"")
                 val profile = client.get("/api/v1/appprofile").arr().firstOrNull()?.get("id").int() ?: 1
@@ -92,7 +101,7 @@ class ProwlarrRecipe(
         if (!mode.owns) return null
         val differing = fieldsDiffering(ours, want, secrets, secretKey)
         if (differing.isEmpty()) return null
-        return Step("set the indexer ${indexer.name}'s ${differing.joinToString()}") {
+        return Step("set the indexer ${indexer.name}'s ${differing.joinToString()}", keys = setOf(indexerKey(indexer)), repair = "Your indexer ${indexer.name} was changed in it.") {
             client.put("/api/v1/indexer/${ours["id"].int()}", ours.jsonObject.withFields(want), "forceSave" to true)
             secrets.set("$secretKey:apiKey", want.getValue("apiKey").toString())
         }
