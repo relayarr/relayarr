@@ -26,9 +26,9 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The apps' popular settings, on the Settings tab: each shows its value as read from the app now, and is changed only
- * when its own Apply is pressed, never by Relayarr by itself (Jacob's call). The household's own apps get the same
+ * when its own Apply is pressed, never by Relayarr by itself. The household's own apps get the same
  * settings, locked until they allow Relayarr to change that app ([allowed]): a change here overwrites what they set
- * there (Jacob's call). Which profile what Relayarr adds gets is Relayarr's own choice, never locked.
+ * there. Which profile what Relayarr adds gets is Relayarr's own choice, never locked.
  */
 internal class AppSettings(
     private val http: HttpClient,
