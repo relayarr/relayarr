@@ -72,6 +72,70 @@ class DownloadsTest {
     }
 
     @Test
+    fun `a download paused once begun stays downloading, with no time left, and one not begun is waiting, paused or not`() = runTest {
+        val radarr = app("Radarr", mapOf(
+            "/api/v3/movie/4" to movie,
+            "/api/v3/history/movie" to """[{"eventType":"grabbed","downloadId":"SAB_1","date":"2026-12-14T11:30:00Z"}]""",
+            "/api/v3/queue" to """{"records":[]}""",
+        ))
+        // As SABnzbd says it: a job paused alone is "Paused"; with all of SABnzbd paused, its jobs are "Queued"; running,
+        // every job it isn't holding is "Downloading", one waiting its turn too.
+        for ((allPaused, job, left, state) in listOf(
+            listOf(false, "Paused", 600, "downloading"),
+            listOf(true, "Queued", 600, "downloading"),
+            listOf(true, "Paused", 600, "downloading"),
+            listOf(false, "Paused", 1000, "queued"),
+            listOf(true, "Queued", 1000, "queued"),
+            listOf(false, "Downloading", 1000, "queued"),
+        )) {
+            val sab = Sabnzbd(ApiClient(HttpClient(MockEngine { request ->
+                val mode = (request.body as FormDataContent).formData["mode"]
+                val slots = """[{"nzo_id":"SAB_1","status":"$job","mb":"1000","mbleft":"$left","timeleft":"0:00:00"}]"""
+                respond(if (mode == "queue") """{"queue":{"paused":$allPaused,"slots":$slots}}""" else """{"history":{"slots":[]}}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            }), "SABnzbd", "http://sab", ""), "sabkey")
+            val downloads = RadarrDownloads(radarr, sab, clock)
+            val status = downloads.status(listOf(DownloadRef(title = 4))).single()
+            val case = "all paused: $allPaused, $job, $left MB left"
+            assertEquals(state, status.state, case)
+            if (job != "Downloading") assertNull(status.secondsLeft, case)
+            val later = downloads.progress(listOf(status.copy(state = "queued"))).single()
+            assertEquals(state, later.state, case)
+            if (job != "Downloading") assertNull(later.secondsLeft, case)
+        }
+    }
+
+    @Test
+    fun `with one of its jobs paused, a download says no time left`() = runTest {
+        val radarr = app("Radarr", mapOf(
+            "/api/v3/movie/4" to movie,
+            "/api/v3/history/movie" to """[{"eventType":"grabbed","downloadId":"SAB_1","date":"2026-12-14T11:30:00Z"},
+                |{"eventType":"grabbed","downloadId":"SAB_2","date":"2026-12-14T11:31:00Z"}]""".trimMargin(),
+            "/api/v3/queue" to """{"records":[]}""",
+        ))
+        val downloads = RadarrDownloads(radarr, sab("""[{"nzo_id":"SAB_1","status":"Paused","mb":"1000","mbleft":"600","timeleft":"0:00:00"},
+            |{"nzo_id":"SAB_2","status":"Downloading","mb":"1000","mbleft":"500","timeleft":"0:01:40"}]""".trimMargin()), clock)
+        val status = downloads.status(listOf(DownloadRef(title = 4))).single()
+        assertEquals("downloading", status.state)
+        assertNull(status.secondsLeft, "it won't finish while a job is paused")
+        assertNull(downloads.progress(listOf(status)).single().secondsLeft)
+    }
+
+    @Test
+    fun `with SABnzbd unread, the app's own paused record stays downloading once begun`() = runTest {
+        fun radarr(status: String, left: Int) = app("Radarr", mapOf(
+            "/api/v3/movie/4" to movie,
+            "/api/v3/history/movie" to "[]",
+            "/api/v3/queue" to """{"records":[{"id":12,"movieId":4,"downloadId":"SAB_1","title":"Inception.2010.1080p","status":"$status",
+                |"size":1000,"sizeleft":$left,"timeleft":"00:00:00","trackedDownloadState":"downloading","trackedDownloadStatus":"ok"}]}""".trimMargin(),
+        ))
+        for ((status, left, state) in listOf(listOf("paused", 600, "downloading"), listOf("paused", 1000, "queued"), listOf("queued", 1000, "queued"))) {
+            val answer = RadarrDownloads(radarr(status as String, left as Int), null, clock).status(listOf(DownloadRef(title = 4))).single()
+            assertEquals(state, answer.state, "$status, $left left")
+            if (status == "paused") assertNull(answer.secondsLeft)
+        }
+    }
+
+    @Test
     fun `on disk, still looked for, stopped, and gone`() = runTest {
         fun radarr(movie: String?) = app("Radarr", buildMap {
             movie?.let { put("/api/v3/movie/4", it) }
