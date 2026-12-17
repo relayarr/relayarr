@@ -26,17 +26,17 @@ data class SabTarget(val host: String, val port: Int, val useSsl: Boolean, val a
  * Sonarr's or Radarr's recipe:
  * - its root folder, [folder];
  * - hardlinks on, and the recycle bin in [recycle], kept 7 days;
- * - Relayarr's own profile, "Relayarr HD-1080p": the best copy there is, 1080p first, else 720p, else DVD or SD (never
- *   cinema copies, disc images, remuxes or 4K), upgrading until WEB 1080p (not Blu-ray, which would fetch every web
- *   1080p film again);
- * - with [avoidOpus] (`RELAYARR_AVOID_OPUS`, for TV devices that can't play Opus audio), the custom format "Relayarr
- *   Opus audio" (release title `\bOPUS\b`), scored -10000 in Relayarr's profile;
+ * - owning, Relayarr's own profile, "Relayarr HD-1080p": the best copy there is, 1080p first, else 720p, else DVD or
+ *   SD (never cinema copies, disc images, remuxes or 4K), upgrading until WEB 1080p (not Blu-ray, which would fetch
+ *   every web 1080p film again); and with [avoidOpus] (`RELAYARR_AVOID_OPUS`, for TV devices that can't play Opus
+ *   audio), the custom format "Relayarr Opus audio" (release title `\bOPUS\b`), scored -10000 in it;
  * - SABnzbd ([sab]) as its download client, in its category.
  *
  * Owning ([SetupMode.owns]), each is set to the recipe's value. Adopting, nothing of the household's is edited: what
- * Relayarr adds is its own, named so (its profile, its format, its download client where there's none at all, a root
- * folder where there's none at all), and the rest (hardlinks, the recycle bin) is only suggested. A key it sets, which
- * the app then masks, is set again when it changed ([secrets]).
+ * Relayarr adds is its own, named so (its download client where there's none at all, a root folder where there's none
+ * at all), and the rest (hardlinks, the recycle bin) is only suggested. Adopting adds no profile: titles get the
+ * household's own ([relayarr.arr.AddProfile]), and Relayarr's profile, where an older Relayarr added one, is removed
+ * once no title uses it. A key it sets, which the app then masks, is set again when it changed ([secrets]).
  */
 class ArrRecipe(
     private val client: ApiClient,
@@ -121,7 +121,26 @@ class ArrRecipe(
         }
     }
 
-    private suspend fun formatAndProfile(): List<Step> = buildList {
+    /** Adopting, Relayarr's own profile, left by an older Relayarr, removed once no title uses it: never one of theirs. */
+    private suspend fun unusedProfile(): Step? {
+        val ours = client.get("/api/v3/qualityprofile").arr().firstOrNull { it["name"].str() == PROFILE } ?: return null
+        val id = ours["id"].int() ?: return null
+        val using = client.get(if (films) "/api/v3/movie" else "/api/v3/series").arr().count { it["qualityProfileId"].int() == id }
+        if (using == 0) return Step("remove the profile \"$PROFILE\", which no title uses") { client.delete("/api/v3/qualityprofile/$id") }
+        if (saidKept != using) {
+            saidKept = using
+            val titles = if (films) (if (using == 1) "film uses" else "films use") else (if (using == 1) "show uses" else "shows use")
+            log.info("{}: keeping the profile \"{}\", as {} {} it: Relayarr removes it once none does", app, PROFILE, using, titles)
+        }
+        return null
+    }
+
+    @Volatile private var saidKept: Int? = null
+
+    private suspend fun formatAndProfile(): List<Step> = if (mode.owns) ownFormatAndProfile() else listOfNotNull(unusedProfile())
+
+    /** Owning, Relayarr's own profile as the recipe has it, and Opus's format and score in it as [avoidOpus] says. */
+    private suspend fun ownFormatAndProfile(): List<Step> = buildList {
         val formats = client.get("/api/v3/customformat").arr()
         val opus = formats.firstOrNull { it["name"].str() == OPUS }
         if (avoidOpus && opus == null) {
@@ -132,7 +151,7 @@ class ArrRecipe(
             })
         }
 
-        // Relayarr's own profile, owning or adopting: it's Relayarr's, so it's kept as the recipe has it.
+        // Relayarr's own profile: it's Relayarr's, so it's kept as the recipe has it.
         val profiles = client.get("/api/v3/qualityprofile").arr()
         val hd = profiles.firstOrNull { it["name"].str() == PROFILE }
         if (hd == null) {
@@ -218,6 +237,7 @@ class ArrRecipe(
     }
 
     companion object {
+        private val log = org.slf4j.LoggerFactory.getLogger(ArrRecipe::class.java)
         const val HOOK_NAME = "Relayarr"
         private const val HOOK_USER = "relayarr"
 

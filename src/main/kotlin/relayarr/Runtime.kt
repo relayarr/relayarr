@@ -130,8 +130,8 @@ class Runtime(
         val sab = config.sabnzbd?.let { Sabnzbd(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey) }
         val control = config.sabnzbd?.let { SabnzbdControl(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey) }
         val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = config.setup.owns || own.runs(OwnApp.SONARR)))) }
-            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control))) }
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = config.setup.owns || own.runs(OwnApp.SONARR), profile = config.sonarrProfile))) }
+            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, owns = config.setup.owns || own.runs(OwnApp.RADARR), profile = config.radarrProfile))) }
         }
         val pairings = pairings()
         val hooks = Hooks(config, own, pairings.hookSecret)

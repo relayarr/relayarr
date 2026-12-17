@@ -56,6 +56,8 @@ data class Settings(
                         run -= app
                         put("${app.name}_URL", choice.url.orEmpty())
                         put("${app.name}_API_KEY", choice.apiKey.orEmpty())
+                        // "" is the page's Automatic, winning over the environment's name too.
+                        relayarr.Config.PROFILE_SETTING[app.name]?.let { setting -> choice.profile?.let { put(setting, it) } }
                     }
                     else -> {
                         run -= app
@@ -107,9 +109,13 @@ data class Account(val username: String, val salt: String, val hash: String, val
 @Serializable
 data class Session(val tokenHash: String, val until: String)
 
-/** How Relayarr gets one app: [OWN] (it runs it), [MINE] (the household's, at [url] with [apiKey]) or [NONE]. */
+/**
+ * How Relayarr gets one app: [OWN] (it runs it), [MINE] (the household's, at [url] with [apiKey]) or [NONE]. Sonarr's
+ * and Radarr's [profile] is the household's quality profile, by name, for what Relayarr adds to theirs: "" for
+ * Automatic (the one most of their titles use), null when never chosen on the page (as the environment says).
+ */
 @Serializable
-data class AppChoice(val mode: String, val url: String? = null, val apiKey: String? = null) {
+data class AppChoice(val mode: String, val url: String? = null, val apiKey: String? = null, val profile: String? = null) {
     companion object {
         const val OWN = "own"
         const val MINE = "mine"

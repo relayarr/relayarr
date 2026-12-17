@@ -30,7 +30,6 @@ import relayarr.protocol.Said
 import relayarr.protocol.Search
 import relayarr.protocol.SetQuality
 import relayarr.protocol.StopRequest
-import relayarr.setup.ArrRecipe
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -38,16 +37,20 @@ import kotlin.math.abs
 /**
  * Sonarr's actions: getting the seasons asked for (Couchdog has already decided how many), an episode alone, stopping,
  * following a show by TheTVDB's numbering, and the pieces (moved from Couchdog's `SonarrManager` and `MediaService`).
- * A show is found by TheTVDB's id, else TMDB's, else IMDb's. New ones are added with Relayarr's profile, in its first
- * root folder, wanting only what was asked; seasons that come out later aren't got by themselves
+ * A show is found by TheTVDB's id, else TMDB's, else IMDb's. New ones are added with the profile [AddProfile] picks
+ * (Relayarr's own in its own Sonarr, the household's in theirs), in its first root folder, wanting only what was asked; seasons that come out later aren't got by themselves
  * (`monitorNewItems = none`), and nothing is ever added with Sonarr's `monitor = none`, which would unmonitor it all.
  */
 class SonarrActions(
     sonarr: ApiClient,
     sab: SabnzbdControl?,
-    /** Whether the apps are Relayarr's own (`own`): only then is a show it didn't add set to take no later seasons by itself. */
+    /** Whether the apps are Relayarr's own (`own`): only then is a show it didn't add set to take no later seasons by itself, and new ones get Relayarr's profile. */
     private val owns: Boolean = false,
+    /** The household's profile for new shows, by name, as chosen (`RELAYARR_SONARR_PROFILE`); null for [AddProfile]'s own pick. */
+    profile: String? = null,
 ) : ArrActions(sonarr, sab), Actions {
+    private val addProfile = AddProfile(sonarr, "/api/v3/series", owns, profile)
+
     override val pieces: List<String> = listOf(
         "replaces_copies", "searches_again", "deletes", "changes_quality", "chooses_episodes", "finds_titles",
         "fixes_stuck", "renames", "follows_tvdb", "follows_future",
@@ -473,10 +476,7 @@ class SonarrActions(
         else -> "Getting seasons ${seasons.joinToString()} of ${series["title"].str()}."
     }
 
-    private suspend fun profileId(): Int {
-        val profiles = client.get("/api/v3/qualityprofile").arr()
-        return (profiles.firstOrNull { it["name"].str() == ArrRecipe.PROFILE } ?: profiles.first())["id"].int()!!
-    }
+    private suspend fun profileId(): Int = addProfile.id()
 
     private suspend fun rootFolder(): String = client.get("/api/v3/rootfolder").arr().firstOrNull()?.get("path").str()
         ?: throw Refusal.notReady("Sonarr has no root folder yet.")

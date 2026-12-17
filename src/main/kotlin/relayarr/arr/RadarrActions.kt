@@ -22,14 +22,16 @@ import relayarr.protocol.Said
 import relayarr.protocol.Search
 import relayarr.protocol.SetQuality
 import relayarr.protocol.StopRequest
-import relayarr.setup.ArrRecipe
 
 /**
  * Radarr's actions: getting and stopping a film, and the pieces a film has (moved from Couchdog's `RadarrManager` and
- * `MediaService`). A film is found by TMDB's id, else IMDb's; new ones are added with Relayarr's profile, in its first
- * root folder, looked for at once.
+ * `MediaService`). A film is found by TMDB's id, else IMDb's; new ones are added with the profile [AddProfile] picks
+ * (Relayarr's own in its own Radarr, the household's in theirs: [owns], [profile] as `RELAYARR_RADARR_PROFILE` chose),
+ * in its first root folder, looked for at once.
  */
-class RadarrActions(radarr: ApiClient, sab: SabnzbdControl?) : ArrActions(radarr, sab), Actions {
+class RadarrActions(radarr: ApiClient, sab: SabnzbdControl?, owns: Boolean = false, profile: String? = null) : ArrActions(radarr, sab), Actions {
+    private val addProfile = AddProfile(radarr, "/api/v3/movie", owns, profile)
+
     override val pieces: List<String> = listOf(
         "replaces_copies", "searches_again", "deletes", "changes_quality", "finds_titles", "fixes_stuck", "renames",
     ) + listOfNotNull("controls_downloads".takeIf { sab != null })
@@ -170,10 +172,7 @@ class RadarrActions(radarr: ApiClient, sab: SabnzbdControl?) : ArrActions(radarr
         title = m["id"].int()?.takeIf { it > 0 },
     )
 
-    private suspend fun profileId(): Int {
-        val profiles = client.get("/api/v3/qualityprofile").arr()
-        return (profiles.firstOrNull { it["name"].str() == ArrRecipe.PROFILE } ?: profiles.first())["id"].int()!!
-    }
+    private suspend fun profileId(): Int = addProfile.id()
 
     private suspend fun rootFolder(): String = client.get("/api/v3/rootfolder").arr().firstOrNull()?.get("path").str()
         ?: throw Refusal.notReady("Radarr has no root folder yet.")

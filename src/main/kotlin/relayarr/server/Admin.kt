@@ -27,6 +27,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import relayarr.Config
 import relayarr.Core
 import relayarr.apps.Manifest
 import relayarr.apps.OwnApp
@@ -425,7 +426,31 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
         val url = form["${app.key}.url"]?.trim()?.trimEnd('/')?.ifEmpty { null } ?: before.url
         // A key left blank keeps the one saved only for the address it was saved with: never sent to a new one.
         val key = form["${app.key}.apiKey"]?.trim()?.ifEmpty { null } ?: before.apiKey?.takeIf { url == before.url }
-        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key)
+        // The profile as the dropdown has it ("" for Automatic); with no dropdown (its profiles couldn't be read), as before.
+        val profile = form["${app.key}.profile"]?.trim() ?: before.profile
+        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, profile)
+    }
+
+    /** The household's [app]'s quality profiles, by name, for its card's dropdown: null where it has none or can't be read. */
+    private suspend fun profilesOf(app: OwnApp, choice: AppChoice?): List<String>? {
+        if (app !in PROFILED || choice?.mode != AppChoice.MINE || choice.url.isNullOrBlank() || choice.apiKey.isNullOrBlank()) return null
+        return withTimeoutOrNull(CARD_CHECK) {
+            runCatching { ApiClient(httpClient, app.title, choice.url, choice.apiKey).get("/api/v3/qualityprofile").arr().mapNotNull { it["name"].str() } }.getOrNull()
+        }
+    }
+
+    /**
+     * [app]'s profile dropdown: Automatic (the profile most of its titles use), then each of its [profiles]. Chosen:
+     * what was saved, else its setting in the environment; a name it no longer has stays listed, said so.
+     */
+    private fun profileField(app: OwnApp, choice: AppChoice, profiles: List<String>?): String {
+        if (profiles == null) return ""
+        val chosen = choice.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] }?.trim().orEmpty()
+        val titles = if (app == OwnApp.RADARR) "films" else "shows"
+        val options = listOf("" to "Automatic: the one most of your $titles use") + profiles.map { it to it } +
+            listOfNotNull(chosen.takeIf { it.isNotEmpty() && profiles.none { p -> p.equals(it, ignoreCase = true) } }?.let { it to "$it (not in ${app.title})" })
+        val selected = profiles.firstOrNull { it.equals(chosen, ignoreCase = true) } ?: chosen
+        return Ui.select("Quality profile", "${app.key}.profile", options, selected, hint = "The $titles Relayarr adds to your ${app.title} get this profile.")
     }
 
     private suspend fun apps(): String = coroutineScope {
@@ -435,8 +460,10 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
             val choice = saved[app.key]
             async { if (choice?.mode == AppChoice.MINE && !choice.url.isNullOrBlank()) withTimeoutOrNull(CARD_CHECK) { checks.app(app, choice.url, choice.apiKey.orEmpty()) } else null }
         }
+        val reading = OwnApp.entries.associateWith { app -> async { profilesOf(app, saved[app.key]) } }
         val results = OwnApp.entries.associateWith { checked.getValue(it).await() }
-        val cards = OwnApp.entries.joinToString("") { app -> appCard(app, saved[app.key], preset(app), results.getValue(app), first) }
+        val profiles = OwnApp.entries.associateWith { reading.getValue(it).await() }
+        val cards = OwnApp.entries.joinToString("") { app -> appCard(app, saved[app.key], preset(app), results.getValue(app), first, profiles.getValue(app)) }
         """
 <h1>Your apps</h1>
 ${failureNotice()}
@@ -449,7 +476,7 @@ $cards
 </form>"""
     }
 
-    private fun appCard(app: OwnApp, saved: AppChoice?, preset: AppChoice, check: Checked?, first: Boolean): String {
+    private fun appCard(app: OwnApp, saved: AppChoice?, preset: AppChoice, check: Checked?, first: Boolean, profiles: List<String>? = null): String {
         val choice = saved ?: preset
         val mine = choice.mode == AppChoice.MINE
         val found = env["${app.name}_FOUND"]?.takeIf { it.isNotBlank() }
@@ -502,6 +529,7 @@ ${appDetails(app)}
 ${Ui.field("Address", "${app.key}.url", choice.url ?: "http://${app.key}:${app.port}", type = "url", attrs = "inputmode=\"url\"")}
 ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", hint = Checks.keyWhere(app), attrs = if (!choice.apiKey.isNullOrBlank()) "placeholder=\"Saved · leave blank to keep\" autocomplete=\"off\"" else "autocomplete=\"off\"")}
 </div>
+${profileField(app, choice, profiles)}
 <button type="button" data-test="app">Test connection</button>
 <p class="tested" data-result hidden></p>
 </div>
@@ -815,6 +843,9 @@ ${Ui.field("Confirm new password", "confirm", type = "password", attrs = "autoco
         private const val HALF = 3
         private const val MB = 1024L * 1024
         private const val MAX_CONNECTIONS = 100
+
+        /** The apps with quality profiles, whose cards choose one for what Relayarr adds. */
+        private val PROFILED = setOf(OwnApp.SONARR, OwnApp.RADARR)
         private val CARD_CHECK = 3.seconds
         const val PROVIDERS = "https://www.reddit.com/r/usenet/wiki/providers"
         const val INDEXERS = "https://www.reddit.com/r/usenet/wiki/indexers"

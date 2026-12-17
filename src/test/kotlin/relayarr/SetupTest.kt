@@ -113,6 +113,11 @@ class SetupTest {
                     changes += "PUT $path"
                     ok(made)
                 }
+                HttpMethod.Delete if parts.size == 2 && list in lists -> {
+                    lists.getValue(list).removeIf { it["id"].int() == parts[1].toInt() }
+                    changes += "DELETE $path"
+                    ok(JsonObject(emptyMap()))
+                }
                 else -> respondError(HttpStatusCode.MethodNotAllowed)
             }
         }
@@ -207,13 +212,16 @@ class SetupTest {
     fun `owning, a setting changed by hand is set back, and adopting, it is left`() = runTest {
         val app = freshSonarr()
         settle(recipe(app, SetupMode.OWN), SetupMode.OWN)
+        // A show on Relayarr's profile, so adopting keeps it.
+        val ours = app.lists.getValue("/qualityprofile").single { it["name"].str() == ArrRecipe.PROFILE }["id"].int()
+        app.lists["/series"] = mutableListOf(Json.parseToJsonElement("""{"id":1,"qualityProfileId":$ours}"""))
         app.client.put("/api/v3/config/mediamanagement", JsonObject(app.client.get("/api/v3/config/mediamanagement").jsonObject + ("recycleBinCleanupDays" to JsonPrimitive(30))))
         assertEquals(emptyList(), recipe(app, SetupMode.ADOPT).steps().map { it.what })
         assertEquals(listOf("keep deleted files in /data/recycle/tv for 7 days"), recipe(app, SetupMode.OWN).steps().map { it.what })
     }
 
     @Test
-    fun `adopting edits nothing of the household's, adds its own beside, and suggests the rest`() = runTest {
+    fun `adopting edits nothing of the household's, adds no profile or format, and suggests the rest`() = runTest {
         val app = freshSonarr()
         // The household's own: a root folder elsewhere, no recycle bin, hardlinks off, its own download client.
         app.lists.getValue("/rootfolder") += Json.parseToJsonElement("""{"id":1,"path":"/tv"}""")
@@ -223,12 +231,10 @@ class SetupTest {
         val settingsBefore = app.client.get("/api/v3/config/mediamanagement")
         app.changes.clear()
 
+        // Avoiding Opus is Relayarr's own profile's business alone: the household's profiles are theirs.
         val adopting = recipe(app, SetupMode.ADOPT, avoidOpus = true)
         val steps = adopting.steps()
-        assertEquals(
-            listOf("add the custom format \"Relayarr Opus audio\"", "add the profile \"Relayarr HD-1080p\""),
-            steps.filterNot { it.suggestion }.map { it.what },
-        )
+        assertEquals(emptyList(), steps.filterNot { it.suggestion }.map { it.what })
         assertEquals(
             listOf("use hardlinks for imports, so a download takes no space twice", "keep deleted files in a recycle bin for 7 days"),
             steps.filter { it.suggestion }.map { it.what },
@@ -239,11 +245,9 @@ class SetupTest {
         assertEquals(listOf("/tv"), app.lists.getValue("/rootfolder").map { it["path"].str() })
         assertEquals(listOf("NZBGet"), app.lists.getValue("/downloadclient").map { it["name"].str() })
         assertEquals(settingsBefore, app.client.get("/api/v3/config/mediamanagement"))
-        assertEquals(before, app.lists.getValue("/qualityprofile").filter { it["name"].str() != ArrRecipe.PROFILE })
-        // Its profile made with every format there is (as the app insists), Opus already scored: no second write.
-        assertEquals(listOf("POST /customformat", "POST /qualityprofile"), app.changes)
-        val ours = app.lists.getValue("/qualityprofile").single { it["name"].str() == ArrRecipe.PROFILE }
-        assertEquals(listOf(-10000), ours["formatItems"].arr().map { it["score"].int() })
+        assertEquals(before, app.lists.getValue("/qualityprofile"))
+        assertEquals(emptyList(), app.lists.getValue("/customformat"))
+        assertEquals(emptyList(), app.changes)
         // The suggestions are notes, in words, never problems: the household's apps work.
         assertEquals(
             listOf("Relayarr suggests that Sonarr use hardlinks for imports, so a download takes no space twice", "Relayarr suggests that Sonarr keep deleted files in a recycle bin for 7 days"),
@@ -251,6 +255,44 @@ class SetupTest {
         )
         assertEquals(emptyList(), setup.problemsFor("shows"))
         assertEquals(emptyList(), adopting.steps().filterNot { it.suggestion }.map { it.what })
+    }
+
+    /** A Sonarr an older Relayarr adopted: its own profile beside the household's, and [using] shows on it. */
+    private suspend fun adoptedBefore(using: Int): FakeApp {
+        val app = freshSonarr()
+        settle(recipe(app, SetupMode.OWN, avoidOpus = true), SetupMode.OWN)
+        val ours = app.lists.getValue("/qualityprofile").single { it["name"].str() == ArrRecipe.PROFILE }["id"].int()
+        val theirs = app.lists.getValue("/qualityprofile").first()["id"].int()
+        app.lists["/series"] = (List(using) { ours } + theirs).mapIndexed { i, p -> Json.parseToJsonElement("""{"id":${i + 1},"qualityProfileId":$p}""") }.toMutableList()
+        app.changes.clear()
+        return app
+    }
+
+    @Test
+    fun `adopting removes Relayarr's own profile once no title uses it, and nothing of theirs`() = runTest {
+        val app = adoptedBefore(using = 0)
+        val theirs = app.lists.getValue("/qualityprofile").filter { it["name"].str() != ArrRecipe.PROFILE }
+        settle(recipe(app, SetupMode.ADOPT, avoidOpus = true), SetupMode.ADOPT)
+        assertEquals(1, app.changes.size, "${app.changes}")
+        assertTrue(app.changes.single().startsWith("DELETE /qualityprofile/"))
+        assertEquals(theirs, app.lists.getValue("/qualityprofile"))
+        assertEquals(emptyList(), recipe(app, SetupMode.ADOPT).steps().filterNot { it.suggestion }.map { it.what })
+    }
+
+    @Test
+    fun `adopting keeps Relayarr's own profile while a title uses it`() = runTest {
+        val app = adoptedBefore(using = 2)
+        val setup = Setup(listOf(recipe(app, SetupMode.ADOPT)), SetupMode.ADOPT, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        setup.run()
+        assertEquals(emptyList(), app.changes)
+        assertTrue(app.lists.getValue("/qualityprofile").any { it["name"].str() == ArrRecipe.PROFILE })
+        assertEquals(emptyList(), setup.problemsFor("shows"))
+        // Planned, the removal is said as what adopting would do, and only once nothing uses it.
+        app.lists["/series"] = mutableListOf()
+        val plan = Setup(listOf(recipe(app, SetupMode.PLAN)), SetupMode.PLAN)
+        plan.run()
+        assertTrue("Relayarr would remove the profile \"Relayarr HD-1080p\", which no title uses in Sonarr" in plan.notesFor("shows"), "${plan.notesFor("shows")}")
+        assertEquals(emptyList(), app.changes)
     }
 
     @Test

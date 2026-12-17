@@ -31,6 +31,10 @@ ${if (script.isNotEmpty()) "<script>$script</script>" else ""}
     fun field(label: String, name: String, value: String? = null, type: String = "text", hint: String? = null, attrs: String = "", error: String? = null) = """
 <label class="field"><span>${esc(label)}</span><input type="$type" name="$name" value="${esc(value)}" $attrs${if (error != null) " aria-invalid=\"true\"" else ""}>${hint?.let { """<small>${esc(it)}</small>""" } ?: ""}${error?.let { """<small class="error">${esc(it)}</small>""" } ?: ""}</label>"""
 
+    /** A labelled dropdown of [options] (value to its words), [selected] chosen, its [hint] under it. */
+    fun select(label: String, name: String, options: List<Pair<String, String>>, selected: String?, hint: String? = null) = """
+<label class="field"><span>${esc(label)}</span><select name="$name">${options.joinToString("") { (value, words) -> """<option value="${esc(value)}"${if (value == selected) " selected" else ""}>${esc(words)}</option>""" }}</select>${hint?.let { """<small>${esc(it)}</small>""" } ?: ""}</label>"""
+
     fun notice(kind: String, text: String) = """<p class="notice $kind">${esc(text)}</p>"""
 
     private const val CSS = """
