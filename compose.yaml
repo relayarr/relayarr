@@ -31,7 +31,6 @@ services:
       RELAYARR_SETUP_CODE: ${RELAYARR_SETUP_CODE:-}
       # Where your own apps' containers reach Relayarr's apps, when you mix them: this service's name by default.
       RELAYARR_ADDRESS: ${RELAYARR_ADDRESS:-}
-      RELAYARR_SETUP: ${RELAYARR_SETUP:-plan}
       # The apps the installer found (install.sh): offered as "Use mine" on the page.
       SONARR_URL: ${SONARR_URL:-}
       SONARR_API_KEY: ${SONARR_API_KEY:-}

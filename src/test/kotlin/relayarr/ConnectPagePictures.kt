@@ -41,7 +41,7 @@ object ConnectPagePictures {
         val own = OwnApps(emptySet(), dir, apps, Supervisor(scope), "python3", scope = scope)
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
-        val core = Core(Config(mapOf("RELAYARR_DATA" to dir.toString())), null, null, sources, relayarr.setup.Setup(emptyList(), relayarr.setup.SetupMode.PLAN),
+        val core = Core(Config(mapOf("RELAYARR_DATA" to dir.toString())), null, null, sources, relayarr.setup.Setup(emptyList()),
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, emptyMap(), apps, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "SAMPLE-CODE-2345"))
         embeddedServer(Netty, port = port) { connector(connector, page = false) { with(admin) { routes() } } }.start(wait = true)

@@ -119,11 +119,16 @@ class AppsTest {
     }
 
     @Test
-    fun `an app Relayarr runs is set up as its own, whatever RELAYARR_SETUP says for the household's`() = runBlocking {
+    fun `an app Relayarr installed is set up by itself, the household's gets only what's needed, and only when asked`() = runBlocking {
         val done = mutableListOf<String>()
         fun recipe(name: String, owned: Boolean): relayarr.setup.Recipe {
-            var left = true
-            val steps = { if (left) listOf(relayarr.setup.Step("set $name") { done += name; left = false }) else emptyList() }
+            val left = mutableSetOf("link", "prefer")
+            val steps = {
+                listOfNotNull(
+                    relayarr.setup.Step("add $name's link", need = "its link to Relayarr") { done += "$name link"; left -= "link" }.takeIf { "link" in left },
+                    relayarr.setup.Step("set $name's preference") { done += "$name prefer"; left -= "prefer" }.takeIf { "prefer" in left },
+                )
+            }
             return if (owned) object : relayarr.setup.Recipe, relayarr.setup.Owned {
                 override val app = name
                 override suspend fun steps() = steps()
@@ -132,11 +137,15 @@ class AppsTest {
                 override suspend fun steps() = steps()
             }
         }
-        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.PLAN).run()
-        assertEquals(listOf("Sonarr"), done, "its own set up; the household's only planned")
+        val setup = relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)))
+        setup.run()
+        assertEquals(listOf("Sonarr link", "Sonarr prefer"), done, "its own set up; the household's untouched")
+        assertEquals(listOf("its link to Relayarr"), setup.repairsOf("Theirs"))
+        assertTrue(setup.installed("Sonarr") && !setup.installed("Theirs"))
         done.clear()
-        relayarr.setup.Setup(listOf(recipe("Sonarr", owned = true), recipe("Theirs", owned = false)), relayarr.setup.SetupMode.OFF).run()
-        assertEquals(listOf("Sonarr"), done, "off is for the household's")
+        assertTrue(setup.repair("Theirs"))
+        assertEquals(listOf("Theirs link"), done, "what's needed added when asked; its preference never")
+        assertTrue(setup.repairsOf("Theirs").isEmpty())
     }
 
     @Test
@@ -193,7 +202,7 @@ class AppsTest {
         val config = Config(env + relayarr.ownSettings(env, own))
         val sonarr = relayarr.arr.ApiClient(http, "Sonarr", config.sonarr!!.url, config.sonarr!!.apiKey)
         val recipes = relayarr.recipes(config, http, sonarr, null, relayarr.Hooks(config, own, "hooksecret"), own).filter { it.app == "Sonarr" }
-        relayarr.setup.Setup(recipes, config.setup, retryEvery = kotlin.time.Duration.ZERO, attempts = 1).run()
+        relayarr.setup.Setup(recipes, retryEvery = kotlin.time.Duration.ZERO, attempts = 1).run()
         scope.cancel()
         assertEquals(3, sabPings, "SABnzbd asked until it answered")
         assertTrue(read, "then Sonarr was read")

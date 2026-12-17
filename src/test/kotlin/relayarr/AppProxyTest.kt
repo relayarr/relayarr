@@ -54,7 +54,6 @@ import relayarr.settings.Account
 import relayarr.settings.AppChoice
 import relayarr.settings.AppLogins
 import relayarr.settings.SettingsStore
-import relayarr.setup.SetupMode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -211,7 +210,7 @@ class AppProxyTest {
         // Its page, then the apps' plain ports, Couchdog's HTTPS, and the apps' HTTPS ports.
         val first = freePorts(10)
         val env = buildMap {
-            put("RELAYARR_DATA", dir.toString()); put("RELAYARR_SETUP", SetupMode.ADOPT.name); put("RELAYARR_HOST", "127.0.0.1")
+            put("RELAYARR_DATA", dir.toString()); put("RELAYARR_HOST", "127.0.0.1")
             put("RELAYARR_PORT", first.toString()); put("RELAYARR_APPS_PORT", appsPort ?: (first + 1).toString())
             if (https) {
                 put("RELAYARR_HTTPS_PORT", (first + 5).toString()); put("RELAYARR_PUBLISH_HTTPS", "${first + 5}:${first + 5}")
@@ -222,7 +221,7 @@ class AppProxyTest {
             if (OwnApp.SONARR in ownApps) { put("SONARR_URL", OwnApp.SONARR.url); put("SONARR_API_KEY", own.key(OwnApp.SONARR)) } else { put("SONARR_URL", url!!); put("SONARR_API_KEY", "k") }
         }
         val config = Config(env)
-        val core = Core(config, ApiClient(http, "Sonarr", env.getValue("SONARR_URL"), "k"), null, sources, relayarr.setup.Setup(emptyList(), SetupMode.ADOPT),
+        val core = Core(config, ApiClient(http, "Sonarr", env.getValue("SONARR_URL"), "k"), null, sources, relayarr.setup.Setup(emptyList()),
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, http, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "TEST-CODE-2345"))
         // Relayarr's own listeners and routes, as Main sets them up.

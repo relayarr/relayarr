@@ -42,6 +42,8 @@ data class Settings(
      * for a Relayarr set up before there were steps, which counts as finished.
      */
     val firstRunDone: Boolean? = null,
+    /** The household's own apps (by key) whose settings Relayarr may change from its page: each allowed once, there. */
+    val allowed: Set<String> = emptySet(),
 ) {
     /** Whether the page still walks through the first run's steps. */
     val inFirstRun: Boolean get() = firstRunDone == false

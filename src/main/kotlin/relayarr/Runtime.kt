@@ -147,11 +147,11 @@ class Runtime(
         val control = config.sabnzbd?.let { SabnzbdControl(ApiClient(http, "SABnzbd", it.url, ""), it.apiKey) }
         // Which profile what Relayarr adds gets: worked out at setup, kept for the adds.
         val profiles = AddProfiles(
-            sonarr?.let { AddProfile(it, "/api/v3/series", owns = config.setup.owns || own.runs(OwnApp.SONARR), config.sonarrProfile) },
-            radarr?.let { AddProfile(it, "/api/v3/movie", owns = config.setup.owns || own.runs(OwnApp.RADARR), config.radarrProfile) },
+            sonarr?.let { AddProfile(it, "/api/v3/series", owns = own.runs(OwnApp.SONARR), config.sonarrProfile) },
+            radarr?.let { AddProfile(it, "/api/v3/movie", owns = own.runs(OwnApp.RADARR), config.radarrProfile) },
         )
         val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = config.setup.owns || own.runs(OwnApp.SONARR), addProfile = profiles.shows!!))) }
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!))) }
             radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!))) }
         }
         val pairings = pairings()
@@ -159,7 +159,7 @@ class Runtime(
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {
             log.warn("RELAYARR_HOOKS_URL isn't set: Sonarr and Radarr can't tell Relayarr what happens, so only their history is followed")
         }
-        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), config.setup, record = relayarr.setup.SetUpRecord.of(config.data))
+        val setup = Setup(recipes(config, http, sonarr, radarr, hooks, own, profiles), record = relayarr.setup.SetUpRecord.of(config.data))
         val events = Events(eventLog, delivery, { pairings.pairings }, config.paths, Seen(eventsFolder))
         val catchUp = HistoryCatchUp(
             listOfNotNull(sonarr?.let { HistoryCatchUp.Watched(it, "shows", films = false) }, radarr?.let { HistoryCatchUp.Watched(it, "films", films = true) }),

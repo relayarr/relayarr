@@ -161,10 +161,10 @@ it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr 
 
 ## How it sets the apps up
 
-Relayarr looks at the apps on every start. An app Relayarr runs itself is its own; one of yours is set up as
-`RELAYARR_SETUP` says:
+Relayarr looks at the apps on every start, and every few minutes. The apps it installed are its own, and it sets them
+up; yours it only checks:
 
-- **Its own** (the apps chosen as "Install for me", or all of them with `RELAYARR_SETUP=own`). Before they first start, Relayarr
+- **Its own** (the apps chosen as "Install it"). Before they first start, Relayarr
   makes the library's folders on its one disk (`tv`, `movies`, `usenet`, `recycle`), and writes SABnzbd's own settings
   into its `sabnzbd.ini` (its keys, its folders, the `tv` and `movies` categories, the names it's reached by, and
   nothing reachable from outside its machine without the key), changing nothing else in it. Then, through their APIs:
@@ -182,20 +182,16 @@ Relayarr looks at the apps on every start. An app Relayarr runs itself is its ow
   it has set up, `setup.json` in its data folder; an install from before that note has its apps kept as they are, and
   only Relayarr's 4K profile is added. What Relayarr needs to work (the apps' links to each other, to SABnzbd and to
   Relayarr, their library folder, your indexers and Usenet provider, SABnzbd's keys, folders and categories, the
-  apps' sign-in), when it's been changed or removed in an app, is said on Relayarr's page and in its health ("Radarr
-  needs a repair on Relayarr's page."), and the app's **Repair** puts back that alone. The rest (quality profiles,
+  apps' sign-in), when it's been changed or removed in an app, is said on Relayarr's page ("Radarr lost its link to
+  SABnzbd.") and in its health, and the app's **Repair** puts back that alone. The rest (quality profiles,
   formats and scores, hardlinks, the recycle bin, SABnzbd's schedule) stays as you set it.
-- **`plan`** (the default, for apps already running, such as your own Sonarr and Radarr): it changes nothing, and says
-  in its log what `adopt` would add and what it suggests (never as a problem in its sources' health: apps that work
-  are fine).
-- **`adopt`**, once you've seen the plan: by itself it never edits anything of yours (only a setting you apply
-  yourself on its page does: [Your apps' settings](#your-apps-settings)). It only adds what's missing, beside what's
-  there, each addition its own and named so: a root folder where there's none at all, "Relayarr SABnzbd" where
-  there's no download client at all, "Relayarr Sonarr" and "Relayarr Radarr" in Prowlarr where it has none of that
-  kind. What it would change of yours (hardlinks, a recycle bin) it only suggests, in the log. It adds no quality
-  profile: what Relayarr adds gets one of yours (below). A "Relayarr HD-1080p" profile an older Relayarr added is
-  removed, unless something still uses it (a show or film, an import list, a Radarr collection): then the app keeps
-  it, the log says why, and it's tried again on a later start. That's an optional clean-up, never a problem in health.
+- **Yours** (the apps chosen as "I have one"): Relayarr never changes them by itself. What it needs there and they
+  lack (its link to Relayarr, a download client where there's none at all, a library folder where there's none at all,
+  in Prowlarr Sonarr and Radarr where it has none of that kind) is said on its page ("Sonarr needs its link to
+  Relayarr.") and in its health, and the app's **Add** adds that alone, each addition named Relayarr's, beside yours.
+  Nothing of yours is edited, and no quality profile is added: what Relayarr adds gets one of yours (below). What an
+  older Relayarr added to yours stays as it is. Your settings
+  change only when you allow it, on its page: [Your apps' settings](#your-apps-settings).
   A "Relayarr Opus audio" custom format an older Relayarr added stays: Sonarr and Radarr list every custom format in
   every profile (at score 0 in yours), so removing it would change your profiles too.
 - **`off`**: it doesn't touch them.
@@ -223,7 +219,7 @@ Unchosen, or when the app no longer has the one chosen, they get "Relayarr HD-10
 
 **`RELAYARR_AVOID_OPUS=true`** adds the custom format "Relayarr Opus audio" (release titles with `OPUS`), scored
 -10000 in Relayarr's own profiles, so releases with Opus audio are turned down. It applies only to the apps Relayarr
-runs itself (or all of them with `RELAYARR_SETUP=own`): your own Sonarr and Radarr keep your profiles as they are, so
+installed: your own Sonarr and Radarr keep your profiles as they are, so
 turn Opus down in them yourself if you need to. Turn it on if a TV device you watch on can't play Opus: some
 streaming sticks pass it through to a TV that can't decode it, and playback stops at once.
 
@@ -236,8 +232,8 @@ never asks for them.
 Relayarr's page (Settings, **Your apps' settings**) has the settings people most often look for, for the apps it uses,
 yours or its own. Each shows its value as read from the app now, and changes only when you press its **Apply**:
 Relayarr never changes one by itself. After applying, the page reads the app again to show what it has; an app that
-refuses says why, in its own words. While `RELAYARR_SETUP` is `plan` (or `off`), Apply on your own apps only says what
-it would change, and changes nothing; on the apps Relayarr runs itself it always applies.
+refuses says why, in its own words. Your own apps' settings are locked until you press **Allow** for that app, once:
+from then on, a change there overwrites what you set in the app. Which profile what Relayarr adds gets is never locked.
 
 - **Sonarr and Radarr**:
   - **Quality profile for new shows / films**: the profile the titles Relayarr adds to yours get (the same choice as on
@@ -309,7 +305,6 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |
 | `RELAYARR_PYTHON` | The Python SABnzbd runs on when Relayarr runs it (its image's own, with SABnzbd's requirements). |
-| `RELAYARR_SETUP` | `own`, `plan` (the default), `adopt` or `off`: see above. |
 | `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profiles, so only in the apps Relayarr runs itself (off by default): see above. |
 | `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and films Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
@@ -379,8 +374,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
   coming, its health.
-- Setting the apps up from outside, its own once and the household's as `RELAYARR_SETUP` says, and repairing what
-  its own need (above).
+- Setting up the apps it installed, once, and repairing what they need; adding what it needs to yours when you ask
+  (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
   with progress from SABnzbd's own queue, and what's wrong when one is stuck.
 - Events to each Couchdog it's paired with: from Sonarr's and Radarr's webhooks to it (a "Relayarr" connection it adds

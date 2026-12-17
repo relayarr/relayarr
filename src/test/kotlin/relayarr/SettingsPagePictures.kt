@@ -22,7 +22,6 @@ import relayarr.server.connector
 import relayarr.settings.Account
 import relayarr.settings.AppChoice
 import relayarr.settings.SettingsStore
-import relayarr.setup.SetupMode
 import java.nio.file.Files
 
 /**
@@ -32,7 +31,7 @@ import java.nio.file.Files
  * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). The apps open on
  * the ports after it (Sonarr's 2 after it, then Radarr's, Prowlarr's and SABnzbd's).
  *
- * After the port, any of: `plan` (RELAYARR_SETUP=plan), `refusing` (its Radarr refuses every change), `own-schedule`
+ * After the port, any of: `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
  * (its SABnzbd has a speed schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own), and `sonarr=<address> key=<API key>` for a real Sonarr in
  * place of the sample one, to try opening it through Relayarr.
  */
@@ -40,7 +39,7 @@ object SettingsPagePictures {
     @JvmStatic
     fun main(args: Array<String>) {
         val port = args.getOrNull(0)?.toInt() ?: Config.DEFAULT_PORT
-        val mode = if ("plan" in args) SetupMode.PLAN else SetupMode.ADOPT
+        val locked = "locked" in args
         val realSonarr = args.firstOrNull { it.startsWith("sonarr=") }?.substringAfter('=')
         val sonarrUrl = realSonarr ?: "http://sonarr:8989"
         val sonarrKey = args.firstOrNull { it.startsWith("key=") }?.substringAfter('=') ?: "k"
@@ -49,6 +48,7 @@ object SettingsPagePictures {
         settings.update {
             it.copy(
                 account = Account.of("admin", "a long password"),
+                allowed = if (locked) emptySet() else setOf("sonarr", "prowlarr", "sabnzbd"),
                 apps = mapOf(
                     "sonarr" to AppChoice(AppChoice.MINE, sonarrUrl, sonarrKey),
                     "radarr" to AppChoice(AppChoice.OWN),
@@ -89,14 +89,14 @@ object SettingsPagePictures {
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
         val env = mapOf(
-            "RELAYARR_DATA" to dir.toString(), "RELAYARR_SETUP" to mode.name, "RELAYARR_PORT" to port.toString(), "RELAYARR_HTTPS" to "off",
+            "RELAYARR_DATA" to dir.toString(), "RELAYARR_PORT" to port.toString(), "RELAYARR_HTTPS" to "off",
             "RELAYARR_APPS_PORT" to (port + 2).toString(),
             "SONARR_URL" to sonarrUrl, "SONARR_API_KEY" to sonarrKey, "PROWLARR_URL" to "http://prowlarr:9696", "PROWLARR_API_KEY" to "k",
             "SABNZBD_URL" to "http://sabnzbd:8080", "SABNZBD_API_KEY" to "sab-key",
         )
         val config = Config(env)
         val core = Core(config, ApiClient(sonarrHttp, "Sonarr", sonarrUrl, sonarrKey), ApiClient(apps, "Radarr", OwnApp.RADARR.url, "k"), sources,
-            relayarr.setup.Setup(emptyList(), mode), relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
+            relayarr.setup.Setup(emptyList()), relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, apps, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "SAMPLE-CODE-2345"))
         embeddedServer(Netty, applicationEnvironment(), configure = {
             connector { this.port = port }

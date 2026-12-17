@@ -35,13 +35,13 @@ data class SabTarget(val host: String, val port: Int, val useSsl: Boolean, val a
  *   audio" (release title `\bOPUS\b`), scored -10000;
  * - SABnzbd ([sab]) as its download client, in its category.
  *
- * Owning ([SetupMode.owns]), each is set to the recipe's value the first time ([managed]: what the [Setup] then keeps
- * as it is). Its root folder, download client and webhook are what Relayarr needs to work: changed later, they're put
- * back by a repair; the rest are preferences, left as the household changes them. Adopting, nothing of the
- * household's is edited: what Relayarr adds is its own, named so (its download client where there's none at all, a
- * root folder where there's none at all), and the rest (hardlinks, the recycle bin) is only suggested. Adopting adds
- * no profile: titles get the household's own ([relayarr.arr.AddProfile]), and Relayarr's profile, where an older Relayarr added one, is removed
- * once no title uses it. A key it sets, which the app then masks, is set again when it changed ([secrets]).
+ * In an app Relayarr installed ([owns]), each is set to the recipe's value the first time ([managed]: what the [Setup]
+ * then keeps as it is). Its root folder, download client and webhook are what Relayarr needs to work: changed later,
+ * they're put back by a repair; the rest are preferences, left as the household changes them. In the household's own,
+ * only what Relayarr needs is added, when they ask ([Step.need]), each named Relayarr's, beside theirs (a download
+ * client and a root folder only where there's none at all); nothing of theirs is edited, and no profile is added: titles
+ * get the household's own ([relayarr.arr.AddProfile]), and Relayarr's profile, where an older Relayarr added one, is
+ * removed once no title uses it. A key it sets, which the app then masks, is set again when it changed ([secrets]).
  */
 class ArrRecipe(
     private val client: ApiClient,
@@ -49,7 +49,8 @@ class ArrRecipe(
     private val folder: String,
     private val recycle: String,
     private val sab: SabTarget?,
-    private val mode: SetupMode,
+    /** Whether Relayarr installed it, so sets it up itself: else it's the household's, only checked ([Setup]). */
+    private val owns: Boolean,
     private val avoidOpus: Boolean = false,
     private val secrets: Secrets = Secrets(),
     private val hook: HookTarget? = null,
@@ -61,7 +62,7 @@ class ArrRecipe(
     private val hookUrl: String? get() = hook?.url?.trimEnd('/')?.plus(if (films) "/radarr" else "/sonarr")
     private val category: String get() = if (films) "movies" else "tv"
 
-    override fun managed(): Map<String, String> = if (!mode.owns) emptyMap() else buildMap {
+    override fun managed(): Map<String, String> = if (!owns) emptyMap() else buildMap {
         put(ROOT, folder)
         put(HARDLINKS, "on")
         put(RECYCLE, "$recycle $RECYCLE_DAYS")
@@ -103,7 +104,7 @@ class ArrRecipe(
         val secretKey = "$app:webhook"
         val ours = client.get("/api/v3/notification").arr().firstOrNull { it["name"].str() == HOOK_NAME }
         if (ours == null) {
-            return listOf(Step("add the \"$HOOK_NAME\" webhook, to $url", keys = setOf(WEBHOOK) + HOOK_EVENTS.map(::eventKey), repair = "Its link to Relayarr, which tells Relayarr what it downloads, was removed.") {
+            return listOf(Step("add the \"$HOOK_NAME\" webhook, to $url", keys = setOf(WEBHOOK) + HOOK_EVENTS.map(::eventKey), need = "its link to Relayarr") {
                 val schema = client.get("/api/v3/notification/schema").arr().first { it["implementation"].str() == "Webhook" }.jsonObject
                 client.post("/api/v3/notification", withEvents(JsonObject(schema.withFields(want) + ("name" to JsonPrimitive(HOOK_NAME)))), "forceSave" to true)
                 secrets.set("$secretKey:password", want.getValue("password").toString())
@@ -113,14 +114,14 @@ class ArrRecipe(
         val missing = missingEvents(ours.jsonObject)
         return buildList {
             if (differing.isNotEmpty()) {
-                add(Step("set the \"$HOOK_NAME\" webhook's ${differing.joinToString()}", keys = setOf(WEBHOOK), repair = "Its link to Relayarr, which tells Relayarr what it downloads, was changed.") {
+                add(Step("set the \"$HOOK_NAME\" webhook's ${differing.joinToString()}", keys = setOf(WEBHOOK), need = "its link to Relayarr") {
                     client.put("/api/v3/notification/${ours["id"].int()}", withEvents(ours.jsonObject.withFields(want)), "forceSave" to true)
                     secrets.set("$secretKey:password", want.getValue("password").toString())
                 })
             }
             // Each event on its own: one a newer Relayarr follows is turned on by itself, as it was never set up.
             if (missing.isNotEmpty()) {
-                add(Step("set the \"$HOOK_NAME\" webhook's events", keys = missing.map(::eventKey).toSet(), repair = "Its link to Relayarr was changed, so Relayarr isn't told everything it does.") {
+                add(Step("set the \"$HOOK_NAME\" webhook's events", keys = missing.map(::eventKey).toSet(), need = "its link to Relayarr") {
                     val now = client.get("/api/v3/notification").arr().first { it["name"].str() == HOOK_NAME }.jsonObject
                     client.put("/api/v3/notification/${now["id"].int()}", withEvents(now), "forceSave" to true)
                 })
@@ -140,16 +141,17 @@ class ArrRecipe(
     private suspend fun rootFolder(): Step? {
         val roots = client.get("/api/v3/rootfolder").arr()
         if (roots.any { it["path"].str()?.trimEnd('/') == folder.trimEnd('/') }) return null
-        if (!mode.owns && roots.isNotEmpty()) return null
-        return Step("add the root folder $folder", keys = setOf(ROOT), repair = "Its library folder, $folder, was removed.") {
+        if (!owns && roots.isNotEmpty()) return null
+        return Step("add the root folder $folder", keys = setOf(ROOT), need = "its library folder") {
             client.post("/api/v3/rootfolder", buildJsonObject { put("path", folder) })
         }
     }
 
-    /** Hardlinks and the recycle bin: set owning, only suggested adopting. */
+    /** Hardlinks and the recycle bin: set in an app Relayarr installed, never in the household's. */
     private suspend fun mediaManagement(): List<Step> {
+        if (!owns) return emptyList()
         val settings = client.get("/api/v3/config/mediamanagement").jsonObject
-        fun set(what: String, key: String, change: Map<String, JsonElement>) = Step(what, suggestion = !mode.owns, keys = setOf(key)) {
+        fun set(what: String, key: String, change: Map<String, JsonElement>) = Step(what, keys = setOf(key)) {
             client.put("/api/v3/config/mediamanagement", JsonObject(client.get("/api/v3/config/mediamanagement").jsonObject + change))
         }
         return buildList {
@@ -157,44 +159,14 @@ class ArrRecipe(
                 add(set("use hardlinks for imports, so a download takes no space twice", HARDLINKS, mapOf("copyUsingHardlinks" to JsonPrimitive(true))))
             }
             val bin = settings["recycleBin"].str()
-            if (mode.owns && (bin != recycle || settings["recycleBinCleanupDays"].int() != RECYCLE_DAYS)) {
+            if (bin != recycle || settings["recycleBinCleanupDays"].int() != RECYCLE_DAYS) {
                 add(set("keep deleted files in $recycle for $RECYCLE_DAYS days", RECYCLE, mapOf("recycleBin" to JsonPrimitive(recycle), "recycleBinCleanupDays" to JsonPrimitive(RECYCLE_DAYS))))
-            } else if (!mode.owns && bin.isNullOrBlank()) {
-                add(set("keep deleted files in a recycle bin for $RECYCLE_DAYS days", RECYCLE, emptyMap()))
             }
         }
     }
-
-    /**
-     * Adopting, Relayarr's own profile, left by an older Relayarr, removed: never one of theirs. Whether anything still
-     * uses it (titles, an import list, a Radarr collection) the app checks itself, refusing to remove it: an optional
-     * clean-up, so a refusal, or any failure, is only said in the log, once, and not asked again this start. Once it's
-     * gone, or kept, it isn't looked for again.
-     */
-    private suspend fun oldProfile(): Step? {
-        if (oldProfileSettled) return null
-        val ours = client.get("/api/v3/qualityprofile").arr().firstOrNull { it["name"].str() == PROFILE }
-        val id = ours?.get("id").int()
-        if (id == null) {
-            oldProfileSettled = true
-            return null
-        }
-        return Step("remove the profile \"$PROFILE\", unless something still uses it") {
-            oldProfileSettled = true
-            try {
-                client.delete("/api/v3/qualityprofile/$id")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                log.info("{}: keeping the profile \"{}\" an older Relayarr added ({}): change what uses it to one of yours, and it's removed on a later start", app, PROFILE, said(e))
-            }
-        }
-    }
-
-    @Volatile private var oldProfileSettled = false
 
     private suspend fun formatAndProfile(): List<Step> {
-        if (mode.owns) return ownFormatAndProfile()
+        if (owns) return ownFormatAndProfile()
         // The household's profile for what Relayarr adds, worked out now: a failure leaves it to the first add.
         addProfile?.let { picker ->
             try {
@@ -205,7 +177,7 @@ class ArrRecipe(
                 log.info("{}: couldn't work out which profile what Relayarr adds gets yet ({})", app, said(e))
             }
         }
-        return listOfNotNull(oldProfile())
+        return emptyList()
     }
 
     /**
@@ -302,11 +274,11 @@ class ArrRecipe(
             (if (films) "movieCategory" else "tvCategory") to JsonPrimitive(category),
         )
         val secretKey = "$app:sabnzbd"
-        val ours = clients.firstOrNull { it["name"].str() == SABNZBD_NAME } ?: clients.firstOrNull { mode.owns && it["implementation"].str() == SABNZBD }
+        val ours = clients.firstOrNull { it["name"].str() == SABNZBD_NAME } ?: clients.firstOrNull { owns && it["implementation"].str() == SABNZBD }
         if (ours == null) {
-            // Adopting, the household's own download client stays the only one.
-            if (!mode.owns && clients.isNotEmpty()) return null
-            return Step("add SABnzbd at ${sab.host}:${sab.port} as its download client", keys = setOf(DOWNLOAD_CLIENT), repair = "Its link to SABnzbd, which downloads for it, was removed.") {
+            // The household's own download client stays the only one.
+            if (!owns && clients.isNotEmpty()) return null
+            return Step("add SABnzbd at ${sab.host}:${sab.port} as its download client", keys = setOf(DOWNLOAD_CLIENT), need = "its link to SABnzbd") {
                 val schema = client.get("/api/v3/downloadclient/schema").arr().first { it["implementation"].str() == SABNZBD }.jsonObject
                 val made = JsonObject(schema.withFields(want) + ("name" to JsonPrimitive(SABNZBD_NAME)) + ("enable" to JsonPrimitive(true)))
                 client.post("/api/v3/downloadclient", made, "forceSave" to true)
@@ -316,7 +288,7 @@ class ArrRecipe(
         val differing = fieldsDiffering(ours, want, secrets, secretKey)
         val enabled = ours["enable"].bool() == true
         if (differing.isEmpty() && enabled) return null
-        return Step("set SABnzbd's ${(differing + if (enabled) emptyList() else listOf("enable")).joinToString()}", keys = setOf(DOWNLOAD_CLIENT), repair = "Its link to SABnzbd, which downloads for it, was changed.") {
+        return Step("set SABnzbd's ${(differing + if (enabled) emptyList() else listOf("enable")).joinToString()}", keys = setOf(DOWNLOAD_CLIENT), need = "its link to SABnzbd") {
             val made = JsonObject(ours.jsonObject.withFields(want) + ("enable" to JsonPrimitive(true)))
             client.put("/api/v3/downloadclient/${ours["id"].int()}", made, "forceSave" to true)
             secrets.set("$secretKey:apiKey", want.getValue("apiKey").toString())

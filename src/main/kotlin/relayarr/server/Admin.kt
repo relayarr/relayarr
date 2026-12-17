@@ -97,7 +97,7 @@ class Admin(
     }, chosenNow = { app ->
         // As the core will have it once rebuilt: the page's choice ("" for Automatic) winning over the environment's.
         (settings.get().apps[app.key]?.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] })?.trim()?.ifEmpty { null }
-    })
+    }, allowed = { app -> app.key in settings.get().allowed })
 
     /** When the home page last read the apps again ([recheck]): at most once every [RECHECK_GAP]. */
     private val rechecked = java.util.concurrent.atomic.AtomicReference(java.time.Instant.EPOCH)
@@ -420,6 +420,13 @@ class Admin(
                 }
             }
         }
+        post("/settings/allow/{app}") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/")
+                settings.update { it.copy(allowed = it.allowed + app.key) }
+                call.respondRedirect(if (firstRun()) "/quick#${app.key}-settings" else "/#quick")
+            }
+        }
         post("/settings/releases") {
             signedInOr {
                 val on = call.receiveParameters()["releaseCheck"] != null
@@ -734,8 +741,12 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
         }
         // An app that works but refused what Relayarr set it up with, or lost something it needs: that's its state, with the fix.
         if (base.kind != "ok") return base
-        runtime().setup.repairsOf(app.title).takeIf { it.isNotEmpty() }?.let { repairs ->
-            return base.copy(kind = "warn", word = "Needs repair", problem = Problem("${app.title}: ${repairs.joinToString(" ")}", repairButton(app)))
+        runtime().setup.repairsOf(app.title).takeIf { it.isNotEmpty() }?.let { needs ->
+            // What it lacks, in a few words, and the one button that puts just that in place.
+            val ours = runtime().setup.installed(app.title)
+            val words = if (needs.size == 1) needs.single() else needs.dropLast(1).joinToString(", ") + " and " + needs.last()
+            return base.copy(kind = "warn", word = if (ours) "Needs repair" else "Needs setup",
+                problem = Problem("${app.title} ${if (ours) "lost" else "needs"} $words.", repairButton(app)))
         }
         // Not answering yet, and tried again (just started, say): being set up, not trouble.
         if (runtime().setup.let { it.waitingFor(app.title) && it.refusalsOf(app.title).isEmpty() }) return base.copy(kind = "busy", word = "Setting up")
@@ -775,7 +786,8 @@ ${appDetails(app)}
         return """<details class="full"><summary>What ${app.title} says</summary><ul>${lines.joinToString("") { "<li>${esc(it)}</li>" }}</ul></details>"""
     }
 
-    private fun repairButton(app: OwnApp) = """<form method="post" action="/apps/${app.key}/repair"><button class="primary">Repair</button></form>"""
+    private fun repairButton(app: OwnApp) =
+        """<form method="post" action="/apps/${app.key}/repair"><button class="primary">${if (runtime().setup.installed(app.title)) "Repair" else "Add"}</button></form>"""
 
     private fun link(words: String, href: String) = """<a class="button" href="${esc(href)}">${esc(words)}</a>"""
 
@@ -1062,8 +1074,10 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "apps" -> Ui.notice("ok", "Saved. Relayarr sets up your apps now.")
             "setup" -> Ui.notice("ok", "Saved. Relayarr sets up its apps with these now.")
             "retried" -> Ui.notice("ok", "Setting the apps up again. This page shows how it went in a moment.")
-            "repaired" -> Ui.notice("ok", "Repaired ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
-            "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't repaired yet. If it's starting, try again in a moment; what it said is on its row.")
+            "repaired" -> OwnApp.entries.firstOrNull { it.key == q["app"] }?.title.let { title ->
+                Ui.notice("ok", if (title != null && !runtime().setup.installed(title)) "Added to $title." else "Repaired ${title ?: "the app"}.")
+            }
+            "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't done yet. If it's starting, try again in a moment; what it said is on its row.")
             "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and films from here.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
             "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")

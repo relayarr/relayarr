@@ -322,7 +322,7 @@ internal class AppProxy(
                 parameters {
                     append("username", username)
                     append("password", password)
-                    if (sab) append("remember_me", "1") else append("rememberMe", "on")
+                    if (sab) append("remember_me", "1") else append("rememberMe", "true") // a boolean in Radarr 7, which turns down "on"
                 },
             )
             val status = response.status.value

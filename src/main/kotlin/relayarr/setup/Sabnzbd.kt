@@ -76,9 +76,9 @@ class SabnzbdIni(text: String) {
 /**
  * One setting of SABnzbd's that Relayarr writes in `sabnzbd.ini`: [name] in [section] (or its subsection [sub]), its
  * [value], and its [key] in the record ([SetUpRecord]). One Relayarr needs to work has [said]: what it is, for a
- * sentence about a repair ("its API key"), and whether that's [plural].
+ * banner about a repair ("its API key").
  */
-data class IniSetting(val section: String, val sub: String?, val name: String, val value: String, val said: String? = null, val plural: Boolean = false) {
+data class IniSetting(val section: String, val sub: String?, val name: String, val value: String, val said: String? = null) {
     val key: String get() = "ini:" + listOfNotNull(section, sub, name).joinToString("/")
 
     /** Whether [ini] has it as Relayarr writes it, read as SABnzbd writes its own (quoted, lists spaced its way). */
@@ -120,9 +120,9 @@ data class SabnzbdFile(
     val settings: List<IniSetting> get() = buildList {
         add(IniSetting("misc", null, "api_key", apiKey, "its API key"))
         add(IniSetting("misc", null, "nzb_key", nzbKey, "its NZB key"))
-        add(IniSetting("misc", null, "host_whitelist", hosts.joinToString(", ", postfix = ","), "the names it answers to", plural = true))
-        add(IniSetting("misc", null, "download_dir", incomplete, "its download folders", plural = true))
-        add(IniSetting("misc", null, "complete_dir", complete, "its download folders", plural = true))
+        add(IniSetting("misc", null, "host_whitelist", hosts.joinToString(", ", postfix = ","), "the names it answers to"))
+        add(IniSetting("misc", null, "download_dir", incomplete, "its download folders"))
+        add(IniSetting("misc", null, "complete_dir", complete, "its download folders"))
         add(IniSetting("misc", null, "username", username, "its sign-in"))
         add(IniSetting("misc", null, "password", password, "its sign-in"))
         // Protected settings, which its API refuses to set: from outside its machine (the containers' network is
@@ -131,7 +131,7 @@ data class SabnzbdFile(
         // Relayarr moves its version forward with its own releases: it never looks for new ones itself.
         add(IniSetting("misc", null, "check_new_rel", "0"))
         // Named only: SABnzbd keeps their folders itself (each under complete_dir), and sets back any it's given.
-        for (category in CATEGORIES) add(IniSetting("categories", category, "name", category, "its tv and movies categories", plural = true))
+        for (category in CATEGORIES) add(IniSetting("categories", category, "name", category, "its tv and movies categories"))
     }
 
     /** [ini] with these set (those [only] picks), everything else as it was. */
@@ -212,11 +212,10 @@ class SabnzbdRecipe(
         val off = settingsFile.file.settings.filter { it.said != null && !it.matches(ini) }
         if (off.isEmpty()) return null
         val said = off.distinctBy { it.said }
-        val words = said.joinToString(" and ") { it.said!! }.replaceFirstChar(Char::uppercase)
-        val were = if (said.size > 1 || said.single().plural) "were" else "was"
+        val words = said.joinToString(" and ") { it.said!! }
         // With a key that isn't the one Relayarr has, its API answers nothing else.
         val blocking = off.any { it.name == "api_key" }
-        return Step("put back ${off.joinToString { it.name }} in its settings file", keys = off.map { it.key }.toSet(), repair = "$words $were changed.", blocking = blocking) {
+        return Step("put back ${off.joinToString { it.name }} in its settings file", keys = off.map { it.key }.toSet(), need = words, blocking = blocking) {
             settingsFile.restart()
         }
     }
@@ -232,8 +231,7 @@ class SabnzbdRecipe(
             // SABnzbd answers the password masked: set again when it isn't the one Relayarr last set.
             secrets.isSet(SECRET, usenet.password.orEmpty())
         if (same) return null
-        val repair = if (ours == null) "Your Usenet provider ${usenet.host} was removed from it." else "Your Usenet provider ${usenet.host} was changed in it."
-        return Step(if (ours == null) "add the Usenet provider ${usenet.host}" else "set the Usenet provider ${usenet.host}", keys = setOf(usenetKey(usenet)), repair = repair) {
+        return Step(if (ours == null) "add the Usenet provider ${usenet.host}" else "set the Usenet provider ${usenet.host}", keys = setOf(usenetKey(usenet)), need = "your Usenet provider ${usenet.host}") {
             call(
                 "mode" to "set_config", "section" to "servers", "keyword" to usenet.host,
                 "name" to usenet.host, "displayname" to usenet.host, "host" to usenet.host, "port" to usenet.port,

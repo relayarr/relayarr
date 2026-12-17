@@ -34,7 +34,7 @@ class ArrSignIn(
             host["username"].str() == username && secrets.isSet(secret, password)
         if (set) return emptyList()
         return listOf(
-            Step("require signing in, as $username with the password Relayarr made", keys = setOf(KEY), repair = "Its sign-in was changed, so Relayarr can't open it for you.", blocking = true) {
+            Step("require signing in, as $username with the password Relayarr made", keys = setOf(KEY), need = "its sign-in", blocking = true) {
                 client.put(
                     "/api/$api/config/host",
                     JsonObject(

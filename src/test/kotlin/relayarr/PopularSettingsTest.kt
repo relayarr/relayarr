@@ -49,7 +49,6 @@ import relayarr.server.connector
 import relayarr.settings.Account
 import relayarr.settings.AppChoice
 import relayarr.settings.SettingsStore
-import relayarr.setup.SetupMode
 import java.nio.file.Files
 import java.time.LocalTime
 import kotlin.test.Test
@@ -58,7 +57,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The apps' popular settings on Relayarr's page: read live, each changed only by its own Apply, planned in plan mode. */
+/** The apps' popular settings on Relayarr's page: read live, each changed only by its own Apply, the household's once allowed. */
 class PopularSettingsTest {
     /** Sonarr's or Radarr's API as far as these settings use it: profiles and custom formats, kept as it changes them. */
     class FakeArr(formats: List<JsonObject> = emptyList()) {
@@ -191,7 +190,7 @@ class PopularSettingsTest {
         val fake = FakeArr()
         val settings = arrSettings(fake)
         assertFalse(settings.read(ArrSettings.Format.LANGUAGE).on)
-        val done = apply("Sonarr", "language", plan = false) { settings.changes(ArrSettings.Format.LANGUAGE, true) }
+        val done = apply("Sonarr", "language") { settings.changes(ArrSettings.Format.LANGUAGE, true) }
         assertNull(done.refused)
         assertEquals(listOf("POST /api/v3/customformat", "PUT /api/v3/qualityprofile/4"), fake.changes)
         val made = fake.formats.single()
@@ -207,7 +206,7 @@ class PopularSettingsTest {
         // Again: nothing to change.
         assertTrue(settings.changes(ArrSettings.Format.LANGUAGE, true).isEmpty())
         // Off: its score back to 0, the format kept.
-        apply("Sonarr", "language", plan = false) { settings.changes(ArrSettings.Format.LANGUAGE, false) }
+        apply("Sonarr", "language") { settings.changes(ArrSettings.Format.LANGUAGE, false) }
         assertEquals(0, fake.score(4, "Not original language"))
         assertEquals(1, fake.formats.size)
     }
@@ -221,8 +220,8 @@ class PopularSettingsTest {
             format(10, "English", "LanguageSpecification", false, JsonPrimitive(1)),
         ))
         val settings = arrSettings(fake)
-        apply("Sonarr", "language", plan = false) { settings.changes(ArrSettings.Format.LANGUAGE, true) }
-        apply("Sonarr", "x265", plan = false) { settings.changes(ArrSettings.Format.X265, true) }
+        apply("Sonarr", "language") { settings.changes(ArrSettings.Format.LANGUAGE, true) }
+        apply("Sonarr", "x265") { settings.changes(ArrSettings.Format.X265, true) }
         assertTrue(fake.changes.none { it.startsWith("POST") }, "no format added: ${fake.changes}")
         assertEquals(-10000, fake.score(4, "Foreign dubs"))
         assertEquals(ArrSettings.X265_SCORE, fake.score(4, "HEVC please"))
@@ -233,29 +232,15 @@ class PopularSettingsTest {
     fun `x265 adds its format beside one of another meaning that has the name, and a refusal is said in the app's words`() = runBlocking {
         val fake = FakeArr(listOf(format(3, "x265", "ReleaseTitleSpecification", true, JsonPrimitive("x265"))))
         val settings = arrSettings(fake)
-        apply("Sonarr", "x265", plan = false) { settings.changes(ArrSettings.Format.X265, true) }
+        apply("Sonarr", "x265") { settings.changes(ArrSettings.Format.X265, true) }
         assertEquals("x265 (Relayarr)", fake.formats.last()["name"].str())
         assertEquals(ArrSettings.X265_SCORE, fake.score(4, "x265 (Relayarr)"))
         assertTrue(settings.read(ArrSettings.Format.X265).on)
 
         val refusing = FakeArr().apply { refuse = "Must be unique" }
-        val refused = apply("Sonarr", "x265", plan = false) { arrSettings(refusing).changes(ArrSettings.Format.X265, true) }
+        val refused = apply("Sonarr", "x265") { arrSettings(refusing).changes(ArrSettings.Format.X265, true) }
         assertEquals("Must be unique", refused.refused)
         assertEquals("Sonarr refused: Must be unique", refused.said())
-    }
-
-    @Test
-    fun `planning says what Apply would change and changes nothing`() = runBlocking {
-        val fake = FakeArr()
-        val planned = apply("Sonarr", "language", plan = true) { arrSettings(fake).changes(ArrSettings.Format.LANGUAGE, true) }
-        assertTrue(planned.planned)
-        assertEquals(listOf("add the custom format \"Not original language\"", "score \"Not original language\" -10000 in the profile \"HD-1080p\""), planned.changes)
-        assertTrue(fake.changes.isEmpty())
-        assertTrue(planned.said().startsWith("Plan only, so nothing was changed."))
-        val sab = FakeSab()
-        val sabPlan = apply("SABnzbd", "speed", plan = true) { SabSettings(ApiClient(sab.client(), "SABnzbd", "http://sab:8080", ""), "sab-key").speedChanges(5.0, null, null) }
-        assertEquals(listOf("limit downloads to 5 MB/s at all hours"), sabPlan.changes)
-        assertTrue("set_config" !in sab.calls && "config" !in sab.calls && sab.schedulerRestarts == 0)
     }
 
     private fun sabSettings(fake: FakeSab, hour: Int = 12) = SabSettings(ApiClient(fake.client(), "SABnzbd", "http://sab:8080", ""), "sab-key") { LocalTime.of(hour, 0) }
@@ -266,7 +251,7 @@ class PopularSettingsTest {
         val sab = sabSettings(fake, hour = 12)
         val before = sab.read()
         assertEquals(listOf("1 0 9 12345 speedlimit 50%"), before.speed.custom, "a schedule of its own shape is shown as it is")
-        val done = apply("SABnzbd", "speed", plan = false) { sab.speedChanges(5.0, 23, 7) }
+        val done = apply("SABnzbd", "speed") { sab.speedChanges(5.0, 23, 7) }
         assertNull(done.refused)
         assertEquals(listOf("1 30 2 1234567 pause", "1 0 23 1234567 speedlimit 0", "1 0 7 1234567 speedlimit 5M"), fake.lines)
         assertEquals(1, fake.schedulerRestarts, "SABnzbd loads the new schedule now")
@@ -277,18 +262,18 @@ class PopularSettingsTest {
         assertEquals(7, after.fullUntil)
         assertTrue(after.custom.isEmpty())
         // At night it's at full speed at once.
-        apply("SABnzbd", "speed", plan = false) { sabSettings(fake, hour = 2).speedChanges(2.5, 23, 7) }
+        apply("SABnzbd", "speed") { sabSettings(fake, hour = 2).speedChanges(2.5, 23, 7) }
         assertEquals("0", fake.speedlimit)
         // No window: one line, all day. No limit: no speed lines at all.
-        apply("SABnzbd", "speed", plan = false) { sab.speedChanges(8.0, null, null) }
+        apply("SABnzbd", "speed") { sab.speedChanges(8.0, null, null) }
         assertEquals(listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 8M"), fake.lines)
         // One line alone stays one line, never its words.
         fake.lines = emptyList()
-        apply("SABnzbd", "speed", plan = false) { sab.speedChanges(8.0, null, null) }
+        apply("SABnzbd", "speed") { sab.speedChanges(8.0, null, null) }
         assertEquals(listOf("1 0 0 1234567 speedlimit 8M"), fake.lines)
         fake.lines = listOf("1 30 2 1234567 pause", "1 0 0 1234567 speedlimit 8M")
         assertEquals(8.0, sab.read().speed.limit)
-        apply("SABnzbd", "speed", plan = false) { sab.speedChanges(null, null, null) }
+        apply("SABnzbd", "speed") { sab.speedChanges(null, null, null) }
         assertEquals(listOf("1 30 2 1234567 pause"), fake.lines)
         assertEquals("0", fake.speedlimit)
         assertNull(sab.read().speed.limit)
@@ -299,22 +284,22 @@ class PopularSettingsTest {
         val fake = FakeSab()
         val sab = sabSettings(fake)
         assertFalse(sab.read().removeFailed)
-        apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(true) }
+        apply("SABnzbd", "removefailed") { sab.removeFailedChanges(true) }
         assertEquals(listOf("1 0 4 1234567 remove_failed"), fake.lines)
         assertTrue(sab.read().removeFailed)
         assertTrue(sab.removeFailedChanges(true).isEmpty())
-        apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(false) }
+        apply("SABnzbd", "removefailed") { sab.removeFailedChanges(false) }
         assertTrue(fake.lines.isEmpty())
         // Its scheduling page refusing to load it: saved, and said so.
         fake.pageRefused = true
-        val unloaded = apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(true) }
+        val unloaded = apply("SABnzbd", "removefailed") { sab.removeFailedChanges(true) }
         assertEquals(listOf("1 0 4 1234567 remove_failed"), fake.lines)
         assertTrue(unloaded.refused!!.startsWith("it saved the new schedule but didn't load it"), unloaded.refused)
         assertTrue("takes effect once SABnzbd restarts" in unloaded.refused!!)
         fake.pageRefused = false
         fake.lines = emptyList()
         fake.locked = true
-        val refused = apply("SABnzbd", "removefailed", plan = false) { sab.removeFailedChanges(true) }
+        val refused = apply("SABnzbd", "removefailed") { sab.removeFailedChanges(true) }
         assertEquals("Configuration locked", refused.refused)
     }
 
@@ -327,10 +312,11 @@ class PopularSettingsTest {
             client.submitForm(path, parameters { fields.forEach { (k, v) -> append(k, v) } }) { header("Cookie", "${Admin.COOKIE}=$cookie") }
     }
 
-    private fun withPage(mode: SetupMode, arr: FakeArr, sab: FakeSab, run: Set<relayarr.apps.OwnApp> = emptySet(), down: Boolean = false, block: suspend Page.() -> Unit) = testApplication {
+    private fun withPage(allowed: Boolean, arr: FakeArr, sab: FakeSab, run: Set<relayarr.apps.OwnApp> = emptySet(), down: Boolean = false, block: suspend Page.() -> Unit) = testApplication {
         val dir = Files.createTempDirectory("relayarr-popular")
         val settings = SettingsStore(dir)
-        settings.update { it.copy(account = Account.of("me", "a long password"), apps = mapOf("sonarr" to AppChoice(AppChoice.MINE, "http://sonarr:8989", "k"))) }
+        settings.update { it.copy(account = Account.of("me", "a long password"), apps = mapOf("sonarr" to AppChoice(AppChoice.MINE, "http://sonarr:8989", "k")),
+            allowed = if (allowed) setOf("sonarr", "sabnzbd") else emptySet()) }
         val sources = listOf(FakeSource())
         val connector = Connector(Pairings(StateStore(dir), sources), sources, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
@@ -338,25 +324,32 @@ class PopularSettingsTest {
             if (down && request.url.host != "sab") throw java.net.ConnectException("Connection refused")
             if (request.url.host == "sab") with(sab) { handle(request) } else with(arr) { handle(request) }
         })
-        val own = OwnApps(run, dir, apps, Supervisor(scope), "python3", scope = scope).also { o -> run.forEach(o::started) }
+        val supervisor = Supervisor(scope)
+        val own = OwnApps(run, dir, apps, supervisor, "python3", scope = scope).also { o -> run.forEach(o::started) }
+        // An app Relayarr runs that answers is running: a stand-in process under its name, so its box shows.
+        if (!down) {
+            val waits = if (System.getProperty("os.name").startsWith("Windows")) listOf("ping", "-n", "60", "127.0.0.1") else listOf("sleep", "60")
+            run.forEach { app -> supervisor.start(app.key) { relayarr.apps.Launch(waits, dir, emptyMap(), dir.resolve("${app.key}.log")) } }
+            kotlinx.coroutines.withTimeout(10_000) { while (run.any { supervisor.state(it.key) !is relayarr.apps.Supervisor.State.Running }) kotlinx.coroutines.delay(10) }
+        }
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
-        val env = mapOf("RELAYARR_DATA" to dir.toString(), "RELAYARR_SETUP" to mode.name, "SONARR_URL" to "http://sonarr:8989", "SONARR_API_KEY" to "k",
+        val env = mapOf("RELAYARR_DATA" to dir.toString(), "SONARR_URL" to "http://sonarr:8989", "SONARR_API_KEY" to "k",
             "SABNZBD_URL" to "http://sab:8080", "SABNZBD_API_KEY" to "sab-key")
-        val core = Core(Config(env), ApiClient(apps, "Sonarr", "http://sonarr:8989", "k"), null, sources, relayarr.setup.Setup(emptyList(), mode),
+        val core = Core(Config(env), ApiClient(apps, "Sonarr", "http://sonarr:8989", "k"), null, sources, relayarr.setup.Setup(emptyList()),
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, apps, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "TEST-CODE-2345"))
         application { connector(connector, page = false) { with(admin) { routes() } } }
         val page = Page(createClient { followRedirects = false }, settings)
         page.cookie = settings.newSession()
-        page.block()
+        try { page.block() } finally { run.forEach { supervisor.stop(it.key) } }
     }
 
     private fun String.setting(key: String) = substringAfter("data-setting=\"$key\"", "").substringBefore("</form>")
 
     @Test
     fun `Quick settings show each app's settings as they are now, and each applies at once and says how it went`() =
-        withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
+        withPage(true, FakeArr(), FakeSab()) {
             val page = get("/").bodyAsText()
             assertTrue("Popular settings Relayarr changes in your apps for you." in page)
             assertTrue("Shows <span>· your Sonarr</span>" in page, page.substringAfter("id=\"quick\"").take(1500))
@@ -385,27 +378,36 @@ class PopularSettingsTest {
         }
 
     @Test
-    fun `in plan mode Apply says what it would change of the household's apps, and changes nothing`() {
+    fun `the household's own app is locked until they allow Relayarr to change it, once`() {
         val arr = FakeArr()
         val sab = FakeSab()
-        withPage(SetupMode.PLAN, arr, sab) {
+        withPage(false, arr, sab) {
             val page = get("/").bodyAsText()
-            assertTrue("Relayarr only plans changes to your Sonarr (<code>RELAYARR_SETUP=plan</code>)" in page)
-            assertTrue("disabled" in page.setting("sonarr.language"))
-            val planned = post("/settings/app/sonarr/language", "choice" to "on").bodyAsText()
-            assertTrue("Plan only, so nothing was changed. Applying would add the custom format &quot;Not original language&quot;" in planned, planned.substringAfter("sonarr-settings").take(800))
-            post("/settings/app/sabnzbd/speed", "limit" to "4")
+            assertTrue("Changes here overwrite your Sonarr&#39;s settings." in page || "Changes here overwrite your Sonarr's settings." in page, page.substringAfter("sonarr-settings").take(800))
+            assertTrue("action=\"/settings/allow/sonarr\"" in page && "action=\"/settings/allow/sabnzbd\"" in page)
+            assertTrue("disabled" in page.setting("sonarr.language") && "disabled" in page.setting("sabnzbd.removefailed"))
+            assertTrue("disabled" !in page.setting("sonarr.profile"), "which profile Relayarr's titles get is never locked")
+            val kept = post("/settings/app/sonarr/language", "on" to "on").bodyAsText()
+            assertTrue("Nothing was changed: allow changes to your Sonarr first." in kept, kept.substringAfter("sonarr-settings").take(800))
             post("/settings/app/sabnzbd/removefailed", "on" to "on")
             assertTrue(arr.changes.isEmpty(), "${arr.changes}")
             assertTrue(sab.calls.none { it in setOf("set_config", "config") } && sab.schedulerRestarts == 0, "${sab.calls}")
+
+            assertEquals(HttpStatusCode.Found, post("/settings/allow/sonarr").status)
+            assertEquals(setOf("sonarr"), settings.get().allowed)
+            val after = get("/").bodyAsText()
+            assertTrue("action=\"/settings/allow/sonarr\"" !in after && "disabled" !in after.setting("sonarr.language"))
+            assertTrue("disabled" in after.setting("sabnzbd.removefailed"), "each app allowed on its own")
+            post("/settings/app/sonarr/language", "on" to "on")
+            assertTrue(arr.changes.isNotEmpty(), "allowed, a switch changes their Sonarr")
         }
     }
 
     @Test
-    fun `the profile for new titles is chosen with its own Apply, kept as the page's choice`() = withPage(SetupMode.PLAN, FakeArr(), FakeSab()) {
+    fun `the profile for new titles is chosen with its own Apply, kept as the page's choice`() = withPage(false, FakeArr(), FakeSab()) {
         assertNull(settings.get().apps["sonarr"]?.profile)
         post("/settings/app/sonarr/profile", "profile" to "Any")
-        assertEquals("Any", settings.get().apps["sonarr"]?.profile, "Relayarr's own setting: applied in plan mode too")
+        assertEquals("Any", settings.get().apps["sonarr"]?.profile, "Relayarr's own setting: applied while their Sonarr is locked too")
         assertEquals("http://sonarr:8989", settings.get().apps["sonarr"]?.url, "the rest of the choice as it was")
         post("/settings/app/sonarr/profile", "profile" to "")
         assertEquals("", settings.get().apps["sonarr"]?.profile, "Automatic")
@@ -415,7 +417,7 @@ class PopularSettingsTest {
     fun `a rule the household made itself is named in its own app, and left as it is by a switch sent anyway`() {
         val arr = FakeArr(listOf(format(3, "No HEVC here", "ReleaseTitleSpecification", false, JsonPrimitive("\\b(x265|HEVC)\\b"))))
         arr.profiles[4] = JsonObject(arr.profiles.getValue(4) + ("formatItems" to buildJsonArray { add(buildJsonObject { put("format", 3); put("name", "No HEVC here"); put("score", -10000) }) }))
-        withPage(SetupMode.ADOPT, arr, FakeSab()) {
+        withPage(true, arr, FakeSab()) {
             val page = get("/").bodyAsText()
             assertEquals("", page.setting("sonarr.x265"), "no switch for it")
             assertTrue("Your Sonarr has its own rule for this." in page.substringAfter("Prefer smaller files"), page.substringAfter("id=\"quick\"").take(2500))
@@ -435,7 +437,7 @@ class PopularSettingsTest {
     @Test
     fun `a speed schedule of the household's own is named in SABnzbd, and kept by a limit sent anyway`() {
         val sab = FakeSab(listOf("1 30 2 1234567 pause", "1 0 9 12345 speedlimit 50%", "0 0 18 67 speedlimit 2M"))
-        withPage(SetupMode.ADOPT, FakeArr(), sab) {
+        withPage(true, FakeArr(), sab) {
             val page = get("/").bodyAsText()
             assertEquals("", page.setting("sabnzbd.speed"), "no speed controls")
             assertTrue("Your SABnzbd has its own speed schedule." in page)
@@ -462,8 +464,8 @@ class PopularSettingsTest {
     }
 
     @Test
-    fun `with RELAYARR_SETUP=own Sonarr's quality is one of Relayarr's two in plain words, or one the household made there`() =
-        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K); addProfile(9, "Kids") }, FakeSab()) {
+    fun `in the Sonarr Relayarr installed, its quality is one of Relayarr's two in plain words, or one the household made there`() =
+        withPage(false, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K); addProfile(9, "Kids") }, FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR)) {
             val row = get("/").bodyAsText().setting("sonarr.profile")
             assertTrue("aria-label=\"Quality for new shows\"" in row, row)
             assertTrue(""">1080p</option>""" in row && """>4K when there is one</option>""" in row, row)
@@ -475,7 +477,7 @@ class PopularSettingsTest {
     @Test
     fun `in an app Relayarr owns a switch is scored in both its profiles, so choosing the other keeps it`() {
         val arr = FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }
-        withPage(SetupMode.OWN, arr, FakeSab()) {
+        withPage(false, arr, FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR)) {
             assertTrue(post("/settings/app/sonarr/language", "on" to "on").status.value < 400)
             assertEquals(-10000, arr.score(7, "Not original language"))
             assertEquals(-10000, arr.score(8, "Not original language"), "Relayarr's other profile follows")
@@ -489,26 +491,26 @@ class PopularSettingsTest {
 
     @Test
     fun `a profile is chosen for Relayarr's own Sonarr too, and kept for what it adds`() =
-        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab()) {
+        withPage(false, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR)) {
             val r = post("/settings/app/sonarr/profile", "profile" to relayarr.setup.ArrRecipe.PROFILE_4K)
             assertTrue(r.status.value < 400, "${r.status}")
             assertEquals(relayarr.setup.ArrRecipe.PROFILE_4K, settings.get().apps.getValue("sonarr").profile)
         }
 
     @Test
-    fun `the page after choosing a profile shows the new one at once`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
+    fun `the page after choosing a profile shows the new one at once`() = withPage(true, FakeArr(), FakeSab()) {
         val after = post("/settings/app/sonarr/profile", "profile" to "Any").bodyAsText()
         assertTrue("""<option value="Any" selected>Any</option>""" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))
     }
 
     @Test
     fun `an app Relayarr is still starting has no settings yet, and the household's that doesn't answer is said so`() {
-        withPage(SetupMode.OWN, FakeArr(), FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR), down = true) {
+        withPage(false, FakeArr(), FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR), down = true) {
             val page = get("/").bodyAsText()
             assertTrue("data-setting=\"sonarr." !in page && "couldn&#39;t read Sonarr" !in page, "its box comes once it runs")
             assertTrue("data-setting=\"sabnzbd.speed\"" in page, "the others' are there meanwhile")
         }
-        withPage(SetupMode.ADOPT, FakeArr(), FakeSab(), down = true) {
+        withPage(true, FakeArr(), FakeSab(), down = true) {
             val page = get("/").bodyAsText()
             assertTrue("class=\"tested error\">Relayarr couldn" in page && "settings: it didn" in page, "the household's Sonarr is said not to answer")
         }
@@ -517,7 +519,7 @@ class PopularSettingsTest {
     @Test
     fun `an app's refusal shows its reason beside the setting`() {
         val arr = FakeArr().apply { refuse = "Profile is in use" }
-        withPage(SetupMode.ADOPT, arr, FakeSab()) {
+        withPage(true, arr, FakeSab()) {
             val r = post("/settings/app/sonarr/x265", "choice" to "on")
             assertEquals(HttpStatusCode.UnprocessableEntity, r.status)
             assertTrue("Sonarr refused: Profile is in use" in r.bodyAsText())

@@ -63,7 +63,7 @@ class AdminTest {
         env: Map<String, String> = emptyMap(),
         platform: Admin.Platform = Admin.Platform.CONTAINER,
         apps: HttpClient = HttpClient(MockEngine { respondError(HttpStatusCode.NotFound) }),
-        setup: relayarr.setup.Setup = relayarr.setup.Setup(emptyList(), relayarr.setup.SetupMode.PLAN),
+        setup: relayarr.setup.Setup = relayarr.setup.Setup(emptyList()),
         retry: () -> Unit = {},
         release: ReleaseCheck.Release? = null,
         certificateCheck: String? = null,
@@ -496,7 +496,7 @@ class AdminTest {
                 throw relayarr.arr.ApiException("Prowlarr", 400, "Indexer returned result for RSS URL, Credentials appears to be invalid. Response: Invalid API Key")
             })
         }
-        val setup = relayarr.setup.Setup(listOf(refusing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        val setup = relayarr.setup.Setup(listOf(refusing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         kotlinx.coroutines.runBlocking { setup.run() }
         withPage(
             setup = setup,
@@ -520,6 +520,39 @@ class AdminTest {
     }
 
     @Test
+    fun `the household's app lacking what Relayarr needs says so in a few words, and Add puts in only that`() {
+        val added = mutableListOf<String>()
+        val theirs = object : relayarr.setup.Recipe {
+            override val app = "Radarr"
+            override suspend fun steps() = listOfNotNull(
+                relayarr.setup.Step("add the webhook", need = "its link to Relayarr") { added += "webhook" }.takeIf { "webhook" !in added },
+                relayarr.setup.Step("add SABnzbd as its download client", need = "its link to SABnzbd") { added += "sab" }.takeIf { "sab" !in added },
+                relayarr.setup.Step("use hardlinks") { added += "hardlinks" },
+            )
+        }
+        val setup = relayarr.setup.Setup(listOf(theirs), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        kotlinx.coroutines.runBlocking { setup.run() }
+        assertTrue(added.isEmpty(), "never changed by itself")
+        withPage(
+            setup = setup,
+            apps = HttpClient(MockEngine { respond("""{"version":"5.14.0.9383"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }),
+        ) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k", "sonarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own")
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("Radarr needs its link to Relayarr and its link to SABnzbd." in banner, banner)
+            assertTrue("action=\"/apps/radarr/repair\"><button class=\"primary\">Add</button>" in banner, banner)
+            assertTrue("Needs setup" in row(page, "radarr"))
+            val done = post("/apps/radarr/repair")
+            assertEquals("/?saved=repaired&app=radarr", done.headers["Location"])
+            assertEquals(listOf("webhook", "sab"), added, "only what's needed")
+            assertTrue("Added to Radarr." in get("/?saved=repaired&app=radarr").bodyAsText())
+        }
+    }
+
+    @Test
     fun `the household's SABnzbd without Radarr's category says which to add there`() {
         val refusing = object : relayarr.setup.Recipe, relayarr.setup.Owned {
             override val app = "Radarr"
@@ -527,7 +560,7 @@ class AdminTest {
                 throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
             })
         }
-        val setup = relayarr.setup.Setup(listOf(refusing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        val setup = relayarr.setup.Setup(listOf(refusing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         kotlinx.coroutines.runBlocking { setup.run() }
         withPage(
             setup = setup,
@@ -550,7 +583,7 @@ class AdminTest {
             override val app = "Prowlarr"
             override suspend fun steps(): List<relayarr.setup.Step> = throw java.io.IOException("not answering")
         }
-        val setup = relayarr.setup.Setup(listOf(failing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        val setup = relayarr.setup.Setup(listOf(failing), retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
         kotlinx.coroutines.runBlocking { setup.run() }
         withPage(
             setup = setup,

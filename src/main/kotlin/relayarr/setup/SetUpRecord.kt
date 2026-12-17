@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * What Relayarr has set up in each app whose setup it owns ([SetupMode.owns]): each thing by its stable key (a
+ * What Relayarr has set up in each app it installed ([Owned]): each thing by its stable key (a
  * [Step.keys] and [Recipe.managed] name), with a fingerprint of the values it was set up with ([Secrets.fingerprint], so
  * the file holds no secret), in `setup.json` in [folder] (in memory alone without one).
  *
