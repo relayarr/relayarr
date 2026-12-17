@@ -184,7 +184,7 @@ class PopularSettingsTest {
         }
     }
 
-    private fun arrSettings(fake: FakeArr) = ArrSettings(ApiClient(fake.client(), "Sonarr", "http://sonarr:8989", "k")) { 4 }
+    private fun arrSettings(fake: FakeArr) = ArrSettings(ApiClient(fake.client(), "Sonarr", "http://sonarr:8989", "k"), profileId = { 4 })
 
     @Test
     fun `only the original language adds its format where there's none, scores it -10000, and turns off to 0`() = runBlocking {
@@ -327,7 +327,7 @@ class PopularSettingsTest {
             client.submitForm(path, parameters { fields.forEach { (k, v) -> append(k, v) } }) { header("Cookie", "${Admin.COOKIE}=$cookie") }
     }
 
-    private fun withPage(mode: SetupMode, arr: FakeArr, sab: FakeSab, block: suspend Page.() -> Unit) = testApplication {
+    private fun withPage(mode: SetupMode, arr: FakeArr, sab: FakeSab, run: Set<relayarr.apps.OwnApp> = emptySet(), down: Boolean = false, block: suspend Page.() -> Unit) = testApplication {
         val dir = Files.createTempDirectory("relayarr-popular")
         val settings = SettingsStore(dir)
         settings.update { it.copy(account = Account.of("me", "a long password"), apps = mapOf("sonarr" to AppChoice(AppChoice.MINE, "http://sonarr:8989", "k"))) }
@@ -335,9 +335,10 @@ class PopularSettingsTest {
         val connector = Connector(Pairings(StateStore(dir), sources), sources, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
         val apps = HttpClient(MockEngine { request ->
+            if (down && request.url.host != "sab") throw java.net.ConnectException("Connection refused")
             if (request.url.host == "sab") with(sab) { handle(request) } else with(arr) { handle(request) }
         })
-        val own = OwnApps(emptySet(), dir, apps, Supervisor(scope), "python3", scope = scope)
+        val own = OwnApps(run, dir, apps, Supervisor(scope), "python3", scope = scope).also { o -> run.forEach(o::started) }
         val log = relayarr.events.EventLog(dir.resolve("events"))
         val events = relayarr.events.Events(log, relayarr.events.Delivery(log, scope), { emptyList() }, relayarr.source.PathMap(), relayarr.events.Seen(dir))
         val env = mapOf("RELAYARR_DATA" to dir.toString(), "RELAYARR_SETUP" to mode.name, "SONARR_URL" to "http://sonarr:8989", "SONARR_API_KEY" to "k",
@@ -462,13 +463,29 @@ class PopularSettingsTest {
 
     @Test
     fun `with RELAYARR_SETUP=own Sonarr's quality is one of Relayarr's two in plain words, or one the household made there`() =
-        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }, FakeSab()) {
+        withPage(SetupMode.OWN, FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K); addProfile(9, "Kids") }, FakeSab()) {
             val row = get("/").bodyAsText().setting("sonarr.profile")
             assertTrue("aria-label=\"Quality for new shows\"" in row, row)
             assertTrue(""">1080p</option>""" in row && """>4K when there is one</option>""" in row, row)
-            assertTrue("""<option value="HD-1080p">HD-1080p</option>""" in row, "the household's own, by name")
+            assertTrue("""<option value="Kids">Kids</option>""" in row, "the household's own, by name")
             assertTrue("Relayarr HD-1080p</option>" !in row, "Relayarr's own never by its name")
+            assertTrue(""">HD-1080p</option>""" !in row && """>Any</option>""" !in row, "never the ones Sonarr came with: $row")
         }
+
+    @Test
+    fun `in an app Relayarr owns a switch is scored in both its profiles, so choosing the other keeps it`() {
+        val arr = FakeArr().apply { addProfile(7, relayarr.setup.ArrRecipe.PROFILE_1080); addProfile(8, relayarr.setup.ArrRecipe.PROFILE_4K) }
+        withPage(SetupMode.OWN, arr, FakeSab()) {
+            assertTrue(post("/settings/app/sonarr/language", "on" to "on").status.value < 400)
+            assertEquals(-10000, arr.score(7, "Not original language"))
+            assertEquals(-10000, arr.score(8, "Not original language"), "Relayarr's other profile follows")
+            assertEquals(0, arr.score(4, "Not original language"), "never a profile of the household's")
+            post("/settings/app/sonarr/profile", "profile" to relayarr.setup.ArrRecipe.PROFILE_4K)
+            assertTrue(post("/settings/app/sonarr/language").status.value < 400)
+            assertEquals(0, arr.score(8, "Not original language"))
+            assertEquals(0, arr.score(7, "Not original language"), "switched off from the 4K profile, off in 1080p too")
+        }
+    }
 
     @Test
     fun `a profile is chosen for Relayarr's own Sonarr too, and kept for what it adds`() =
@@ -482,6 +499,19 @@ class PopularSettingsTest {
     fun `the page after choosing a profile shows the new one at once`() = withPage(SetupMode.ADOPT, FakeArr(), FakeSab()) {
         val after = post("/settings/app/sonarr/profile", "profile" to "Any").bodyAsText()
         assertTrue("""<option value="Any" selected>Any</option>""" in after.setting("sonarr.profile"), after.setting("sonarr.profile"))
+    }
+
+    @Test
+    fun `an app Relayarr is still starting has no settings yet, and the household's that doesn't answer is said so`() {
+        withPage(SetupMode.OWN, FakeArr(), FakeSab(), run = setOf(relayarr.apps.OwnApp.SONARR), down = true) {
+            val page = get("/").bodyAsText()
+            assertTrue("data-setting=\"sonarr." !in page && "couldn&#39;t read Sonarr" !in page, "its box comes once it runs")
+            assertTrue("data-setting=\"sabnzbd.speed\"" in page, "the others' are there meanwhile")
+        }
+        withPage(SetupMode.ADOPT, FakeArr(), FakeSab(), down = true) {
+            val page = get("/").bodyAsText()
+            assertTrue("class=\"tested error\">Relayarr couldn" in page && "settings: it didn" in page, "the household's Sonarr is said not to answer")
+        }
     }
 
     @Test

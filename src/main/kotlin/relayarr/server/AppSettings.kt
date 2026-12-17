@@ -13,6 +13,7 @@ import relayarr.arr.AddProfile
 import relayarr.arr.ApiClient
 import relayarr.arr.arr
 import relayarr.arr.get
+import relayarr.arr.int
 import relayarr.arr.str
 import relayarr.popular.Applied
 import relayarr.popular.ArrSettings
@@ -74,7 +75,11 @@ internal class AppSettings(
         }
     }
 
-    private fun arr(app: OwnApp, client: ApiClient) = ArrSettings(client) { picker(app, client).id() }
+    /** [app]'s switches, scored in the profile its titles get, and in an app Relayarr owns, in Relayarr's other profile too. */
+    private fun arr(app: OwnApp, client: ApiClient) = ArrSettings(client, { picker(app, client).id() }) {
+        if (!owns(app)) emptyList()
+        else client.get("/api/v3/qualityprofile").arr().filter { p -> ArrRecipe.PROFILES.any { it.name == p["name"].str() } }.mapNotNull { it["id"].int() }
+    }
 
     /** Applies [setting] of [app] as [form] gives it (or plans it), and says how it went. */
     suspend fun apply(app: OwnApp, setting: String, form: Parameters): Applied {
@@ -129,9 +134,12 @@ internal class AppSettings(
      * named there ([open] its page), never shown as a switch. Each control applies on its own, at once.
      */
     suspend fun section(applied: Applied?, open: (OwnApp) -> String? = { null }): String = coroutineScope {
-        val finders = listOfNotNull(OwnApp.SONARR.takeIf { arrClient(it) != null }, OwnApp.RADARR.takeIf { arrClient(it) != null })
-        val sab = OwnApp.SABNZBD.takeIf { runtime().config.sabnzbd != null }
+        // An app Relayarr is still fetching or starting has no settings to read yet: its box comes once it runs.
+        val ready = { app: OwnApp -> !installing(app) }
+        val finders = listOfNotNull(OwnApp.SONARR.takeIf { arrClient(it) != null }, OwnApp.RADARR.takeIf { arrClient(it) != null }).filter(ready)
+        val sab = OwnApp.SABNZBD.takeIf { runtime().config.sabnzbd != null && ready(it) }
         if (finders.isEmpty() && sab == null) {
+            if (OwnApp.entries.any(::installing)) return@coroutineScope ""
             return@coroutineScope """<p class="quiet">Once Relayarr uses Sonarr, Radarr or SABnzbd, their most-asked-for settings are here.</p>"""
         }
         val boxes = finders.map { app -> async { withTimeoutOrNull(READ) { arrBox(app, applied, open) } ?: unread(app, "it didn't answer in time") } }
@@ -143,6 +151,16 @@ internal class AppSettings(
 <div>${downloading?.let { """<p class="group">Downloading</p>${it.await()}${more(listOf(OwnApp.SABNZBD)).firstOrNull()?.let { l -> """<p class="quiet">More options in $l.</p>""" } ?: ""}""" } ?: ""}</div>
 </div>"""
     }
+
+    /** Whether [app] is one Relayarr runs and is still fetching, unpacking or starting. */
+    private fun installing(app: OwnApp): Boolean = own.runs(app) && own.status(app).let {
+        it is OwnApps.Status.Downloading || it is OwnApps.Status.Unpacking || it == OwnApps.Status.Starting
+    }
+
+    /** [app]'s settings unread because of [e]: one Relayarr runs that doesn't answer yet is starting, not a problem. */
+    private fun unread(app: OwnApp, e: Exception): String =
+        if (own.runs(app) && e is java.io.IOException) """<p class="quiet">${app.title} is starting. Its settings show here once it answers.</p>"""
+        else unread(app, reason(e))
 
     private fun unread(app: OwnApp, why: String) = """<p class="tested error">Relayarr couldn't read ${app.title}'s settings: ${esc(why)}.</p>"""
 
@@ -166,12 +184,12 @@ internal class AppSettings(
         val picked = picker(app, client).id()
         val pickedName = profiles.firstOrNull { it["id"].toString() == picked.toString() }?.get("name").str().orEmpty()
         val titles = if (app == OwnApp.RADARR) "films" else "shows"
-        val settings = ArrSettings(client) { picked }
+        val settings = ArrSettings(client, profileId = { picked })
         val plan = plans(app)
         val ours = ArrRecipe.PROFILES.map { it.name }.toSet()
         val profileRow = if (owns(app)) {
-            // Relayarr's two, in plain words, then any the household made in that app.
-            val theirs = profiles.mapNotNull { it["name"].str() }.filter { it !in ours }
+            // Relayarr's two, in plain words, then any the household made in that app (not the ones it came with).
+            val theirs = profiles.mapNotNull { it["name"].str() }.filter { it !in ours && it !in ArrRecipe.STOCK_PROFILES }
             val options = ArrRecipe.PROFILES.filter { own -> profiles.any { it["name"].str() == own.name } }.map { it.name to it.said } + theirs.map { it to it }
             val selected = options.firstOrNull { it.first.equals(pickedName, ignoreCase = true) }?.first ?: ArrRecipe.PROFILE_1080
             form(app, PROFILE, Ui.row("Quality", "Profiles you make in ${app.title} show here too.",
@@ -203,7 +221,7 @@ internal class AppSettings(
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"}</h4>${unread(app, reason(e))}</div>"""
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"}</h4>${unread(app, e)}</div>"""
     }
 
     private suspend fun sabRows(applied: Applied?, open: (OwnApp) -> String?): String = try {
@@ -224,7 +242,7 @@ internal class AppSettings(
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        unread(OwnApp.SABNZBD, reason(e))
+        unread(OwnApp.SABNZBD, e)
     }
 
     companion object {

@@ -76,6 +76,7 @@ ${if (script.isNotEmpty()) "<script>$script</script>" else ""}
 @media (prefers-color-scheme: dark) { :root { --bg: #111315; --card: #1a1d20; --fg: #eceef0; --quiet: #9aa2ab; --line: #2c3136; --soft: #23272b;
   --link: #5eead4; --ok: #5eead4; --busy: #9cbcf5; --error: #ff9b8f; --error-bg: #3d1a17; --warn: #f5c26b; --warn-bg: #3a2a10; --idle: #4a5158; --field: #121416; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; }
 a { color: var(--link); }
 .top { display: flex; align-items: center; gap: .6rem; padding: .8rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
@@ -134,6 +135,7 @@ details summary { cursor: pointer; color: var(--link); }
 .box h4 { margin: 0; font-size: .95rem; } .box h4 span { font-weight: 400; color: var(--quiet); }
 .setrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .75rem; align-items: center; padding: .75rem 0; border-top: 1px solid var(--soft); }
 .box h4 + .setrow, .group + .setrow, .setrow:first-child { border-top: none; }
+.setrow .quiet select { width: auto; display: inline-block; font-size: .9rem; padding: .1rem .3rem; margin: .15rem 0; }
 .setrow .title { font-weight: 600; } .setrow .control { display: flex; align-items: center; gap: .4rem; justify-content: flex-end; flex-wrap: wrap; }
 .setrow .said { grid-column: 1 / -1; margin: 0; font-size: .9rem; } .setrow .said:empty { display: none; }
 .switch { appearance: none; width: 2.75rem; height: 1.6rem; border-radius: .8rem; background: var(--idle); position: relative; cursor: pointer; margin: 0; flex: none; transition: background .15s; }
@@ -146,6 +148,11 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 .check { display: flex; align-items: center; gap: .5rem; font-weight: 600; font-size: .95rem; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 0 3rem; } .grid3 > * { margin: 0; }
 .grid3 .setrow { border-top: none; } .setrow .control input[type=text] { width: 12rem; font-size: .9rem; padding: .35rem .5rem; }
+/* A field and its button take most of a third: there it goes under its title, the field as wide as it's left. */
+.grid3 .setrow:has(input[type=text]) { grid-template-columns: minmax(0, 1fr); } .grid3 .setrow:has(input[type=text]) .control { justify-content: flex-start; flex-wrap: nowrap; }
+.grid3 .setrow:has(input[type=text]) .control input[type=text] { flex: 1 1 auto; width: auto; min-width: 0; }
+/* On a phone a picker leaves its hint a word a line: it goes under its title too. */
+@media (max-width: 34rem) { .setrow:has(> .control select) { grid-template-columns: minmax(0, 1fr); } .setrow:has(> .control select) .control { justify-content: flex-start; } }
 .from { display: flex; flex-direction: column; gap: .3rem; border-top: 1px solid var(--soft); padding-top: .9rem; }
 .approw .full { flex-basis: 100%; order: 9; }
 .code.small { font-size: 2rem; }

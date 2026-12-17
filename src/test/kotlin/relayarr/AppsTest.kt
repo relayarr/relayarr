@@ -164,6 +164,43 @@ class AppsTest {
     }
 
     @Test
+    fun `Relayarr's Sonarr is set up once its SABnzbd answers, as it tests SABnzbd while adding it as its download client`() = kotlinx.coroutines.test.runTest {
+        val data = Files.createTempDirectory("own")
+        val env = mapOf("RELAYARR_RUN" to "sonarr,sabnzbd", "RELAYARR_DATA" to data.toString())
+        val scope = CoroutineScope(SupervisorJob())
+        var sabPings = 0
+        var readBeforeSab = false
+        var read = false
+        var host = """{"authenticationMethod":"forms","authenticationRequired":"enabled","username":""}"""
+        val json = io.ktor.http.headersOf("Content-Type", "application/json")
+        val http = HttpClient(MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                request.url.port == OwnApp.SABNZBD.port && path == "/" -> if (++sabPings < 3) respondError(HttpStatusCode.ServiceUnavailable) else respond("SABnzbd")
+                request.url.port != OwnApp.SONARR.port -> respondError(HttpStatusCode.NotFound)
+                path == "/ping" -> respond("""{"status":"OK"}""", HttpStatusCode.OK, json)
+                // Its sign-in comes first, whatever it waits for.
+                path.endsWith("/config/host") -> {
+                    if (request.method == io.ktor.http.HttpMethod.Put) host = (request.body as io.ktor.http.content.TextContent).text
+                    respond(host, HttpStatusCode.OK, json)
+                }
+                else -> { read = true; if (sabPings < 3) readBeforeSab = true; respondError(HttpStatusCode.NotFound) }
+            }
+        })
+        // One fake for both: Relayarr waits on SABnzbd through its own client.
+        val own = relayarr.apps.OwnApps(Config(env).run, data, http, Supervisor(scope), "python3")
+        own.chosen.forEach(own::started)
+        val config = Config(env + relayarr.ownSettings(env, own))
+        val sonarr = relayarr.arr.ApiClient(http, "Sonarr", config.sonarr!!.url, config.sonarr!!.apiKey)
+        val recipes = relayarr.recipes(config, http, sonarr, null, relayarr.Hooks(config, own, "hooksecret"), own).filter { it.app == "Sonarr" }
+        relayarr.setup.Setup(recipes, config.setup, retryEvery = kotlin.time.Duration.ZERO, attempts = 1).run()
+        scope.cancel()
+        assertEquals(3, sabPings, "SABnzbd asked until it answered")
+        assertTrue(read, "then Sonarr was read")
+        assertFalse(readBeforeSab, "nothing of Sonarr's but its sign-in before SABnzbd answered")
+    }
+
+    @Test
     fun `SABnzbd finds RARLAB's unrar first on its PATH, where RARLAB builds one, and does without it elsewhere`() {
         val data = Files.createTempDirectory("own")
         val scope = CoroutineScope(SupervisorJob())

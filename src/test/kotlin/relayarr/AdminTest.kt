@@ -67,6 +67,8 @@ class AdminTest {
         retry: () -> Unit = {},
         release: ReleaseCheck.Release? = null,
         certificateCheck: String? = null,
+        run: Set<OwnApp> = emptySet(),
+        recheck: suspend () -> Unit = {},
         block: suspend Page.() -> Unit,
     ) = testApplication {
         val dir = Files.createTempDirectory("relayarr-page")
@@ -75,11 +77,11 @@ class AdminTest {
         val pairings = Pairings(StateStore(dir), sources)
         val connector = Connector(pairings, sources, certificateCheck, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
-        val own = OwnApps(emptySet(), dir, apps, Supervisor(scope), "python3", scope = scope)
+        val own = OwnApps(run, dir, apps, Supervisor(scope), "python3", scope = scope)
         val events = eventsOf(dir)
         val core = Core(Config(env + ("RELAYARR_DATA" to dir.toString())), null, null, sources, setup,
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
-        val admin = Admin(settings, connector, own, env, apps, runtime = { core }, platform = platform, setupCode = relayarr.server.SetupCode(dir, CODE), retry = retry,
+        val admin = Admin(settings, connector, own, env, apps, runtime = { core }, platform = platform, setupCode = relayarr.server.SetupCode(dir, CODE), retry = retry, recheck = recheck,
             release = { release }, releaseCheckOn = { settings.get().releaseCheck ?: true })
         application { connector(connector, page = false) { with(admin) { routes() } } }
         // No following redirects: where each answer sends the browser is what's checked.
@@ -220,6 +222,41 @@ class AdminTest {
         // Disconnect, with nothing connected, changes nothing, and says it's done.
         assertEquals("/?saved=disconnected#couchdog", post("/couchdog/disconnect").to())
         assertTrue("Disconnected. Couchdog no longer gets shows and films from here." in get("/?saved=disconnected").bodyAsText())
+    }
+
+    @Test
+    fun `the home page says what Relayarr's SABnzbd and Prowlarr still need before anything downloads, until it's given`() =
+        withPage(run = setOf(OwnApp.SABNZBD, OwnApp.PROWLARR)) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            settings.update { it.copy(firstRunDone = true) }
+            val before = get("/").bodyAsText()
+            assertTrue("Relayarr has no Usenet provider yet, so nothing can download." in before, before)
+            assertTrue("Relayarr has no indexers yet, so searches find nothing." in before)
+            assertTrue("href=\"/setup\">Add one</a>" in before)
+            settings.update { it.copy(usenet = UsenetSettings("news.example.com", 563, true, "me", "pw", 20), indexers = listOf(IndexerSettings("NZBgeek", "k"))) }
+            val after = get("/").bodyAsText()
+            assertFalse("no Usenet provider yet" in after || "no indexers yet" in after, after)
+        }
+
+    @Test
+    fun `opening the home page reads the apps again first, at most every 30 seconds`() {
+        var rechecks = 0
+        withPage(recheck = { rechecks++ }) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            settings.update { it.copy(firstRunDone = true) }
+            assertEquals(HttpStatusCode.OK, get("/").status)
+            assertEquals(1, rechecks)
+            get("/")
+            assertEquals(1, rechecks, "not again so soon")
+        }
+    }
+
+    @Test
+    fun `the home page has no such banner where the household's own SABnzbd and Prowlarr do the downloading`() = withPage {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        settings.update { it.copy(firstRunDone = true) }
+        val page = get("/").bodyAsText()
+        assertFalse("no Usenet provider yet" in page || "no indexers yet" in page, page)
     }
 
     @Test
@@ -430,7 +467,7 @@ class AdminTest {
         val handshake = client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", handshake)
         val pairing = kotlinx.serialization.json.Json.parseToJsonElement(handshake).let { it as kotlinx.serialization.json.JsonObject }["pairing"].toString()
-        assertEquals("""{"page":"/connect","said":"Sign in to Relayarr's page; the code is on its home page, under Couchdog."}""", pairing)
+        assertEquals("""{"page":"/connect","said":"Sign in to Relayarr's page; the code is under Couchdog."}""", pairing)
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val code = connector.pairings.currentCode().first
         val page = get("/connect").bodyAsText()
@@ -483,6 +520,31 @@ class AdminTest {
     }
 
     @Test
+    fun `the household's SABnzbd without Radarr's category says which to add there`() {
+        val refusing = object : relayarr.setup.Recipe, relayarr.setup.Owned {
+            override val app = "Radarr"
+            override suspend fun steps() = listOf(relayarr.setup.Step("add SABnzbd at 192.0.2.4:8080 as its download client") {
+                throw relayarr.arr.ApiException("Radarr", 400, "Category does not exist")
+            })
+        }
+        val setup = relayarr.setup.Setup(listOf(refusing), relayarr.setup.SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        kotlinx.coroutines.runBlocking { setup.run() }
+        withPage(
+            setup = setup,
+            apps = HttpClient(MockEngine { respond("""{"version":"7.0.3.10918"}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }),
+        ) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            post("/apps", "radarr.mode" to "mine", "radarr.url" to "http://radarr:7878", "radarr.apiKey" to "k", "sonarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own")
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            val banner = page.substringBefore("<div class=\"cols\">")
+            assertTrue("Your SABnzbd has no category named movies, which Radarr downloads into." in banner, banner)
+            assertTrue("action=\"/apps/retry\"><button>Try again</button>" in banner, banner)
+            assertTrue("Setup incomplete" in row(page, "radarr"))
+        }
+    }
+
+    @Test
     fun `a key turned down is Key refused, no answer is Can't connect, and setup left incomplete is tried again from the banner`() {
         val failing = object : relayarr.setup.Recipe, relayarr.setup.Owned {
             override val app = "Prowlarr"
@@ -524,6 +586,7 @@ class AdminTest {
             assertTrue("Key refused" in row(page, "radarr") && "Can&#39;t connect" !in row(page, "radarr"), row(page, "radarr"))
             assertTrue("href=\"/apps#radarr\">Fix key</a>" in banner, banner)
             assertTrue("Can&#39;t connect" in row(page, "sonarr") && "href=\"/apps#sonarr\">Check it</a>" in banner, row(page, "sonarr"))
+            assertTrue("Your Sonarr didn&#39;t answer at http://nothing:8989. Check that it&#39;s running, and its address." in banner, banner)
             assertTrue("Setup incomplete" in row(page, "prowlarr"), row(page, "prowlarr"))
             assertTrue("Relayarr couldn&#39;t finish setting up Prowlarr." in banner && "action=\"/apps/retry\"><button>Try again</button>" in banner, banner)
             assertTrue("<summary>What Prowlarr says</summary>" in row(page, "prowlarr"))

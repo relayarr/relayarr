@@ -153,6 +153,14 @@ class Setup(
     /** The steps [app] refused outright this start: what Relayarr asked ("add the indexer NZBgeek") to the app's words. */
     fun refusalsOf(app: String): Map<String, String> = refusedSteps[app].orEmpty()
 
+    /**
+     * True while [app] hasn't answered yet and is tried again (one starting with Relayarr does so for a while): what
+     * [detailsOf] says meanwhile isn't a failure for Relayarr's page to show.
+     */
+    fun waitingFor(app: String): Boolean = app in waiting
+
+    private val waiting: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** What went wrong setting [app] up, in full, for Relayarr's page; null when nothing did. */
     fun detailsOf(app: String): String? = details[app]
 
@@ -192,33 +200,38 @@ class Setup(
         // Asked afresh: what it refused last time is said again only if it's refused again.
         refusedSteps.remove(recipe.app)
         var attempt = 0
-        while (true) {
-            try {
-                apply(recipe, refused, refusedKeys, repairing)
-                if (refused.isEmpty()) {
-                    failed.remove(recipe.app)
-                    details.remove(recipe.app)
-                    refusedSteps.remove(recipe.app)
-                }
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Final) {
-                failed[recipe.app] = "Relayarr couldn't finish setting up ${recipe.app}. Relayarr's page has the details."
-                details[recipe.app] = "${recipe.app}: ${e.message}"
-                log.warn("{}: {}", recipe.app, e.message)
-                return
-            } catch (e: Exception) {
-                failed[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}. Relayarr's page has the details."
-                else "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
-                details[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}: ${said(e)}" else "Relayarr couldn't set ${recipe.app} up: ${said(e)}"
-                if (++attempt >= tries) {
-                    log.warn("Couldn't set {} up: {}", recipe.app, said(e))
+        try {
+            while (true) {
+                try {
+                    apply(recipe, refused, refusedKeys, repairing)
+                    if (refused.isEmpty()) {
+                        failed.remove(recipe.app)
+                        details.remove(recipe.app)
+                        refusedSteps.remove(recipe.app)
+                    }
                     return
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Final) {
+                    failed[recipe.app] = "Relayarr couldn't finish setting up ${recipe.app}. Relayarr's page has the details."
+                    details[recipe.app] = "${recipe.app}: ${e.message}"
+                    log.warn("{}: {}", recipe.app, e.message)
+                    return
+                } catch (e: Exception) {
+                    failed[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}. Relayarr's page has the details."
+                    else "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
+                    details[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}: ${said(e)}" else "Relayarr couldn't set ${recipe.app} up: ${said(e)}"
+                    if (++attempt >= tries) {
+                        log.warn("Couldn't set {} up: {}", recipe.app, said(e))
+                        return
+                    }
+                    if (attempt == 1) log.info("{} isn't ready to be set up yet ({}): trying again", recipe.app, said(e))
+                    waiting += recipe.app
+                    delay(retryEvery)
                 }
-                if (attempt == 1) log.info("{} isn't ready to be set up yet ({}): trying again", recipe.app, said(e))
-                delay(retryEvery)
             }
+        } finally {
+            waiting -= recipe.app
         }
     }
 
@@ -250,7 +263,7 @@ class Setup(
                 // Everything else is as set up now, or kept as the household changed it: recorded, so it stays so.
                 if (mode.owns && held.none { it.blocking }) record.record(recipe.app, managed - refusedKeys)
                 repairs[recipe.app].orEmpty().forEach { log.warn("{} needs a repair on Relayarr's page: {}", recipe.app, it) }
-                if (taken == 0 && refused.isEmpty()) log.info("{} is set up: nothing to change", recipe.app)
+                if (taken == 0 && refused.isEmpty()) log.debug("{} is set up: nothing to change", recipe.app)
                 if (refused.isNotEmpty()) throw Final("refused what Relayarr set: ${refused.values.joinToString("; ")}")
                 return
             }

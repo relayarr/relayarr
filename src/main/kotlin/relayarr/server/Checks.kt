@@ -166,7 +166,7 @@ class Checks(private val http: HttpClient) {
                 }
             } ?: Checked(false, "${app.title} didn't answer at $base in time.")
         } catch (e: Exception) {
-            Checked(false, "Nothing answered at $base. Check the address, and that Relayarr's container can reach it.")
+            Checked(false, "Your ${app.title} didn't answer at $base. Check that it's running, and its address.")
         }
     }
 

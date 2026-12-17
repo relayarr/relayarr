@@ -32,6 +32,7 @@ import relayarr.setup.SabTarget
 import relayarr.setup.SabnzbdFile
 import relayarr.setup.SabnzbdIni
 import relayarr.setup.SabnzbdRecipe
+import relayarr.setup.Owned
 import relayarr.setup.Recipe
 import relayarr.setup.Secrets
 import relayarr.setup.Setup
@@ -572,6 +573,33 @@ class SetupTest {
     }
 
     @Test
+    fun `an app tried again while it doesn't answer yet is waited for, and no longer once it answers or the tries run out`() = runTest {
+        var answering = false
+        val seen = mutableListOf<Boolean>()
+        lateinit var setup: Setup
+        val recipe = object : Recipe, Owned {
+            override val app = "Radarr"
+            override suspend fun steps(): List<Step> {
+                seen += setup.waitingFor("Radarr")
+                if (!answering) { answering = seen.size == 2; throw java.io.IOException("not answering") }
+                return emptyList()
+            }
+        }
+        setup = Setup(listOf(recipe), SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 5)
+        setup.run()
+        // Not waited for on its first try, waited for on the next ones, and not once it answered.
+        assertEquals(listOf(false, true, true), seen)
+        assertFalse(setup.waitingFor("Radarr"))
+        answering = false
+        seen.clear()
+        val giving = Setup(listOf(recipe), SetupMode.OWN, retryEvery = kotlin.time.Duration.ZERO, attempts = 1)
+        setup = giving
+        giving.run()
+        assertFalse(giving.waitingFor("Radarr"), "its tries spent: a failure, for the page to show")
+        assertTrue(giving.detailsOf("Radarr") != null)
+    }
+
+    @Test
     fun `what an app refuses outright is said in health and not asked again, whatever its other steps do`() = runTest {
         val prowlarr = prowlarr(refuses = setOf("/indexer"))
         prowlarr.failing += "/applications"
@@ -713,6 +741,9 @@ class SetupTest {
             household = setOf(relayarr.apps.OwnApp.PROWLARR), address = "media-box")
         assertEquals(setOf(relayarr.apps.OwnApp.SONARR), mixed.outside)
         assertEquals("http://media-box:8989", mixed.handedUrl(relayarr.apps.OwnApp.SONARR, relayarr.apps.OwnApp.PROWLARR))
+        // Unless it's said: by its compose service's name in a container, on the same machine run there itself.
+        assertEquals("relayarr", relayarr.apps.OwnApps.defaultAddress(inContainer = true))
+        assertEquals("127.0.0.1", relayarr.apps.OwnApps.defaultAddress(inContainer = false))
     }
 
     @Test

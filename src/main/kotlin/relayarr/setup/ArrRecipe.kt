@@ -259,7 +259,7 @@ class ArrRecipe(
         // The popular settings on in both, once both are there.
         if (ours.size == OWN_PROFILES.size) {
             for ((format, key) in listOf(ArrSettings.Format.LANGUAGE to LANGUAGE_KEY, ArrSettings.Format.X265 to X265_KEY)) {
-                val settings = ours.map { (_, p) -> ArrSettings(client) { p["id"].int()!! } }
+                val settings = ours.map { (_, p) -> ArrSettings(client, profileId = { p["id"].int()!! }) }
                 if (settings.all { it.changes(format, true).isEmpty() }) continue
                 add(Step("turn on \"${format.title}\" in Relayarr's profiles", keys = setOf(key)) {
                     // One profile after the other: the format, added for the first, is then found for the second.
@@ -341,6 +341,12 @@ class ArrRecipe(
 
         /** Relayarr's own profiles, in the order the page lists them, each with its plain name there. */
         val PROFILES: List<OwnProfile> = listOf(OwnProfile(PROFILE_1080, "1080p"), OwnProfile(PROFILE_4K, "4K when there is one"))
+
+        /**
+         * The profiles Sonarr and Radarr come with: not offered for an app Relayarr owns, where Relayarr's own two stand
+         * in for them, so the page offers only those and the profiles made in the app.
+         */
+        val STOCK_PROFILES: Set<String> = setOf("Any", "SD", "HD-720p", "HD-1080p", "Ultra-HD", "HD - 720p/1080p")
 
         // The things the recipe sets up, by their keys in the record ([SetUpRecord]): kept as they are once there.
         private const val ROOT = "rootfolder"

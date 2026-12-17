@@ -74,7 +74,7 @@ object SettingsPagePictures {
             }
         })
         val sonarrHttp = if (realSonarr != null) HttpClient(io.ktor.client.engine.okhttp.OkHttp) else apps
-        if (realSonarr == null) runBlocking { ArrSettings(ApiClient(apps, "Sonarr", sonarrUrl, "k")) { 4 }.changes(ArrSettings.Format.X265, true).forEach { it.run() } }
+        if (realSonarr == null) runBlocking { ArrSettings(ApiClient(apps, "Sonarr", sonarrUrl, "k"), profileId = { 4 }).changes(ArrSettings.Format.X265, true).forEach { it.run() } }
         if ("own-score" in args) {
             // The household's own score on that format: x265 turned down.
             val p = sonarr.profiles.getValue(4)

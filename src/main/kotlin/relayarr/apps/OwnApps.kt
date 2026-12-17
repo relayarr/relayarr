@@ -455,6 +455,13 @@ class OwnApps(
         /** The name other containers reach Relayarr by: its service in `compose.yaml` (`RELAYARR_ADDRESS` to change). */
         const val DEFAULT_ADDRESS = "relayarr"
 
+        /**
+         * Where the household's apps reach Relayarr's unless `RELAYARR_ADDRESS` says: in a container, by its compose
+         * service's name; run on the machine itself (the Windows install), on that machine, where it finds the
+         * household's apps.
+         */
+        fun defaultAddress(inContainer: Boolean): String = if (inContainer) DEFAULT_ADDRESS else "127.0.0.1"
+
         /** Whether something on this machine has [port]: it answers there, or it can't be listened on. */
         fun portTaken(port: Int): Boolean {
             val answers = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), PORT_CHECK_MS) } }.isSuccess

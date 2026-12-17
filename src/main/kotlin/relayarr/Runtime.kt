@@ -3,6 +3,8 @@ package relayarr
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,7 +51,8 @@ class Core(
 ) {
     /** Its work, in [scope]: ended with [Job.cancel] when the next one takes over. */
     fun start(scope: CoroutineScope): Job = scope.launch {
-        launch { setup.run() }
+        // Again now and then too, so what was removed in an app shows as needing a repair without a restart.
+        launch { while (true) { setup.run(); delay(RECHECK_EVERY) } }
         launch { catchUp.run() }
         watch?.let { launch { it.run() } }
     }
@@ -127,6 +130,16 @@ class Runtime(
         CoroutineScope(scope.coroutineContext + current).launch { setup.run() }
     }
 
+    /**
+     * Reads the apps again now, as setup does (what was changed that needs a repair, what was never set up), and waits
+     * for it: the home page shows them as they are. In the current core's work, so a caller giving up leaves it going.
+     */
+    suspend fun recheck() {
+        val current = job ?: return
+        val setup = core.setup
+        CoroutineScope(scope.coroutineContext + current).launch { setup.run() }.join()
+    }
+
     private fun coreOf(config: Config): Core {
         val sonarr = config.sonarr?.let { ApiClient(http, "Sonarr", it.url, it.apiKey) }
         val radarr = config.radarr?.let { ApiClient(http, "Radarr", it.url, it.apiKey) }
@@ -165,3 +178,6 @@ class Runtime(
             OwnApp.entries.filter { it !in run && !env["${it.name}_URL"].isNullOrBlank() }.toSet()
     }
 }
+
+/** How often the apps are read again as setup does, so what was removed in one shows as needing a repair. */
+private val RECHECK_EVERY = 10.minutes

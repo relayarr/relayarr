@@ -24,8 +24,15 @@ import relayarr.arr.str
  * A format is found by what it matches, never by its name, so the household's own equivalent is used rather than a
  * second one added beside it; one is added only where there's none. Formats stay once added: Sonarr and Radarr list
  * every format in every profile, so turning one off is its score back to 0.
+ *
+ * A switch is scored the same in the [others] profiles too (Relayarr's other profile, in an app it owns), so choosing
+ * another of them keeps what was switched; a score the household gave there itself stays as it is.
  */
-class ArrSettings(private val client: ApiClient, private val profileId: suspend () -> Int) {
+class ArrSettings(
+    private val client: ApiClient,
+    private val profileId: suspend () -> Int,
+    private val others: suspend () -> List<Int> = { emptyList() },
+) {
     /** One of the two formats: how it's recognised, how it's made, and its score when on. */
     enum class Format(val title: String, val formatName: String, val onScore: Int) {
         LANGUAGE("Only the title's original language", "Not original language", LANGUAGE_SCORE),
@@ -100,22 +107,26 @@ class ArrSettings(private val client: ApiClient, private val profileId: suspend 
         val formats = client.get("/api/v3/customformat").arr()
         val found = formats.firstOrNull(format::matches)
         val want = if (on) format.onScore else 0
+        val alike = (others() - id).distinct().map { client.get("/api/v3/qualityprofile/$it") }
         if (found == null) {
             if (!on) return emptyList()
             val taken = formats.mapNotNull { it["name"].str()?.lowercase() }.toSet()
             val name = listOf(format.formatName, "${format.formatName} (Relayarr)").firstOrNull { it.lowercase() !in taken } ?: "${format.formatName} (Relayarr ${formats.size})"
-            return listOf(
-                Change("add the custom format \"$name\"") { client.post("/api/v3/customformat", format.made(name)) },
-                Change("score \"$name\" $want in the profile \"$profileName\"") {
-                    val made = client.get("/api/v3/customformat").arr().firstOrNull { it["name"].str() == name } ?: error("the custom format \"$name\" wasn't there once added")
-                    score(id, made["id"].int()!!, name, want)
-                },
-            )
+            val made = suspend { client.get("/api/v3/customformat").arr().firstOrNull { it["name"].str() == name }?.get("id").int() ?: error("the custom format \"$name\" wasn't there once added") }
+            return listOf(Change("add the custom format \"$name\"") { client.post("/api/v3/customformat", format.made(name)) }) +
+                (listOf(profile) + alike).map { p ->
+                    Change("score \"$name\" $want in the profile \"${p["name"].str().orEmpty()}\"") { score(p["id"].int()!!, made(), name, want) }
+                }
         }
         val name = found["name"].str().orEmpty()
-        val now = profile["formatItems"].arr().firstOrNull { it["format"].int() == found["id"].int() }?.get("score").int() ?: 0
-        if (now == want) return emptyList()
-        return listOf(Change("score \"$name\" $want in the profile \"$profileName\" (it was $now)") { score(id, found["id"].int()!!, name, want) })
+        val formatId = found["id"].int()!!
+        fun scoreIn(p: JsonElement) = p["formatItems"].arr().firstOrNull { it["format"].int() == formatId }?.get("score").int() ?: 0
+        val now = scoreIn(profile)
+        // The others follow unless the household scored the format its own way there.
+        val following = alike.filter { scoreIn(it) != want && scoreIn(it) in setOf(0, format.onScore) }
+        return (listOf(profile).takeIf { now != want }.orEmpty() + following).map { p ->
+            Change("score \"$name\" $want in the profile \"${p["name"].str().orEmpty()}\" (it was ${scoreIn(p)})") { score(p["id"].int()!!, formatId, name, want) }
+        }
     }
 
     /** Scores the format [formatId] [score] in the profile [profileId], read afresh, everything else in it as it was. */

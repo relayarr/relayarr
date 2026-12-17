@@ -303,7 +303,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_RUN` | Where the apps Relayarr runs itself start, before they're chosen on its page: some of `sonarr`, `radarr`, `prowlarr`, `sabnzbd`, or `all`; unset, none. Its page's choice wins. |
 | `RELAYARR_NAME` | Its name, as Couchdog shows it (at most 40 characters; "Relayarr" by default). Also set on its page, which wins. |
 | `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
-| `RELAYARR_ADDRESS` | Where your own apps' containers reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default. |
+| `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows install). |
 | `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "Use mine" from these. With no Sonarr, there's no show source. |
 | `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the film source. |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |

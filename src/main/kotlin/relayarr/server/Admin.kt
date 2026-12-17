@@ -71,6 +71,8 @@ class Admin(
     private val setupCode: SetupCode,
     /** Sets the apps up again now, inside the current core's work (a rebuild ends it with the rest). */
     private val retry: () -> Unit = {},
+    /** Reads the apps again now, as setup does, and waits for it ([relayarr.Runtime.recheck]). */
+    private val recheck: suspend () -> Unit = {},
     /** Why the last change on the page couldn't be applied, or null. */
     private val lastFailure: () -> String? = { null },
     /** Relayarr's own new release, while there's one ([relayarr.ReleaseCheck]); and whether it's looked for. */
@@ -97,6 +99,9 @@ class Admin(
         (settings.get().apps[app.key]?.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] })?.trim()?.ifEmpty { null }
     })
 
+    /** When the home page last read the apps again ([recheck]): at most once every [RECHECK_GAP]. */
+    private val rechecked = java.util.concurrent.atomic.AtomicReference(java.time.Instant.EPOCH)
+
     /** Sign-in tries that failed lately, by client and username: past [TRIES] a minute, that one waits. */
     private val signIns = TryLimit(TRIES, java.time.Duration.ofMinutes(1))
 
@@ -115,7 +120,13 @@ class Admin(
                 !signedIn() -> call.respondRedirect("/sign-in")
                 s.inFirstRun && s.apps.isEmpty() -> call.respondRedirect("/apps")
                 s.inFirstRun -> call.respondRedirect("/connect")
-                else -> html(page("Relayarr", home(), script = HOME_SCRIPT, wide = true))
+                else -> {
+                    // What was removed in an app since shows now, waited for only so long (it goes on behind).
+                    val now = connector.clock.instant()
+                    val last = rechecked.get()
+                    if (last.plus(RECHECK_GAP).isBefore(now) && rechecked.compareAndSet(last, now)) withTimeoutOrNull(RECHECK_WAIT) { recheck() }
+                    html(page("Relayarr", home(), script = HOME_SCRIPT, wide = true))
+                }
             }
         }
         get("/welcome") {
@@ -726,6 +737,8 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
         runtime().setup.repairsOf(app.title).takeIf { it.isNotEmpty() }?.let { repairs ->
             return base.copy(kind = "warn", word = "Needs repair", problem = Problem("${app.title}: ${repairs.joinToString(" ")}", repairButton(app)))
         }
+        // Not answering yet, and tried again (just started, say): being set up, not trouble.
+        if (runtime().setup.let { it.waitingFor(app.title) && it.refusalsOf(app.title).isEmpty() }) return base.copy(kind = "busy", word = "Setting up")
         return setupTrouble(app)?.let { (word, problem) -> base.copy(kind = "warn", word = word, problem = problem) } ?: base
     }
 
@@ -748,7 +761,7 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
 ${Ui.dot(state.kind)}
 <div class="what"><div class="name">${app.title} <span>· ${ROLE.getValue(app)}</span></div><div class="quiet" data-status>${esc(state.where)}</div>$progress</div>
 <span class="pill ${state.kind}" data-state>${esc(state.word)}</span>
-$open<a href="/apps#${app.key}">Change</a>
+${if (state.problem?.action == repairButton(app)) repairButton(app) else ""}$open<a href="/apps#${app.key}">Change</a>
 ${appDetails(app)}
 </div>"""
     }
@@ -782,6 +795,15 @@ ${appDetails(app)}
                 } else {
                     "Indexer refused" to Problem("Prowlarr couldn't add $indexer: it didn't answer as an indexer does.", link("Fix indexer", fix))
                 }
+            }
+            // The household's own SABnzbd without the category Relayarr's Sonarr or Radarr downloads into: Relayarr
+            // doesn't change it, so the household adds the category there.
+            if ("download client" in what && CATEGORY_MISSING.containsMatchIn(said)) {
+                val category = if (app == OwnApp.RADARR) "movies" else "tv"
+                return "Setup incomplete" to Problem(
+                    "Your SABnzbd has no category named $category, which ${app.title} downloads into. Add it in SABnzbd's Config › Categories, then try again.",
+                    """<form method="post" action="/apps/retry"><button>Try again</button></form>""",
+                )
             }
             if ("Usenet provider" in what) {
                 return "Provider refused" to Problem("SABnzbd couldn't use the Usenet provider as given.", link("Fix provider", "/setup?fix=usenet#usenet"))
@@ -1050,16 +1072,28 @@ ${appSettings.section(applied) { openHref(it, https) }}
     }
 
     /** Where downloads come from, under the apps: the provider and indexers of the SABnzbd and Prowlarr Relayarr runs. */
+    /** The Usenet provider Relayarr's SABnzbd uses, as saved here or given at install; null for none. */
+    private fun usenetNow(): UsenetSettings? =
+        settings.get().usenet ?: runtime().config.usenet?.let { UsenetSettings(it.host, it.port, it.ssl, it.username, it.password, it.connections) }
+
+    /** The indexers Relayarr's Prowlarr searches, as saved here or given at install. */
+    private fun indexersNow(): List<IndexerSettings> =
+        settings.get().indexers ?: runtime().config.indexers.map { IndexerSettings(it.name, it.apiKey, it.url) }
+
+    /** What Relayarr's own SABnzbd or Prowlarr still needs from the household before anything downloads: a banner each. */
+    private fun downloadsMissing(): List<Problem> = buildList {
+        if (own.runs(OwnApp.SABNZBD) && usenetNow() == null) add(Problem("Relayarr has no Usenet provider yet, so nothing can download.", link("Add one", "/setup")))
+        if (own.runs(OwnApp.PROWLARR) && indexersNow().isEmpty()) add(Problem("Relayarr has no indexers yet, so searches find nothing.", link("Add one", "/setup")))
+    }
+
     private fun downloadsFrom(): String {
-        val s = settings.get()
         val lines = buildList {
             if (own.runs(OwnApp.SABNZBD)) {
-                val u = s.usenet ?: runtime().config.usenet?.let { UsenetSettings(it.host, it.port, it.ssl, it.username, it.password, it.connections) }
-                add(u?.let { "Usenet provider ${esc(it.host)} · ${it.connections} connections" } ?: "No Usenet provider yet")
+                add(usenetNow()?.let { "Usenet provider ${esc(it.host)} · ${it.connections} connections" } ?: "No Usenet provider yet")
             }
             if (own.runs(OwnApp.PROWLARR)) {
                 val refused = runtime().setup.refusalsOf("Prowlarr").mapNotNull { (what, _) -> Regex("the indexer (.+)$").find(what)?.groupValues?.get(1)?.lowercase() }.toSet()
-                val names = (s.indexers ?: runtime().config.indexers.map { IndexerSettings(it.name, it.apiKey, it.url) }).map { i -> esc(i.name) + if (i.name.lowercase() in refused) " (refused)" else "" }
+                val names = indexersNow().map { i -> esc(i.name) + if (i.name.lowercase() in refused) " (refused)" else "" }
                 add(if (names.isEmpty()) "No indexers yet" else "Indexers: ${names.joinToString(", ")}")
             }
         }
@@ -1083,7 +1117,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
             val c = s.apps[app.key]
             async { if (c?.mode == AppChoice.MINE && !c.url.isNullOrBlank() && !c.apiKey.isNullOrBlank()) withTimeoutOrNull(CARD_CHECK) { checks.app(app, c.url, c.apiKey) } else null }
         }.mapValues { it.value.await() }
-        val problems = OwnApp.entries.mapNotNull { stateOf(it, s.apps[it.key], checked[it]).problem }.distinctBy { it.said }
+        val problems = (OwnApp.entries.mapNotNull { stateOf(it, s.apps[it.key], checked[it]).problem } + downloadsMissing()).distinctBy { it.said }
         val banners = problems.joinToString("") { """<div class="notice warn banner"><span>${esc(it.said)}</span>${it.action}</div>""" }
         val rows = OwnApp.entries.joinToString("") { appRow(it, s.apps[it.key], checked[it], https) }
         val release = release()
@@ -1140,8 +1174,12 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
          * Where the pairing code is (spec §5), as the handshake says: the Couchdog step, or the home page after it, behind the sign-in (signed out, a
          * browser is sent to it, a script gets a 401), on the same port and scheme as the protocol.
          */
-        val PAIRING_PAGE = relayarr.protocol.PairingPage("/connect", "Sign in to Relayarr's page; the code is on its home page, under Couchdog.")
+        val PAIRING_PAGE = relayarr.protocol.PairingPage("/connect", "Sign in to Relayarr's page; the code is under Couchdog.")
         private const val TRIES = 5
+        /** What Sonarr and Radarr say adding a SABnzbd that has no such category. */
+        private val CATEGORY_MISSING = Regex("category does not exist", RegexOption.IGNORE_CASE)
+        private val RECHECK_GAP = java.time.Duration.ofSeconds(30)
+        private val RECHECK_WAIT = 2.seconds
         private const val CODE_TRIES = 10
         private const val HALF = 3
         private const val MB = 1024L * 1024
