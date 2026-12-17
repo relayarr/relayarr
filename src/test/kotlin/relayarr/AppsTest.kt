@@ -425,6 +425,10 @@ class AppsTest {
         relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = shared).start()
         assertFalse(Files.exists(data.resolve("apps/sonarr-4.0.0")))
         assertTrue(Files.exists(data.resolve("apps/keys.json")))
+        // Unless the shared folder is that very folder: then they're the shared builds.
+        Files.createDirectories(data.resolve("apps/sonarr-4.0.0/Sonarr"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = data.resolve("./apps")).start()
+        assertTrue(Files.exists(data.resolve("apps/sonarr-4.0.0")))
         scope.cancel()
     }
 
