@@ -160,7 +160,7 @@ class OwnApps(
 
     /** With a shared folder, the builds fetched into the data folder's own `apps/` before it (its keys stay). */
     private fun letGoOwnBuilds() {
-        if (!Files.isDirectory(apps) || apps.toAbsolutePath().normalize() == builds.toAbsolutePath().normalize()) return
+        if (!Files.isDirectory(apps) || (Files.exists(builds) && Files.isSameFile(apps, builds))) return
         val names = manifest.keys.map { "$it-" }
         Files.list(apps).use { paths -> paths.filter { p -> Files.isDirectory(p) && names.any { p.fileName.toString().startsWith(it) } }.toList() }
             .forEach { runCatching { AppFetch.deleteTree(it) }.onSuccess { _ -> log.info("Let go of {}: the apps are fetched into RELAYARR_APPS_DIR", it) } }

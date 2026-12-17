@@ -429,6 +429,9 @@ class AppsTest {
         Files.createDirectories(data.resolve("apps/sonarr-4.0.0/Sonarr"))
         relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = data.resolve("./apps")).start()
         assertTrue(Files.exists(data.resolve("apps/sonarr-4.0.0")))
+        val link = Files.createSymbolicLink(Files.createTempDirectory("relayarr-link").resolve("apps"), data.resolve("apps"))
+        relayarr.apps.OwnApps(emptySet(), data, http, Supervisor(scope), "python3", sharedApps = link).start()
+        assertTrue(Files.exists(data.resolve("apps/sonarr-4.0.0")), "nor through a link to it")
         scope.cancel()
     }
 
