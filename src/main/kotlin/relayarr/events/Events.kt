@@ -1,5 +1,6 @@
 package relayarr.events
 
+import relayarr.protocol.EpisodeNumber
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonArray
@@ -17,9 +18,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Clock
 import java.time.Instant
-
-/** An episode an event is about: its season and number, and the source's id for it. */
-data class EventEpisode(val season: Int, val number: Int, val id: Int? = null)
 
 /**
  * What happens in the apps, as events (spec §7) in every stream a source has: one for each Couchdog paired with it.
@@ -39,7 +37,7 @@ class Events(
      * import's own time, its history record's date as `GET imports` gives it ([relayarr.arr.time]): the event and that
      * entry carry the same `at`, which never changes.
      */
-    fun imported(source: String, title: Int, episodes: List<EventEpisode>, download: String?, at: String) {
+    fun imported(source: String, title: Int, episodes: List<EpisodeNumber>, download: String?, at: String) {
         val keys = keys(source, title, episodes, download)
         val new = if (episodes.isEmpty()) emptyList() else episodes.filterIndexed { i, _ -> !seen.has(keys[i]) }
         if (episodes.isEmpty() && seen.has(keys.single())) return
@@ -55,13 +53,13 @@ class Events(
     }
 
     /** An upgrade's import, never told as a first copy: noted, so the history's catch-up doesn't tell it either. */
-    fun upgraded(source: String, title: Int, episodes: List<EventEpisode>, download: String?) = seen.note(keys(source, title, episodes, download))
+    fun upgraded(source: String, title: Int, episodes: List<EpisodeNumber>, download: String?) = seen.note(keys(source, title, episodes, download))
 
-    private fun keys(source: String, title: Int, episodes: List<EventEpisode>, download: String?): List<String> =
+    private fun keys(source: String, title: Int, episodes: List<EpisodeNumber>, download: String?): List<String> =
         if (episodes.isEmpty()) listOf("$source:$title:-:${download.orEmpty()}")
         else episodes.map { "$source:$title:${it.id ?: "${it.season}x${it.number}"}:${download.orEmpty()}" }
 
-    fun stuck(source: String, title: Int, episodes: List<EventEpisode>, item: Int?, problem: String?, name: String?) = emit(source, buildJsonObject {
+    fun stuck(source: String, title: Int, episodes: List<EpisodeNumber>, item: Int?, problem: String?, name: String?) = emit(source, buildJsonObject {
         put("type", "stuck")
         put("title", title)
         if (episodes.isNotEmpty()) put("episodes", episodesJson(episodes))
@@ -113,7 +111,7 @@ class Events(
         }
     }
 
-    private fun episodesJson(episodes: List<EventEpisode>): JsonElement = buildJsonArray {
+    private fun episodesJson(episodes: List<EpisodeNumber>): JsonElement = buildJsonArray {
         episodes.forEach { e ->
             add(buildJsonObject {
                 put("season", e.season)

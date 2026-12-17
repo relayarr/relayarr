@@ -144,8 +144,7 @@ class EventLog(private val folder: Path, private val clock: Clock = Clock.system
     @Synchronized
     fun after(stream: String, after: Long, limit: Int = PAGE): List<JsonObject>? {
         val kept = events[stream] ?: return emptyList()
-        val first = kept.firstOrNull()?.seq() ?: (streams.getValue(stream).last + 1)
-        if (after < first - 1) return null
+        if (after < first(stream) - 1) return null
         return kept.filter { it.seq() > after }.take(limit)
     }
 

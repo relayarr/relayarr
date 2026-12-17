@@ -268,8 +268,10 @@ data class DownloadStatus(
 data class QueueItem(
     val id: Int,
     val name: String? = null,
-    val episodes: List<EpisodeNumber> = emptyList(),
-    val paused: Boolean = false,
+    /** Absent when it isn't known (spec §6.3). */
+    val episodes: List<EpisodeNumber>? = null,
+    /** Paused by anyone; absent when it can't be told. */
+    val paused: Boolean? = null,
     val problem: String? = null,
 )
 

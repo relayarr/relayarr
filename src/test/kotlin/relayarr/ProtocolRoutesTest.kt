@@ -47,13 +47,19 @@ class ProtocolRoutesTest {
         dir: Path = Files.createTempDirectory("relayarr"),
         needsSetup: (relayarr.source.Source) -> List<String> = { emptyList() },
         addresses: relayarr.pairing.CouchdogAddresses = TestAddresses,
+        /** Its events kept in [EventLog] at this clock, when given. */
+        log: ((TestClock) -> relayarr.events.EventLog)? = null,
         block: suspend Setup.() -> Unit,
     ) =
         testApplication {
             val clock = TestClock()
             val sources = listOf(shows, films)
             val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = addresses)
-            val connector = Connector(pairings, sources, clock = clock, needsSetup = needsSetup)
+            val streams = log?.invoke(clock)?.let { events ->
+                val delivery = relayarr.events.Delivery(events, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
+                relayarr.server.Streams(events, delivery, relayarr.events.Events(events, delivery, { pairings.pairings }, relayarr.source.PathMap(), relayarr.events.Seen(dir)))
+            }
+            val connector = Connector(pairings, sources, clock = clock, needsSetup = needsSetup, streams = streams)
             application { connector(connector) }
             Setup(this, connector, clock, dir).block()
         }
@@ -233,6 +239,26 @@ class ProtocolRoutesTest {
         refused(call(null, "titles"), HttpStatusCode.Unauthorized, "unauthorized")
         refused(call("x".repeat(43), "titles"), HttpStatusCode.Unauthorized, "unauthorized")
         refused(call(token, "titles", sourceId = "films"), HttpStatusCode.Forbidden, "forbidden")
+    }
+
+    @Test
+    fun `events older than it keeps are gone, naming the first it still keeps`() {
+        val dir = Files.createTempDirectory("relayarr")
+        var kept: relayarr.events.EventLog? = null
+        withConnector(dir = dir, log = { clock -> relayarr.events.EventLog(dir.resolve("events"), clock).also { kept = it } }) {
+            val answer = pair()
+            val stream = answer.sources.first { it.key == "shows" }.stream
+            val log = kept!!
+            log.open(stream)
+            repeat(3) { log.append(stream, kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("changed")) }) }
+            clock.advance(Duration.ofDays(8))
+            log.prune()
+            log.append(stream, kotlinx.serialization.json.buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("changed")) })
+            val response = call(answer.token, "events?stream=$stream&after=0")
+            refused(response, HttpStatusCode.Gone, "gone")
+            assertEquals(4, Json.parseToJsonElement(response.bodyAsText()).jsonObject["from"]!!.jsonPrimitive.int)
+            assertEquals(listOf(4), read(answer.token, "events?stream=$stream&after=3", "EventPage")["events"]!!.jsonArray.map { it.jsonObject["seq"]!!.jsonPrimitive.int })
+        }
     }
 
     @Test

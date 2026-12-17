@@ -1,5 +1,6 @@
 package relayarr.events
 
+import relayarr.protocol.EpisodeNumber
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -10,6 +11,8 @@ import io.ktor.server.routing.post
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import relayarr.arr.ApiClient
+import relayarr.arr.itemIdOf
+import relayarr.arr.queueRecords
 import relayarr.arr.arr
 import relayarr.arr.bool
 import relayarr.arr.get
@@ -84,7 +87,7 @@ fun Route.hookRoutes(secret: String, events: () -> Events, sources: Map<String, 
  * it ([relayarr.arr.time]): the episodes grouped by their record's time, or null when the history doesn't have them all
  * yet (looked for a few times, a moment apart, as the app may write it just after its webhook).
  */
-private suspend fun importTimes(client: ApiClient?, films: Boolean, download: String?, title: Int, episodes: List<EventEpisode>): List<Pair<String, List<EventEpisode>>>? {
+private suspend fun importTimes(client: ApiClient?, films: Boolean, download: String?, title: Int, episodes: List<EpisodeNumber>): List<Pair<String, List<EpisodeNumber>>>? {
     if (client == null) return null
     // A manual import has no download: its records are the ones without one, from the last few minutes.
     val since = java.time.Instant.now().minus(if (download == null) MANUAL_WITHIN else java.time.Duration.ofDays(1))
@@ -110,8 +113,8 @@ private val MANUAL_WITHIN = java.time.Duration.ofMinutes(10)
 private val IMPORT_LOOK_EVERY = 1.seconds
 
 /** The episodes an event names. */
-private fun JsonElement.episodes(): List<EventEpisode> = this["episodes"].arr().mapNotNull { e ->
-    EventEpisode(e["seasonNumber"].int() ?: return@mapNotNull null, e["episodeNumber"].int() ?: return@mapNotNull null, e["id"].int()?.takeIf { it > 0 })
+private fun JsonElement.episodes(): List<EpisodeNumber> = this["episodes"].arr().mapNotNull { e ->
+    EpisodeNumber(e["seasonNumber"].int() ?: return@mapNotNull null, e["episodeNumber"].int() ?: return@mapNotNull null, e["id"].int()?.takeIf { it > 0 })
 }
 
 /** What the app says is wrong with a download: the first of its status messages. */
@@ -145,10 +148,8 @@ private fun JsonElement.replacedFiles(): List<Pair<String, String>> {
     return this["deletedFiles"].arr().mapNotNull { it["path"].str()?.let { from -> from to to } }
 }
 
-/** The queue item a download is, by its download client's id: what `fixes_stuck` takes. Null when it can't be told. */
+/** The queue item a download is, by its download client's id ([itemIdOf]): what `fixes_stuck` takes. Null when it can't be told. */
 private suspend fun queueItem(app: ApiClient?, downloadId: String): Int? = runCatching {
-    app?.getWithin(5.seconds, "/api/v3/queue", "pageSize" to QUEUE_PAGE)?.get("records")?.arr()
-        ?.firstOrNull { it["downloadId"].str() == downloadId }?.get("id").int()
+    val queue = app ?: return@runCatching null
+    itemIdOf(queueRecords { page, size -> queue.getWithin(5.seconds, "/api/v3/queue", "page" to page, "pageSize" to size) }.filter { it["downloadId"].str() == downloadId })
 }.getOrNull()
-
-private const val QUEUE_PAGE = 200

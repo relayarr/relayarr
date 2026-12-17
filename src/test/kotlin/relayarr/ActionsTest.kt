@@ -389,4 +389,23 @@ class ActionsTest {
         assertEquals(listOf(2), episodes.filter { it["monitored"].bool() == true }.mapNotNull { it["id"].int() })
         assertTrue("EpisodeSearch" in app.commands)
     }
+
+    @Test
+    fun `a pack's item, named by its lowest id, pauses and removes the whole pack`() = runTest {
+        val sent = mutableListOf<String>()
+        val sonarr = ApiClient(HttpClient(MockEngine { request ->
+            if (request.method == HttpMethod.Delete) sent += "DELETE ${request.url.encodedPath}?${request.url.encodedQuery}"
+            val records = listOf(82, 77, 79).joinToString(",", "[", "]") { """{"id":$it,"seriesId":1,"downloadId":"SAB_P","title":"Severance.S01"}""" }
+            respond(if (request.method == HttpMethod.Delete) "{}" else """{"totalRecords":3,"records":$records}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        }), "Sonarr", "http://sonarr", "key")
+        val sab = relayarr.arr.SabnzbdControl(ApiClient(HttpClient(MockEngine { request ->
+            val form = (request.body as io.ktor.client.request.forms.FormDataContent).formData
+            sent += "SABnzbd ${form["mode"]} ${form["name"]} ${form["value"]}"
+            respond("""{"status":true}""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+        }), "SABnzbd", "http://sab", ""), "sabkey")
+        val actions = SonarrActions(sonarr, sab)
+        actions.control(relayarr.protocol.Control("pause", 77))
+        actions.fix(77, relayarr.protocol.Fix("remove"))
+        assertEquals(listOf("SABnzbd queue pause SAB_P", "DELETE /api/v3/queue/77?removeFromClient=true&blocklist=true"), sent)
+    }
 }
