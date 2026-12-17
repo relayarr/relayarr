@@ -153,7 +153,7 @@ class WindowsTest {
         val someoneElses = leftover(apps.resolve("radarr-7.0.3/Radarr/$name"))
         val scope = CoroutineScope(SupervisorJob())
         val supervisor = Supervisor(scope)
-        val owns: (Path) -> Boolean = { it.startsWith(apps.toAbsolutePath().normalize().resolve("sonarr-4.0.20")) }
+        val owns: (Path, List<String>) -> Boolean = { program, _ -> program.startsWith(apps.toAbsolutePath().normalize().resolve("sonarr-4.0.20")) }
         assertEquals(listOf(stray.pid()), Supervisor.running(owns).map { it.pid() })
         supervisor.start("sonarr", Launch(runsLong(), apps, emptyMap(), apps.resolve("run.log"), owns = owns))
         withTimeout(10.seconds) { while (supervisor.state("sonarr") !is Supervisor.State.Running) delay(10) }

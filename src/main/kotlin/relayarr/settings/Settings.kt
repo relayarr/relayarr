@@ -44,6 +44,8 @@ data class Settings(
     val firstRunDone: Boolean? = null,
     /** The household's own apps (by key) whose settings Relayarr may change from its page: each allowed once, there. */
     val allowed: Set<String> = emptySet(),
+    /** How `POST /setup.json` set Relayarr up, when it did. */
+    val unattended: Unattended? = null,
 ) {
     /** Whether the page still walks through the first run's steps. */
     val inFirstRun: Boolean get() = firstRunDone == false
@@ -119,6 +121,22 @@ data class Account(val username: String, val salt: String, val hash: String, val
 
 @Serializable
 data class Session(val tokenHash: String, val until: String)
+
+/**
+ * What `POST /setup.json` made the account with: its body's [hash] (as a password's, with its own [salt], as the body
+ * holds passwords) and the [answer] it gave, so the same body sent again is answered the same.
+ */
+@Serializable
+data class Unattended(val salt: String, val hash: String, val answer: JsonObject) {
+    fun matches(body: String): Boolean = MessageDigest.isEqual(Passwords.hash(body, salt).toByteArray(), hash.toByteArray())
+
+    companion object {
+        fun of(body: String, answer: JsonObject): Unattended {
+            val salt = Passwords.salt()
+            return Unattended(salt, Passwords.hash(body, salt), answer)
+        }
+    }
+}
 
 /**
  * How Relayarr gets one app: [OWN] (it runs it), [MINE] (the household's, at [url] with [apiKey]) or [NONE]. Sonarr's

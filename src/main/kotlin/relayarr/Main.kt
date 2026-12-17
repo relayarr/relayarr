@@ -139,6 +139,7 @@ fun main(args: Array<String>) {
         address = env["RELAYARR_ADDRESS"]?.takeIf { it.isNotBlank() } ?: OwnApps.defaultAddress(relayarr.pairing.Forwarding.runningInContainer()),
         scope = background,
         trusted = { what -> launcher?.awaitTrusted(what) },
+        sharedApps = env["RELAYARR_APPS_DIR"]?.trim()?.ifEmpty { null }?.let { java.nio.file.Path.of(it) },
     )
     val tls = bare.httpsPort?.let { Tls(data) }
     lateinit var pairings: Pairings
@@ -220,6 +221,7 @@ fun main(args: Array<String>) {
             val before = runtime.core.config.name
             runtime.rebuild(effective())
             if (runtime.core.config.name != before) advertise(runtime.core.config.name)
+            admin.applyWaiting()
             releases.settingsChanged()
         }
     }
@@ -237,7 +239,9 @@ fun main(args: Array<String>) {
             log.info("Relayarr stopped cleanly")
         })
         // The apps set up as they come up, on every start, while the protocol already answers.
+        runtime.whenSetUp = { app -> admin.applyWaiting(app) }
         runtime.start()
+        launch { admin.applyWaiting() }
         launch {
             while (true) {
                 delay(PRUNE_EVERY)

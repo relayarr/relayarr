@@ -8,12 +8,17 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
@@ -28,6 +33,11 @@ import kotlin.time.Duration.Companion.minutes
  * that was whole is kept rather than downloaded again. What's installed is checked against its tree hash again before
  * every start ([verify]); one that no longer matches is fetched afresh. Once it's there, earlier versions are let go,
  * but for the previous pin's ([AppBuild.previous]), which goes on running while a new pin is fetched.
+ *
+ * A [shared] folder (`RELAYARR_APPS_DIR`) may be used by several Relayarrs on one machine at once: each fetch of a
+ * version holds that version's lock file there (`<name>-<version>.lock`) while it checks what's there and fetches it, so
+ * a second Relayarr waits for the first and uses its copy; nothing in it is let go, as another may still run it, and an
+ * install that doesn't check is moved aside, never deleted, before it's fetched afresh.
  */
 class AppFetch(
     val name: String,
@@ -40,6 +50,7 @@ class AppFetch(
     private val unpack: ((archive: Path, into: Path) -> Unit)? = null,
     /** False only to work out a new build's tree hash (`relayarr tree-of`): every part still checked by its sha256. */
     private val checkTree: Boolean = true,
+    private val shared: Boolean = false,
 ) {
     sealed interface State {
         data object Waiting : State
@@ -91,29 +102,29 @@ class AppFetch(
 
     /** Fetches it until it's there and checked, trying again after a failure; returns once it's whole. */
     suspend fun fetch() {
-        if (isReady()) {
-            val wrong = verify()
-            if (wrong == null) {
-                state = State.Ready
-                return
-            }
-            log.warn("{}: fetching it afresh", wrong)
-            withContext(Dispatchers.IO) { deleteTree(installed) }
-        }
-        val download = download ?: run {
-            val why = "$name has no build for this machine (${platform ?: "unknown"})"
-            state = State.Failed(why, Instant.MAX)
-            throw IOException(why)
-        }
         var attempt = 0
         while (true) {
             try {
-                once(download)
+                exclusive {
+                    if (isReady()) {
+                        val wrong = verify() ?: return@exclusive
+                        log.warn("{}: fetching it afresh", wrong)
+                        withContext(Dispatchers.IO) { clear(installed) }
+                    }
+                    val download = download ?: run {
+                        val why = "$name has no build for this machine (${platform ?: "unknown"})"
+                        state = State.Failed(why, Instant.MAX)
+                        throw NoBuild(why)
+                    }
+                    once(download)
+                }
                 state = State.Ready
-                tidy()
+                if (!shared) tidy()
                 return
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: NoBuild) {
+                throw IOException(e.message)
             } catch (e: Exception) {
                 log.warn("Couldn't fetch {} {}: {}", name, build.version, e.message)
                 val wait = retryAfter(attempt++)
@@ -122,6 +133,41 @@ class AppFetch(
                 delay(wait)
             }
         }
+    }
+
+    private class NoBuild(why: String) : Exception(why)
+
+    /**
+     * [block] alone: in a [shared] folder, while holding this version's lock file there, which another Relayarr's
+     * fetch of it holds too (and another fetch in this one, by [jvmLocks], as a lock file is held for a whole process).
+     */
+    private suspend fun exclusive(block: suspend () -> Unit) {
+        if (!shared) return block()
+        withContext(Dispatchers.IO) { Files.createDirectories(folder) }
+        val file = folder.resolve("$name-${build.version}.lock").toAbsolutePath().normalize()
+        jvmLocks.computeIfAbsent(file) { Mutex() }.withLock {
+            FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+                // Interrupted when the fetch is cancelled, so a Relayarr stopping never waits on another's download.
+                val lock = runInterruptible(Dispatchers.IO) { channel.lock() }
+                try {
+                    block()
+                } finally {
+                    lock.release()
+                }
+            }
+        }
+    }
+
+    /**
+     * An install that isn't whole or doesn't check, out of its place: deleted, or in a [shared] folder moved aside
+     * (`<name>-<version>.bad-<n>`), as another Relayarr may be running it.
+     */
+    private fun clear(path: Path) {
+        if (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
+        if (!shared) return deleteTree(path)
+        val aside = generateSequence(1) { it + 1 }.map { path.resolveSibling("${path.fileName}.bad-$it") }.first { !Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
+        Files.move(path, aside, StandardCopyOption.ATOMIC_MOVE)
+        log.warn("{} moved aside to {}", path, aside)
     }
 
     /** The archives this build is made of, in order: its own, then its [Download.parts], then its lock's wheels. */
@@ -158,7 +204,7 @@ class AppFetch(
             val tree = TreeHash.of(unpacking)
             if (checkTree && tree != download.tree) throw IOException("its unpacked files aren't the build pinned (tree $tree)")
             makeReadOnly(unpacking)
-            deleteTree(installed)
+            clear(installed)
             Files.move(unpacking, installed, StandardCopyOption.ATOMIC_MOVE)
             archives.forEach(Files::deleteIfExists)
         }
@@ -245,6 +291,7 @@ class AppFetch(
 
     companion object {
         private val log = LoggerFactory.getLogger(AppFetch::class.java)
+        private val jvmLocks = java.util.concurrent.ConcurrentHashMap<Path, Mutex>()
         private const val MB = 1_000_000
         private const val BUFFER = 64 * 1024
         private val RETRIES = listOf(1.minutes, 2.minutes, 5.minutes, 15.minutes, 30.minutes)

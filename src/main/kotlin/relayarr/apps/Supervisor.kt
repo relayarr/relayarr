@@ -41,11 +41,11 @@ data class Launch(
      */
     val askToStop: (suspend () -> Unit)? = null,
     /**
-     * Whether a program (its full path) is one of this app's own (in one of its installs): a process running one that
-     * isn't the Supervisor's own child was left behind (Relayarr ended without ending it), and is ended before this app
-     * starts again, so it doesn't hold the app's port and database. Null for none.
+     * Whether a process, by its program (its full path) and its arguments, is one of this app's own: one that isn't the
+     * Supervisor's own child was left behind (Relayarr ended without ending it), and is ended before this app starts
+     * again, so it doesn't hold the app's port and database. Null for none.
      */
-    val owns: ((program: Path) -> Boolean)? = null,
+    val owns: ((program: Path, arguments: List<String>) -> Boolean)? = null,
 )
 
 /**
@@ -236,10 +236,12 @@ class Supervisor(
         private val ASK_WITHIN = 5.seconds
         private val LEFTOVER_WAIT = 10.seconds
 
-        /** The processes (other than this one) running a program [owns] says is its. */
-        fun running(owns: (Path) -> Boolean): List<ProcessHandle> = ProcessHandle.allProcesses().toList().filter { process ->
+        /** The processes (other than this one) that [owns] says are its, by their program and arguments. */
+        fun running(owns: (Path, List<String>) -> Boolean): List<ProcessHandle> = ProcessHandle.allProcesses().toList().filter { process ->
+            val info = process.info()
+            val arguments = info.arguments().map { it.toList() }.orElse(emptyList())
             process.pid() != ProcessHandle.current().pid() &&
-                process.info().command().map { runCatching { owns(Path.of(it).toAbsolutePath().normalize()) }.getOrDefault(false) }.orElse(false)
+                info.command().map { runCatching { owns(Path.of(it).toAbsolutePath().normalize(), arguments) }.getOrDefault(false) }.orElse(false)
         }
 
         fun restartDelay(attempt: Int): Duration = RESTARTS.getOrElse(attempt) { RESTARTS.last() }
