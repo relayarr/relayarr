@@ -179,7 +179,8 @@ On every start, the same way each time. An app Relayarr runs itself is its own; 
 - **`plan`** (the default, for apps already running, such as your own Sonarr and Radarr): it changes nothing, and says
   in its log what `adopt` would add and what it suggests (never as a problem in its sources' health: apps that work
   are fine).
-- **`adopt`**, once you've seen the plan: it never edits anything of yours. It only adds what's missing, beside what's
+- **`adopt`**, once you've seen the plan: by itself it never edits anything of yours (only a setting you apply
+  yourself on its page does: [Your apps' settings](#your-apps-settings)). It only adds what's missing, beside what's
   there, each addition its own and named so: a root folder where there's none at all, "Relayarr SABnzbd" where
   there's no download client at all, "Relayarr Sonarr" and "Relayarr Radarr" in Prowlarr where it has none of that
   kind. What it would change of yours (hardlinks, a recycle bin) it only suggests, in the log. It adds no quality
@@ -216,6 +217,33 @@ streaming sticks pass it through to a TV that can't decode it, and playback stop
 What couldn't be set up shows in each source's health, and so does what it still needs from you (your Usenet
 provider and indexer, while they're not set). You give those in `.env` (and, soon, on Relayarr's own page); Couchdog
 never asks for them.
+
+## Your apps' settings
+
+Relayarr's page (Settings, **Your apps' settings**) has the settings people most often look for, for the apps it uses,
+yours or its own. Each shows its value as read from the app now, and changes only when you press its **Apply**:
+Relayarr never changes one by itself. After applying, the page reads the app again to show what it has; an app that
+refuses says why, in its own words. While `RELAYARR_SETUP` is `plan` (or `off`), Apply on your own apps only says what
+it would change, and changes nothing; on the apps Relayarr runs itself it always applies.
+
+- **Sonarr and Radarr**:
+  - **Quality profile for new shows / films**: the profile the titles Relayarr adds to yours get (the same choice as on
+    Your apps; Relayarr's own apps keep its own profile). The two settings below are scored in this profile.
+  - **Only the title's original language**: turns down releases in any other language (a dubbed film, say). It uses a
+    custom format matching "language is not Original" (adding one, "Not original language", where there's none like
+    it), scored -10000. Applied off, its score goes back to 0.
+  - **Prefer smaller files (x265)**: a custom format for x265/HEVC release titles (adding one, "x265", where there's
+    none like it), scored +50, so among releases otherwise alike the smaller x265 one wins. Off, 0.
+
+  Formats are found by what they match, never by name, so one of yours that does the same is used rather than a
+  second added beside it. Formats stay once added (Sonarr and Radarr list every format in every profile), so off is a
+  score of 0.
+- **SABnzbd** (through its API, `get_config` and `set_config`):
+  - **Download speed limit**, in MB/s, with an optional window at full speed (at night, say). It's kept as the speed
+    lines (`speedlimit`) of SABnzbd's own schedule, so it holds after a restart, and set at once for now; applying
+    replaces the speed lines your schedule had, and leaves its other lines as they are.
+  - **Remove failed downloads automatically**: a `remove_failed` line in its schedule, every night at 04:00, which
+    removes failed downloads and their files, long after Sonarr and Radarr have seen them fail.
 
 ## Settings
 
@@ -312,6 +340,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   changing quality, choosing episodes and seasons, looking titles up, sorting out a stuck download, renaming, pausing
   downloads, and following a show by TheTVDB's numbering. Each action is done once per key (`Idempotency-Key`), and
   asked again with the same key gets the same answer.
+- The apps' most-asked-for settings on its page, each applied only when you press its Apply (above).
 - Running Sonarr, Radarr, Prowlarr and SABnzbd itself: upstream's own builds fetched and checked, supervised as its
   children.
 - Updating itself in its container: getting the new version ready, then switching to it when Couchdog asks (`GET` and

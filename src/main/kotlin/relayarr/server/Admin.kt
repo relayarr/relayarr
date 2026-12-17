@@ -83,6 +83,11 @@ class Admin(
     private val checks = Checks(http)
     private val httpClient = http
 
+    /** The apps' popular settings on the Settings tab, each applied only by its own Apply. */
+    private val appSettings = AppSettings(http, own, runtime) { app, profile ->
+        settings.update { s -> s.copy(apps = s.apps + (app.key to (s.apps[app.key] ?: preset(app)).copy(profile = profile))) }
+    }
+
     /** Sign-in tries that failed lately, by client and username: past [TRIES] a minute, that one waits. */
     private val signIns = TryLimit(TRIES, java.time.Duration.ofMinutes(1))
 
@@ -281,6 +286,14 @@ class Admin(
                 }
                 settings.update { it.copy(name = name.ifEmpty { null }) }
                 call.respondRedirect("/settings?saved=name")
+            }
+        }
+        post("/settings/app/{app}/{setting}") {
+            signedInOr {
+                val app = OwnApp.entries.firstOrNull { it.key == call.parameters["app"] } ?: return@signedInOr call.respondRedirect("/settings")
+                val applied = appSettings.apply(app, call.parameters["setting"].orEmpty(), call.receiveParameters())
+                // The page as the app is now: every value read again, how it went beside the setting.
+                html(Ui.layout("Settings", settingsPage(applied = applied), Ui.Tab.SETTINGS, signedIn = true), if (applied.refused != null) HttpStatusCode.UnprocessableEntity else HttpStatusCode.OK)
             }
         }
         post("/settings/releases") {
@@ -787,7 +800,12 @@ ${plain?.let { """<p class="quiet">Couchdog on this same machine can use <code>$
 
     private fun minutesLeft(until: java.time.Instant) = Duration.between(connector.clock.instant(), until).toMinutes().coerceAtLeast(0) + 1
 
-    private fun RoutingContext.settingsPage(nameProblem: String? = null, name: String? = null, passwordProblems: Map<String, String> = emptyMap()): String {
+    private suspend fun RoutingContext.settingsPage(
+        nameProblem: String? = null,
+        name: String? = null,
+        passwordProblems: Map<String, String> = emptyMap(),
+        applied: relayarr.popular.Applied? = null,
+    ): String {
         val s = settings.get()
         val saved = call.request.queryParameters["saved"]
         return """
@@ -816,7 +834,8 @@ ${Ui.field("Current password", "current", type = "password", attrs = "autocomple
 ${Ui.field("New password", "password", type = "password", attrs = "autocomplete=\"new-password\" required", error = passwordProblems["password"])}
 ${Ui.field("Confirm new password", "confirm", type = "password", attrs = "autocomplete=\"new-password\" required", error = passwordProblems["confirm"])}
 <div class="actions"><button class="primary">Change password</button></div>
-</form>"""
+</form>
+${appSettings.section(applied)}"""
     }
 
     // -- Answers -----------------------------------------------------------------------------------------------------
