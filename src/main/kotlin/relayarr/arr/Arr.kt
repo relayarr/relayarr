@@ -59,10 +59,11 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
             ownLines = lines
             lines.forEach { log.info("{} says: {}", client.name, it) }
         }
+        // The disk before the names: its being nearly full matters more than which titles a line names.
+        val full = withinOrNull(left()) { disk() }?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
         val gone = checks.mapNotNull { it.source }.distinct().mapNotNull { source ->
             HealthWords.removedChecks[source]?.let { path -> source to goneTitles(path, left()) }
         }.toMap()
-        val full = withinOrNull(left()) { disk() }?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
         HealthWords.of(client.name, checks, gone) + listOfNotNull(full)
     } catch (e: NotItsApi) {
         listOf("Something other than ${client.name} answered at its address.")
