@@ -4,7 +4,8 @@ package relayarr.arr
  * Sonarr's and Radarr's own health checks in the household's words: Couchdog shows a source's health as its own, so
  * each check that matters becomes one short, plain sentence written by Relayarr (an app's download client failing, its
  * library folder gone, its indexers down), and the rest, noise for a household (update notices, a proxy, system time,
- * "allowed hosts"), is left to Relayarr's log and page, where the apps' own lines are kept in full.
+ * "allowed hosts"), is left to Relayarr's log and page, where the apps' own lines are kept in full. An error it has no
+ * sentence for is said in the app's own words, as a TV showing them has no way to open Relayarr's page.
  */
 object HealthWords {
     /** One of the app's health checks: its [source] (the check's name), [type] and [message], as its API gives them. */
@@ -24,11 +25,28 @@ object HealthWords {
         "IndexerStatusCheck", "IndexerLongTermStatusCheck" -> "$app's indexers aren't answering, so it can't find downloads."
         "IndexerRssCheck", "IndexerSearchCheck" -> noIndexer(app)
         "RecyclingBinCheck" -> "$app can't write to its recycle bin, so deleted files aren't kept."
+        "RemovedSeriesCheck" -> gone(app, check.message, "tvdbid", "TheTVDB", "shows")
+        "RemovedMovieCheck" -> gone(app, check.message, "tmdbid", "TMDb", "films")
         // Never the household's business: said in Relayarr's log and on its page alone.
         "UpdateCheck", "ProxyCheck", "SystemTimeCheck", "PackageGlobalMessageCheck", "ApiKeyValidationCheck", "AppDataLocationCheck",
         "IndexerJackettAllCheck", "ImportListStatusCheck", "NotificationStatusCheck", "DotnetVersionCheck", "MonoVersionCheck" -> null
-        // Another error: that something's wrong, in plain words; another warning, only on Relayarr's page.
-        else -> if (check.type == "error") "$app reports a problem. Relayarr's page has the details." else null
+        // Another error: that something's wrong, in the app's own words; another warning, only on Relayarr's page.
+        else -> if (check.type != "error") null
+        else check.message?.trim()?.takeIf { it.isNotEmpty() }?.let { "$app reports a problem: ${it.removeSuffix(".")}." }
+            ?: "$app reports a problem. Relayarr's page has the details."
+    }
+
+    /**
+     * Titles the app has that its catalogue ([catalogue], by its [idName] ids) no longer lists, by name: "Series A (tvdbid
+     * 1), B (tvdbid 2) were removed from TheTVDB" says A and B. Without names in it, how many of its [kind].
+     */
+    private fun gone(app: String, message: String?, idName: String, catalogue: String, kind: String): String {
+        val names = Regex("""(?:^\S+ |, )(.+?) \($idName \d+\)""").findAll(message.orEmpty()).map { it.groupValues[1] }.toList()
+        return when (names.size) {
+            0 -> "Some of $app's $kind are no longer on $catalogue, so $app can't keep them up to date."
+            1 -> "${names.single()} is no longer on $catalogue, so $app can't keep it up to date."
+            else -> "${names.dropLast(1).joinToString(", ")} and ${names.last()} are no longer on $catalogue, so $app can't keep them up to date."
+        }
     }
 
     /** The library's disk nearly full: under 5% or under 10 GB free. */

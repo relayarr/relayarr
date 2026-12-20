@@ -240,14 +240,37 @@ class ArrSourcesTest {
                 "Radarr can't move finished downloads into the library.",
                 "Radarr's library folder is missing or can't be written to.",
                 "Radarr's indexers aren't answering, so it can't find downloads.",
-                "Radarr reports a problem. Relayarr's page has the details.",
+                "Radarr reports a problem: SomethingNew said in Sonarr's own words.",
             ),
             words,
         )
-        assertTrue(words.none { "Sonarr's own words" in it })
+        assertTrue(words.none { "SomethingElse" in it || "ProxyCheck" in it }, "a warning it has no sentence for, and noise, left out")
+        assertEquals(
+            listOf("Radarr reports a problem. Relayarr's page has the details."),
+            relayarr.arr.HealthWords.of("Radarr", listOf(relayarr.arr.HealthWords.Check("SomethingNew", "error", " "))),
+            "an error saying nothing",
+        )
         assertEquals("The library's disk is nearly full (8 GB free).", relayarr.arr.HealthWords.diskNearlyFull(8_000_000_000, 4_000_000_000_000))
         assertEquals("The library's disk is nearly full (40 GB free).", relayarr.arr.HealthWords.diskNearlyFull(40_000_000_000, 1_000_000_000_000), "under 5%")
         kotlin.test.assertNull(relayarr.arr.HealthWords.diskNearlyFull(500_000_000_000, 2_000_000_000_000))
+    }
+
+    @Test
+    fun `a title gone from the app's catalogue is named`() {
+        fun said(app: String, source: String, message: String) = relayarr.arr.HealthWords.of(app, listOf(relayarr.arr.HealthWords.Check(source, "error", message))).single()
+        assertEquals(
+            "Example Show: Extras is no longer on TheTVDB, so Sonarr can't keep it up to date.",
+            said("Sonarr", "RemovedSeriesCheck", "Series Example Show: Extras (tvdbid 12345) was removed from TheTVDB"),
+        )
+        assertEquals(
+            "Foo, Bar (2020) and Baz are no longer on TheTVDB, so Sonarr can't keep them up to date.",
+            said("Sonarr", "RemovedSeriesCheck", "Series Foo (tvdbid 1), Bar (2020) (tvdbid 2), Baz (tvdbid 3) were removed from TheTVDB"),
+        )
+        assertEquals(
+            "Heat is no longer on TMDb, so Radarr can't keep it up to date.",
+            said("Radarr", "RemovedMovieCheck", "Movie Heat (tmdbid 949) was removed from TMDb"),
+        )
+        assertEquals("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.", said("Sonarr", "RemovedSeriesCheck", "Something else"))
     }
 
     @Test
