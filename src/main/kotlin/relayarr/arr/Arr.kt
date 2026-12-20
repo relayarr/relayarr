@@ -57,11 +57,8 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
             lines.forEach { log.info("{} says: {}", client.name, it) }
         }
         val full = runCatching { disk() }.getOrNull()?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
-        // The titles a removed check is about, from the app's list (its message is in its UI language): none if unread.
         val gone = checks.mapNotNull { it.source }.distinct().mapNotNull { source ->
-            HealthWords.removedChecks[source]?.let { path ->
-                source to runCatching { client.get(path).arr().filter { it["status"].str() == "deleted" }.mapNotNull { it["title"].str() } }.getOrDefault(emptyList())
-            }
+            HealthWords.removedChecks[source]?.let { path -> source to goneTitles(path) }
         }.toMap()
         HealthWords.of(client.name, checks, gone) + listOfNotNull(full)
     } catch (e: NotItsApi) {
@@ -71,6 +68,23 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
         listOf(if (e.status in REFUSED) "${client.name} turned down Relayarr's key: check it on Relayarr's page." else "${client.name} isn't working as it should.")
     } catch (e: java.io.IOException) {
         listOf("${client.name} isn't answering.")
+    }
+
+    // The whole library, so read within health's time and kept a while: a removed title stays flagged until it's deleted.
+    private val gone = java.util.concurrent.ConcurrentHashMap<String, Kept<List<String>>>()
+
+    /**
+     * The titles a removed check is about, from the app's list at [path] (its message is in its UI language, so the
+     * names come from here): none when it can't be read in time, which the sentence then says without names.
+     */
+    private suspend fun goneTitles(path: String): List<String> = try {
+        gone.computeIfAbsent(path) {
+            Kept(SETTINGS_FOR) { client.getWithin(HEALTH_WITHIN, path).arr().filter { it["status"].str() == "deleted" }.mapNotNull { it["title"].str() } }
+        }.get()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        emptyList()
     }
 
     /** Its root folders, in Couchdog's space. */
