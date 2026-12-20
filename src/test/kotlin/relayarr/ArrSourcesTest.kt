@@ -240,14 +240,74 @@ class ArrSourcesTest {
                 "Radarr can't move finished downloads into the library.",
                 "Radarr's library folder is missing or can't be written to.",
                 "Radarr's indexers aren't answering, so it can't find downloads.",
-                "Radarr reports a problem. Relayarr's page has the details.",
+                "Radarr reports a problem: SomethingNew said in Sonarr's own words.",
             ),
             words,
         )
-        assertTrue(words.none { "Sonarr's own words" in it })
+        assertTrue(words.none { "SomethingElse" in it || "ProxyCheck" in it }, "a warning it has no sentence for, and noise, left out")
+        assertEquals(
+            listOf("Radarr reports a problem. Relayarr's page has the details."),
+            relayarr.arr.HealthWords.of("Radarr", listOf(relayarr.arr.HealthWords.Check("SomethingNew", "error", " "))),
+            "an error saying nothing",
+        )
         assertEquals("The library's disk is nearly full (8 GB free).", relayarr.arr.HealthWords.diskNearlyFull(8_000_000_000, 4_000_000_000_000))
         assertEquals("The library's disk is nearly full (40 GB free).", relayarr.arr.HealthWords.diskNearlyFull(40_000_000_000, 1_000_000_000_000), "under 5%")
         kotlin.test.assertNull(relayarr.arr.HealthWords.diskNearlyFull(500_000_000_000, 2_000_000_000_000))
+    }
+
+    @Test
+    fun `a title gone from the app's catalogue is named, from the app's own list`() {
+        fun said(app: String, source: String, names: List<String>) = relayarr.arr.HealthWords.of(
+            app, listOf(relayarr.arr.HealthWords.Check(source, "error", "Die Serie X wurde aus TheTVDB entfernt")), mapOf(source to names),
+        ).single()
+        assertEquals("Example Show: Extras is no longer on TheTVDB, so Sonarr can't keep it up to date.", said("Sonarr", "RemovedSeriesCheck", listOf("Example Show: Extras")))
+        assertEquals(
+            "Love, Death & Robots, Bar (2020) and Baz are no longer on TheTVDB, so Sonarr can't keep them up to date.",
+            said("Sonarr", "RemovedSeriesCheck", listOf("Love, Death & Robots", "Bar (2020)", "Baz")),
+        )
+        assertEquals("A, B and 3 others are no longer on TMDb, so Radarr can't keep them up to date.", said("Radarr", "RemovedMovieCheck", listOf("A", "B", "C", "D", "E")))
+        assertEquals("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.", said("Sonarr", "RemovedSeriesCheck", emptyList()))
+    }
+
+    @Test
+    fun `another error in the app's own words, on one line, short, ending once`() {
+        fun said(message: String) = relayarr.arr.HealthWords.of("Radarr", listOf(relayarr.arr.HealthWords.Check("SomethingNew", "error", message))).single()
+        assertEquals("Radarr reports a problem: Is the disk full?", said("Is the disk full?"))
+        assertEquals("Radarr reports a problem: It stopped (code 3).", said("It stopped (code 3)"))
+        assertEquals("Radarr reports a problem: Two lines here.", said("Two lines\n  here."))
+        val long = said("x".repeat(500))
+        assertTrue(long.endsWith("…"))
+        assertEquals("Radarr reports a problem: ".length + 200, long.length)
+    }
+
+    @Test
+    // In real time: health's wait is the wall clock's, which a test's virtual time would skip.
+    fun `a removed show is named from Sonarr's series, whatever language its message is in`() = kotlinx.coroutines.runBlocking<Unit> {
+        val answers = sonarrAnswers + mapOf(
+            "/api/v3/health" to """[{"source":"RemovedSeriesCheck","type":"error","message":"Die Serie Gone (tvdbid 9) wurde aus TheTVDB entfernt"}]""",
+            "/api/v3/series" to """[{"id":1,"title":"Kept","status":"continuing"},{"id":2,"title":"Gone Show","status":"deleted"}]""",
+        )
+        assertEquals(listOf("Gone Show is no longer on TheTVDB, so Sonarr can't keep it up to date."), SonarrShows(client("Sonarr", answers), PathMap()).problems())
+    }
+
+    @Test
+    // In real time, as health's own: its deadline is the wall clock's.
+    fun `a library too slow to read leaves the names out, within health's time, and isn't read again at once`() = kotlinx.coroutines.runBlocking<Unit> {
+        var listReads = 0
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v3/health" -> respond("""[{"source":"RemovedSeriesCheck","type":"error","message":"…"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                "/api/v3/series" -> { listReads++; kotlinx.coroutines.delay(30_000); respond("[]", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }
+                else -> respond("[]", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            }
+        }
+        val shows = SonarrShows(ApiClient(HttpClient(engine), "Sonarr", "http://x", "key"), PathMap())
+        val started = System.nanoTime()
+        val said = listOf("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.")
+        assertEquals(said, shows.problems())
+        assertTrue(System.nanoTime() - started < 4_900_000_000L, "within health's time")
+        assertEquals(said, shows.problems())
+        assertEquals(1, listReads, "not read again straight after running out of time")
     }
 
     @Test

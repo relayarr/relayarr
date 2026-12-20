@@ -49,6 +49,9 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
      * answering, or refusing the key, said so. Its own lines are kept ([ownLines]) and logged as they change.
      */
     suspend fun problems(): List<String> = try {
+        // One deadline for the whole answer (health has 5 s in all, spec §6.5): what follows the app's health gets what's left.
+        val started = TimeSource.Monotonic.markNow()
+        val left = { (HEALTH_WITHIN - started.elapsedNow()).coerceAtLeast(KDuration.ZERO) }
         val checks = client.getWithin(HEALTH_WITHIN, "/api/v3/health").arr().filter { it["type"].str() in TROUBLE }
             .map { HealthWords.Check(it["source"].str(), it["type"].str(), it["message"].str()) }
         val lines = checks.mapNotNull { it.message }
@@ -56,8 +59,12 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
             ownLines = lines
             lines.forEach { log.info("{} says: {}", client.name, it) }
         }
-        val full = runCatching { disk() }.getOrNull()?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
-        HealthWords.of(client.name, checks) + listOfNotNull(full)
+        // The disk before the names: its being nearly full matters more than which titles a line names.
+        val full = withinOrNull(left()) { disk() }?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
+        val gone = checks.mapNotNull { it.source }.distinct().mapNotNull { source ->
+            HealthWords.removedChecks[source]?.let { path -> source to goneTitles(path, left()) }
+        }.toMap()
+        HealthWords.of(client.name, checks, gone) + listOfNotNull(full)
     } catch (e: NotItsApi) {
         listOf("Something other than ${client.name} answered at its address.")
     } catch (e: ApiException) {
@@ -65,6 +72,36 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
         listOf(if (e.status in REFUSED) "${client.name} turned down Relayarr's key: check it on Relayarr's page." else "${client.name} isn't working as it should.")
     } catch (e: java.io.IOException) {
         listOf("${client.name} isn't answering.")
+    }
+
+    // The whole library, so kept a while (a removed title stays flagged until it's deleted), and a read that failed or ran
+    // out of time isn't tried again for a while either, so a library too big to read in time costs one slow poll per wait.
+    private val gone = java.util.concurrent.ConcurrentHashMap<String, Kept<List<String>>>()
+    private val goneFailed = java.util.concurrent.ConcurrentHashMap<String, TimeSource.Monotonic.ValueTimeMark>()
+
+    /**
+     * The titles a removed check is about, from the app's list at [path] (its message is in its UI language, so the
+     * names come from here), read [within] what's left of health's time: none when it can't be, which the sentence then
+     * says without names.
+     */
+    private suspend fun goneTitles(path: String, within: KDuration): List<String> {
+        if (goneFailed[path]?.let { it.elapsedNow() < GONE_RETRY } == true) return emptyList()
+        val kept = gone.computeIfAbsent(path) {
+            Kept(SETTINGS_FOR) { client.get(path).arr().filter { it["status"].str() == "deleted" }.mapNotNull { it["title"].str() } }
+        }
+        return withinOrNull(within) { kept.get() }?.also { goneFailed.remove(path) }
+            ?: emptyList<String>().also { goneFailed[path] = TimeSource.Monotonic.markNow() }
+    }
+
+    /** [read] within [within], or null when it fails or runs out of time; a cancellation is passed on. */
+    private suspend fun <T> withinOrNull(within: KDuration, read: suspend () -> T): T? = try {
+        if (within <= KDuration.ZERO) null else kotlinx.coroutines.withTimeoutOrNull(within) { read() }
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        null
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /** Its root folders, in Couchdog's space. */
@@ -99,6 +136,9 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
 
     companion object {
         private val SETTINGS_FOR = 10.minutes
+
+        /** How long a library list that couldn't be read in time isn't tried again. */
+        private val GONE_RETRY = 2.minutes
 
         /** Inside Couchdog's 5 s for health (spec §6.5), so a slow app is said in the connector's own words. */
         private val log = LoggerFactory.getLogger(Arr::class.java)
