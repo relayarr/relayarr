@@ -5,19 +5,26 @@ package relayarr.arr
  * each check that matters becomes one short, plain sentence written by Relayarr (an app's download client failing, its
  * library folder gone, its indexers down), and the rest, noise for a household (update notices, a proxy, system time,
  * "allowed hosts"), is left to Relayarr's log and page, where the apps' own lines are kept in full. An error it has no
- * sentence for is said in the app's own words, as a TV showing them has no way to open Relayarr's page.
+ * sentence for is said in the app's own words, as an app showing them on a TV has no way to open Relayarr's page.
  */
 object HealthWords {
     /** One of the app's health checks: its [source] (the check's name), [type] and [message], as its API gives them. */
     data class Check(val source: String?, val type: String?, val message: String?)
 
-    /** The sentences for [checks] of [app] ("Sonarr"), each once, in the order of the checks. */
-    fun of(app: String, checks: List<Check>): List<String> = checks.mapNotNull { said(app, it) }.distinct()
+    /**
+     * The sentences for [checks] of [app] ("Sonarr"), each once, in the order of the checks. [gone]: by check (its
+     * source), the titles it's about, read from the app's own list: its messages are translated into its UI language.
+     */
+    fun of(app: String, checks: List<Check>, gone: Map<String, List<String>> = emptyMap()): List<String> =
+        checks.mapNotNull { said(app, it, gone[it.source].orEmpty()) }.distinct()
+
+    /** The checks about titles gone from the app's catalogue, and where the app lists its titles (each with its status). */
+    val removedChecks = mapOf("RemovedSeriesCheck" to "/api/v3/series", "RemovedMovieCheck" to "/api/v3/movie")
 
     /** Said when the app has no indexer it can search with: left out while Relayarr's own setup line already says it. */
     fun noIndexer(app: String) = "$app has no indexer to search with, so it can't find downloads."
 
-    private fun said(app: String, check: Check): String? = when (check.source) {
+    private fun said(app: String, check: Check, gone: List<String>): String? = when (check.source) {
         "DownloadClientCheck", "DownloadClientStatusCheck" -> "$app can't reach its download client, so nothing downloads."
         "DownloadClientRootFolderCheck", "ImportMechanismCheck", "RemotePathMappingCheck", "DownloadClientSortingCheck" ->
             "$app can't move finished downloads into the library."
@@ -25,29 +32,38 @@ object HealthWords {
         "IndexerStatusCheck", "IndexerLongTermStatusCheck" -> "$app's indexers aren't answering, so it can't find downloads."
         "IndexerRssCheck", "IndexerSearchCheck" -> noIndexer(app)
         "RecyclingBinCheck" -> "$app can't write to its recycle bin, so deleted files aren't kept."
-        "RemovedSeriesCheck" -> gone(app, check.message, "tvdbid", "TheTVDB", "shows")
-        "RemovedMovieCheck" -> gone(app, check.message, "tmdbid", "TMDb", "films")
+        "RemovedSeriesCheck" -> gone(app, gone, "TheTVDB", "shows")
+        "RemovedMovieCheck" -> gone(app, gone, "TMDb", "films")
         // Never the household's business: said in Relayarr's log and on its page alone.
         "UpdateCheck", "ProxyCheck", "SystemTimeCheck", "PackageGlobalMessageCheck", "ApiKeyValidationCheck", "AppDataLocationCheck",
         "IndexerJackettAllCheck", "ImportListStatusCheck", "NotificationStatusCheck", "DotnetVersionCheck", "MonoVersionCheck" -> null
         // Another error: that something's wrong, in the app's own words; another warning, only on Relayarr's page.
-        else -> if (check.type != "error") null
-        else check.message?.trim()?.takeIf { it.isNotEmpty() }?.let { "$app reports a problem: ${it.removeSuffix(".")}." }
-            ?: "$app reports a problem. Relayarr's page has the details."
+        else -> if (check.type != "error") null else own(app, check.message)
     }
 
     /**
-     * Titles the app has that its catalogue ([catalogue], by its [idName] ids) no longer lists, by name: "Series A (tvdbid
-     * 1), B (tvdbid 2) were removed from TheTVDB" says A and B. Without names in it, how many of its [kind].
+     * Titles the app has that its [catalogue] no longer lists ([names]), named: three at most, the rest counted. Without
+     * names (its list couldn't be read), that some of its [kind] are.
      */
-    private fun gone(app: String, message: String?, idName: String, catalogue: String, kind: String): String {
-        val names = Regex("""(?:^\S+ |, )(.+?) \($idName \d+\)""").findAll(message.orEmpty()).map { it.groupValues[1] }.toList()
+    private fun gone(app: String, names: List<String>, catalogue: String, kind: String): String {
+        val them = "so $app can't keep them up to date."
         return when (names.size) {
-            0 -> "Some of $app's $kind are no longer on $catalogue, so $app can't keep them up to date."
+            0 -> "Some of $app's $kind are no longer on $catalogue, $them"
             1 -> "${names.single()} is no longer on $catalogue, so $app can't keep it up to date."
-            else -> "${names.dropLast(1).joinToString(", ")} and ${names.last()} are no longer on $catalogue, so $app can't keep them up to date."
+            2, 3 -> "${names.dropLast(1).joinToString(", ")} and ${names.last()} are no longer on $catalogue, $them"
+            else -> "${names.take(2).joinToString(", ")} and ${names.size - 2} others are no longer on $catalogue, $them"
         }
     }
+
+    /** An error in the app's own words, on one line, cut at [OWN_MAX] characters, ending as a sentence ends. */
+    private fun own(app: String, message: String?): String {
+        val said = message.orEmpty().replace(Regex("\\s+"), " ").trim()
+        if (said.isEmpty()) return "$app reports a problem. Relayarr's page has the details."
+        val cut = if (said.length > OWN_MAX) said.take(OWN_MAX - 1).trimEnd() + "…" else said
+        return "$app reports a problem: $cut" + if (cut.last() in ".!?…") "" else "."
+    }
+
+    private const val OWN_MAX = 200
 
     /** The library's disk nearly full: under 5% or under 10 GB free. */
     fun diskNearlyFull(freeBytes: Long, totalBytes: Long): String? {

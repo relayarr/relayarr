@@ -256,21 +256,38 @@ class ArrSourcesTest {
     }
 
     @Test
-    fun `a title gone from the app's catalogue is named`() {
-        fun said(app: String, source: String, message: String) = relayarr.arr.HealthWords.of(app, listOf(relayarr.arr.HealthWords.Check(source, "error", message))).single()
+    fun `a title gone from the app's catalogue is named, from the app's own list`() {
+        fun said(app: String, source: String, names: List<String>) = relayarr.arr.HealthWords.of(
+            app, listOf(relayarr.arr.HealthWords.Check(source, "error", "Die Serie X wurde aus TheTVDB entfernt")), mapOf(source to names),
+        ).single()
+        assertEquals("Example Show: Extras is no longer on TheTVDB, so Sonarr can't keep it up to date.", said("Sonarr", "RemovedSeriesCheck", listOf("Example Show: Extras")))
         assertEquals(
-            "Example Show: Extras is no longer on TheTVDB, so Sonarr can't keep it up to date.",
-            said("Sonarr", "RemovedSeriesCheck", "Series Example Show: Extras (tvdbid 12345) was removed from TheTVDB"),
+            "Love, Death & Robots, Bar (2020) and Baz are no longer on TheTVDB, so Sonarr can't keep them up to date.",
+            said("Sonarr", "RemovedSeriesCheck", listOf("Love, Death & Robots", "Bar (2020)", "Baz")),
         )
-        assertEquals(
-            "Foo, Bar (2020) and Baz are no longer on TheTVDB, so Sonarr can't keep them up to date.",
-            said("Sonarr", "RemovedSeriesCheck", "Series Foo (tvdbid 1), Bar (2020) (tvdbid 2), Baz (tvdbid 3) were removed from TheTVDB"),
+        assertEquals("A, B and 3 others are no longer on TMDb, so Radarr can't keep them up to date.", said("Radarr", "RemovedMovieCheck", listOf("A", "B", "C", "D", "E")))
+        assertEquals("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.", said("Sonarr", "RemovedSeriesCheck", emptyList()))
+    }
+
+    @Test
+    fun `another error in the app's own words, on one line, short, ending once`() {
+        fun said(message: String) = relayarr.arr.HealthWords.of("Radarr", listOf(relayarr.arr.HealthWords.Check("SomethingNew", "error", message))).single()
+        assertEquals("Radarr reports a problem: Is the disk full?", said("Is the disk full?"))
+        assertEquals("Radarr reports a problem: It stopped (code 3).", said("It stopped (code 3)"))
+        assertEquals("Radarr reports a problem: Two lines here.", said("Two lines\n  here."))
+        val long = said("x".repeat(500))
+        assertTrue(long.endsWith("…"))
+        assertEquals("Radarr reports a problem: ".length + 200, long.length)
+    }
+
+    @Test
+    // In real time: health's wait is the wall clock's, which a test's virtual time would skip.
+    fun `a removed show is named from Sonarr's series, whatever language its message is in`() = kotlinx.coroutines.runBlocking<Unit> {
+        val answers = sonarrAnswers + mapOf(
+            "/api/v3/health" to """[{"source":"RemovedSeriesCheck","type":"error","message":"Die Serie Gone (tvdbid 9) wurde aus TheTVDB entfernt"}]""",
+            "/api/v3/series" to """[{"id":1,"title":"Kept","status":"continuing"},{"id":2,"title":"Gone Show","status":"deleted"}]""",
         )
-        assertEquals(
-            "Heat is no longer on TMDb, so Radarr can't keep it up to date.",
-            said("Radarr", "RemovedMovieCheck", "Movie Heat (tmdbid 949) was removed from TMDb"),
-        )
-        assertEquals("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.", said("Sonarr", "RemovedSeriesCheck", "Something else"))
+        assertEquals(listOf("Gone Show is no longer on TheTVDB, so Sonarr can't keep it up to date."), SonarrShows(client("Sonarr", answers), PathMap()).problems())
     }
 
     @Test

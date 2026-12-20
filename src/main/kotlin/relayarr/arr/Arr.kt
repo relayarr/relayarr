@@ -57,7 +57,13 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
             lines.forEach { log.info("{} says: {}", client.name, it) }
         }
         val full = runCatching { disk() }.getOrNull()?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
-        HealthWords.of(client.name, checks) + listOfNotNull(full)
+        // The titles a removed check is about, from the app's list (its message is in its UI language): none if unread.
+        val gone = checks.mapNotNull { it.source }.distinct().mapNotNull { source ->
+            HealthWords.removedChecks[source]?.let { path ->
+                source to runCatching { client.get(path).arr().filter { it["status"].str() == "deleted" }.mapNotNull { it["title"].str() } }.getOrDefault(emptyList())
+            }
+        }.toMap()
+        HealthWords.of(client.name, checks, gone) + listOfNotNull(full)
     } catch (e: NotItsApi) {
         listOf("Something other than ${client.name} answered at its address.")
     } catch (e: ApiException) {
