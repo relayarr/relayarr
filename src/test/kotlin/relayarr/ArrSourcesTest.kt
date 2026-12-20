@@ -291,6 +291,26 @@ class ArrSourcesTest {
     }
 
     @Test
+    // In real time, as health's own: its deadline is the wall clock's.
+    fun `a library too slow to read leaves the names out, within health's time, and isn't read again at once`() = kotlinx.coroutines.runBlocking<Unit> {
+        var listReads = 0
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v3/health" -> respond("""[{"source":"RemovedSeriesCheck","type":"error","message":"…"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+                "/api/v3/series" -> { listReads++; kotlinx.coroutines.delay(30_000); respond("[]", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) }
+                else -> respond("[]", HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            }
+        }
+        val shows = SonarrShows(ApiClient(HttpClient(engine), "Sonarr", "http://x", "key"), PathMap())
+        val started = System.nanoTime()
+        val said = listOf("Some of Sonarr's shows are no longer on TheTVDB, so Sonarr can't keep them up to date.")
+        assertEquals(said, shows.problems())
+        assertTrue(System.nanoTime() - started < 4_900_000_000L, "within health's time")
+        assertEquals(said, shows.problems())
+        assertEquals(1, listReads, "not read again straight after running out of time")
+    }
+
+    @Test
     fun `a season's aired episodes count whether or not Sonarr wants them`() {
         fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text)
         fun season(n: Int, counted: Int, total: Int, extra: String = "") = """{"seasonNumber":$n,"statistics":{"episodeCount":$counted,"totalEpisodeCount":$total$extra}}"""
