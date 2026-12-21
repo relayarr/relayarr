@@ -476,7 +476,7 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
 /** Radarr's cards: one film each. */
 class RadarrDownloads(radarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.systemUTC()) : ArrDownloads(radarr, sab, clock) {
     override fun itemPath(id: Int) = "/api/v3/movie/$id"
-    override val deletedName = "A deleted film"
+    override val deletedName = "A deleted movie"
     override fun ofTitle(ref: DownloadRef, record: JsonElement) = record["movieId"].int() == ref.title
     override suspend fun queue() = readQueue()
 
