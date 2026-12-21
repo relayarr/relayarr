@@ -167,6 +167,14 @@ class DownloadsTest {
     }
 
     @Test
+    fun `a deleted show sent with no name is named in words, never its number`() = runTest {
+        // Only series 1 is in this Sonarr: series 2 has been deleted.
+        val gone = SonarrDownloads(sonarr({ emptyList() }), sab("[]"), clock).status(listOf(DownloadRef(2, seasons = listOf(1)))).single()
+        assertEquals("gone", gone.state)
+        assertEquals("A deleted show", gone.name)
+    }
+
+    @Test
     fun `a failure moments ago, with nothing under way, is another copy being tried`() = runTest {
         val radarr = app("Radarr", mapOf(
             "/api/v3/movie/4" to movie,
