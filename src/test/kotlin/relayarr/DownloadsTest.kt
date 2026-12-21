@@ -162,6 +162,16 @@ class DownloadsTest {
         check(listOf(searching, gone))
         assertEquals("gone", gone.state)
         assertEquals("Inception", gone.name)
+        val unnamed = RadarrDownloads(radarr(null), sab, clock).status(listOf(DownloadRef(4))).single()
+        assertEquals("A deleted movie", unnamed.name, "sent with no name: words, never its number")
+    }
+
+    @Test
+    fun `a deleted show sent with no name is named in words, never its number`() = runTest {
+        // Only series 1 is in this Sonarr: series 2 has been deleted.
+        val gone = SonarrDownloads(sonarr({ emptyList() }), sab("[]"), clock).status(listOf(DownloadRef(2, seasons = listOf(1)))).single()
+        assertEquals("gone", gone.state)
+        assertEquals("A deleted show", gone.name)
     }
 
     @Test
