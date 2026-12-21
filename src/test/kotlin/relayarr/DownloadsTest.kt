@@ -162,6 +162,8 @@ class DownloadsTest {
         check(listOf(searching, gone))
         assertEquals("gone", gone.state)
         assertEquals("Inception", gone.name)
+        val unnamed = RadarrDownloads(radarr(null), sab, clock).status(listOf(DownloadRef(4))).single()
+        assertEquals("A deleted film", unnamed.name, "sent with no name: words, never its number")
     }
 
     @Test

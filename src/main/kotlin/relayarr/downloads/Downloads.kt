@@ -322,8 +322,11 @@ abstract class ArrDownloads(
         return ((mb - (job["mbleft"].double() ?: mb)) / mb).coerceIn(0.0, 1.0)
     }
 
+    /** What a deleted title's card is called when it was sent with no name (an older Couchdog): words, never its number. */
+    protected abstract val deletedName: String
+
     /** Deleted: the card keeps the name and poster it was sent with. */
-    protected fun gone(ref: DownloadRef) = DownloadStatus(ref = ref, name = ref.name?.takeIf { it.isNotBlank() } ?: "Title ${ref.title}", state = GONE, poster = ref.poster)
+    protected fun gone(ref: DownloadRef) = DownloadStatus(ref = ref, name = ref.name?.takeIf { it.isNotBlank() } ?: deletedName, state = GONE, poster = ref.poster)
 
     /** [id]'s series or movie as it is now; null when it's gone. */
     protected suspend fun item(id: Int): JsonElement? = found { arr.get(itemPath(id)) }
@@ -381,6 +384,7 @@ abstract class ArrDownloads(
 /** Sonarr's cards: a show's episodes, by season or one by one, counted episode by episode. */
 class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.systemUTC()) : ArrDownloads(sonarr, sab, clock) {
     override fun itemPath(id: Int) = "/api/v3/series/$id"
+    override val deletedName = "A deleted show"
     override fun ofTitle(ref: DownloadRef, record: JsonElement) = record["seriesId"].int() == ref.title
 
     override suspend fun queue() = readQueue("includeEpisode" to true)
@@ -472,6 +476,7 @@ class SonarrDownloads(sonarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
 /** Radarr's cards: one film each. */
 class RadarrDownloads(radarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.systemUTC()) : ArrDownloads(radarr, sab, clock) {
     override fun itemPath(id: Int) = "/api/v3/movie/$id"
+    override val deletedName = "A deleted film"
     override fun ofTitle(ref: DownloadRef, record: JsonElement) = record["movieId"].int() == ref.title
     override suspend fun queue() = readQueue()
 
