@@ -1,8 +1,9 @@
 <#
 .SYNOPSIS
   Checks run.iss, Setup's way of running a command (exit codes, one that can't start, folder names an account's
-  profile can have, Setup working under a path with & and brackets, its wizard enabled while it waits), and library.iss, by building test-run.iss with Inno Setup 7
-  and running it. Windows only. Exits 0 when every check passes.
+  profile can have, Setup working under a path with & and brackets, its wizard enabled while it waits), and
+  library.iss, by building test-run.iss with Inno Setup 7 and running it. Windows only. Exits 0 when every check
+  passes.
 
     windows/test-run.ps1 [-Iscc <ISCC.exe>]
 #>
@@ -15,8 +16,7 @@ if (-not $Iscc) {
     }
     if (-not $Iscc) { throw 'No Inno Setup 7 (ISCC.exe): pass -Iscc' }
 }
-# In the build folder, not %TEMP%: Defender takes a small Setup run from there for Trojan:Win32/Cloxer.
-$out = Join-Path $PSScriptRoot "..\build\test-run-$PID"
+$out = Join-Path ([IO.Path]::GetTempPath()) "relayarr-test-run-$PID"
 New-Item -ItemType Directory -Force $out | Out-Null
 try {
     & $Iscc /Q "/O$out" (Join-Path $PSScriptRoot 'test-run.iss')
