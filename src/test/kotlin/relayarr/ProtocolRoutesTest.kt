@@ -309,26 +309,13 @@ class ProtocolRoutesTest {
     }
 
     @Test
-    fun `a code typed with a dash, a space or neither pairs, and is used all the same`() {
-        for (written in listOf("%s-%s", "%s %s", "%s%s", " %s - %s ", "%s–%s")) {
-            withConnector {
-                val code = code()
-                val typed = written.format(code.take(3), code.drop(3))
-                val answer = pair(request(typed))
-                // The same six digits, written another way, is the same request again; the code is used.
-                assertEquals(answer, pair(request(code)))
-                refused(pairRaw(request(code, instance = "another")), HttpStatusCode.Unauthorized, "wrong_code")
-            }
-        }
-    }
-
-    @Test
-    fun `a wrong code written with a dash is wrong, and one with the wrong number of digits is too`() = withConnector {
+    fun `a wrong code is wrong, whatever its shape, and a dash or the wrong number of digits is wrong too`() = withConnector {
         val code = code()
         val wrong = if (code == "000000") "000001" else "000000"
-        refused(pairRaw(request("${wrong.take(3)}-${wrong.drop(3)}")), HttpStatusCode.Unauthorized, "wrong_code")
-        refused(pairRaw(request("${code.take(3)}-${code.drop(3)}7")), HttpStatusCode.Unauthorized, "wrong_code")
-        refused(pairRaw(request("${code.take(3)}-")), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request(wrong)), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request("${code.take(3)}-${code.drop(3)}")), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request("${code}7")), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request(code.take(3))), HttpStatusCode.Unauthorized, "wrong_code")
         assertEquals(code, code())
     }
 
@@ -581,7 +568,7 @@ class ProtocolRoutesTest {
         pair()
         val page = test.client.get("/").bodyAsText()
         val code = code()
-        assertTrue("${code.take(3)}-${code.drop(3)}" in page)
+        assertTrue("<span>${code.take(3)}</span>" in page && "<span>${code.drop(3)}</span>" in page)
         // How many Couchdogs, never which.
         assertTrue("Paired with one Couchdog." in page)
         assertTrue("couchdog:8787" !in page && "shows-2" !in page)

@@ -162,6 +162,13 @@ class AdminTest {
 
     private fun HttpResponse.to(): String? = headers["Location"]
 
+    /** Spec 5, "So it can be checked": the digits of [code] in [page]'s text, with only tags or whitespace between them, and no digit right before or after. */
+    private fun assertShowsCode(page: String, code: String) {
+        val between = """(?:\s|<[^>]*>)*"""
+        val shown = Regex("""(?<!\d)""" + code.toList().joinToString(between) + """(?!\d)""")
+        assertTrue(shown.containsMatchIn(page), "the page doesn't show the code $code as text: $page")
+    }
+
     /** One app's row on the home page. */
     private fun row(page: String, app: String) = page.substringAfter("<div class=\"approw\" data-app=\"$app\">").substringBefore("<div class=\"approw\"").substringBefore("</section>")
 
@@ -494,10 +501,10 @@ class AdminTest {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val code = connector.pairings.currentCode().first
         val page = get("/connect").bodyAsText()
-        assertTrue("${code.take(3)}-${code.drop(3)}" in page)
+        assertShowsCode(page, code)
         assertTrue("This Couchdog › Sources" in page)
         cookie = null
-        assertTrue(code.take(3) + "-" + code.drop(3) !in get("/connect").bodyAsText(), "never without signing in")
+        assertTrue("<span>${code.take(3)}</span>" !in get("/connect").bodyAsText(), "never without signing in")
         post("/sign-in", "username" to "me", "password" to "a long password")
         assertEquals(HttpStatusCode.BadRequest, post("/settings/name", "name" to "x".repeat(41)).status)
         post("/settings/name", "name" to "Basement")
@@ -523,21 +530,25 @@ class AdminTest {
         post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
         val code = connector.pairings.currentCode().first
         val page = get("/connect").bodyAsText()
-        // In the page as text, not only drawn by its script; and how long it lasts.
-        assertTrue(Regex(""">\s*${code.take(3)}-${code.drop(3)}\s*<""").containsMatchIn(page), page)
+        // In the page as text, not only drawn by its script (spec 5: only tags and whitespace between its digits, no digit beside it);
+        // its dash is drawn, not text; and how long it lasts.
+        assertShowsCode(page, code)
+        assertTrue("""<span>${code.take(3)}</span><span class="code-dash" aria-hidden="true"></span><span>${code.drop(3)}</span>""" in page, page)
         assertTrue("New code in 10 min" in page, page)
         // With HTTPS on, the certificate's check beside it (spec §5, step 1). The conformance kit can't sign in to see any of this.
         assertTrue("it must be <b class=\"mono\">4OYMIQUY</b>" in page, page)
         // After the first run, the code is on the home page, and Connect goes there.
         settings.update { it.copy(firstRunDone = true) }
         assertEquals("/#couchdog", get("/connect").to())
-        assertTrue(Regex(""">\s*${code.take(3)}-${code.drop(3)}\s*<""").containsMatchIn(get("/").bodyAsText()))
+        val home = get("/").bodyAsText()
+        assertShowsCode(home, code)
+        assertTrue("""<span class="code-dash" aria-hidden="true"></span>""" in home, home)
         cookie = null
         // Signed out: a browser is sent to sign in, a script told 401; never a 403, never a 200 showing something else.
         assertEquals("/sign-in", get("/connect").to())
         assertEquals(HttpStatusCode.Unauthorized, client.get("/connect") { header("Accept", "application/json") }.status)
         assertEquals(HttpStatusCode.Unauthorized, client.get("/connect/code") { header("Accept", "application/json") }.status)
-        assertTrue("4OYMIQUY" !in get("/connect").bodyAsText() && code.take(3) + "-" + code.drop(3) !in get("/connect").bodyAsText())
+        assertTrue("4OYMIQUY" !in get("/connect").bodyAsText() && "<span>${code.take(3)}</span>" !in get("/connect").bodyAsText())
     }
 
     @Test
