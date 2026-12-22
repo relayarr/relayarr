@@ -1,6 +1,7 @@
 package relayarr.server
 
 import java.time.Duration
+import relayarr.pairing.PairingCode
 
 /**
  * The connector's own small page (spec §5): the code to pair with, and over https its certificate's check, which the
@@ -28,12 +29,13 @@ internal suspend fun page(connector: Connector): String {
 @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ececf0; --quiet: #9a9aa2; } }
 body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 36rem; padding: 2rem 1rem; }
 .code { font: 600 2.5rem/1.2 ui-monospace, monospace; letter-spacing: .1em; }
+.code-dash::before { content: "\2013"; }
 .quiet { color: var(--quiet); font-size: .9rem; }
 ul { padding-left: 1.2rem; }
 </style></head><body>
 <h1>Relayarr</h1>
 <p>To add it to Couchdog, enter this code there with this connector's address.</p>
-<p><span class=code>${code.take(HALF)} ${code.drop(HALF)}</span><br><span class=quiet>It changes every 10 minutes: this one's good for about $minutes more.</span></p>
+<p><span class=code>${PairingCode.markup(code)}</span><br><span class=quiet>It changes every 10 minutes: this one's good for about $minutes more.</span></p>
 $check
 <h2>Sources</h2><ul>$sources</ul>
 <p class=quiet>$paired</p>
@@ -43,4 +45,3 @@ $check
 
 private fun esc(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-private const val HALF = 3

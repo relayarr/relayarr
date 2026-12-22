@@ -125,6 +125,7 @@ button.link { background: none; border: none; color: var(--link); padding: 0; fo
 .notice.error { background: var(--error-bg); color: var(--error); } .notice.warn { background: var(--warn-bg); color: var(--warn); } .notice.quiet { background: var(--soft); }
 .banner { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; } .banner > span { flex: 1 1 18rem; font-weight: 600; }
 .code { font: 650 2.4rem/1.15 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .12em; }
+.code-dash::before { content: "\2013"; }
 .mono { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; }
 .copy { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; } code { background: var(--soft); padding: .15rem .4rem; border-radius: .35rem; overflow-wrap: anywhere; }
 progress { width: 100%; height: .5rem; accent-color: var(--accent); }

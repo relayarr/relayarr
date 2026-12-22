@@ -303,7 +303,7 @@ class Pairings(
         val value = "%06d".format(random.nextInt(MILLION))
         val made = Code(value, clock.instant())
         val check = certificateCheck?.let { ", certificate check $it" } ?: ""
-        log.info("Pairing code: {} {} (for 10 minutes{})", value.take(3), value.drop(3), check)
+        log.info("Pairing code: {} (for 10 minutes{})", PairingCode.show(value), check)
         return made
     }
 

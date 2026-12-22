@@ -42,7 +42,7 @@ Couchdog connects to it.
    the page's button is **Save** (on the first run, **Continue**, and **I'll do this later** beside it: Relayarr can't download anything until a provider is added, and its home page reminds you; leaving the provider blank and pressing Continue does the same, and says so). Using the household's
    own SABnzbd and Prowlarr needs nothing here. Switching to Relayarr's own apps offers to copy the provider and
    indexers from the old ones.
-4. **Connect to Couchdog.** The pairing code (it changes every 10 minutes, and says so), the certificate fingerprint,
+4. **Connect to Couchdog.** The pairing code, shown with a dash between its halves, as `081-576` (it changes every 10 minutes, and says so; the dash is only drawn, the code is the six digits), the certificate fingerprint,
    Relayarr's address to copy, and three steps for Couchdog's side. Behind the sign-in: signed out, a browser is sent
    to sign in. The handshake names it as the pairing page (`/connect`, spec §5, revision 5), so Couchdog can link to it
    while pairing.

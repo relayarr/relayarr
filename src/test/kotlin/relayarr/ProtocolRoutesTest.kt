@@ -309,6 +309,17 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `a wrong code is wrong, whatever its shape, and a dash or the wrong number of digits is wrong too`() = withConnector {
+        val code = code()
+        val wrong = if (code == "000000") "000001" else "000000"
+        refused(pairRaw(request(wrong)), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request("${code.take(3)}-${code.drop(3)}")), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request("${code}7")), HttpStatusCode.Unauthorized, "wrong_code")
+        refused(pairRaw(request(code.take(3))), HttpStatusCode.Unauthorized, "wrong_code")
+        assertEquals(code, code())
+    }
+
+    @Test
     fun `a pairing refused for anything but its code leaves the code as it was`() = withConnector {
         val code = code()
         refused(pairRaw(request(code, roots = "[\"/elsewhere\"]")), HttpStatusCode.Conflict, "path_mismatch")
@@ -557,7 +568,7 @@ class ProtocolRoutesTest {
         pair()
         val page = test.client.get("/").bodyAsText()
         val code = code()
-        assertTrue("${code.take(3)} ${code.drop(3)}" in page)
+        assertTrue("<span>${code.take(3)}</span>" in page && "<span>${code.drop(3)}</span>" in page)
         // How many Couchdogs, never which.
         assertTrue("Paired with one Couchdog." in page)
         assertTrue("couchdog:8787" !in page && "shows-2" !in page)
