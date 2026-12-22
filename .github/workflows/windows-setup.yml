@@ -1,0 +1,28 @@
+name: windows-setup
+
+# How Setup runs its commands (windows/run.iss) and sets the library's permissions (windows/library.iss), checked on
+# Windows whenever they or their test change.
+on:
+  pull_request:
+    paths: [windows/**, .github/workflows/windows-setup.yml]
+  push:
+    branches: [main]
+    paths: [windows/**, .github/workflows/windows-setup.yml]
+
+jobs:
+  test-run:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw "Inno Setup's sha256 is $hash" }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+      - name: Test how Setup runs commands
+        shell: pwsh
+        run: windows/test-run.ps1 -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"

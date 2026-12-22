@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-  Checks run.iss, Setup's way of running a command (exit codes, a % in a path kept), by building test-run.iss with
-  Inno Setup 7 and running it. Windows only. Exits 0 when every check passes.
+  Checks run.iss, Setup's way of running a command (exit codes, one that can't start, folder names an account's
+  profile can have, its wizard enabled while it waits), and library.iss, by building test-run.iss with Inno Setup 7
+  and running it. Windows only. Exits 0 when every check passes.
 
     windows/test-run.ps1 [-Iscc <ISCC.exe>]
 #>
@@ -14,13 +15,15 @@ if (-not $Iscc) {
     }
     if (-not $Iscc) { throw 'No Inno Setup 7 (ISCC.exe): pass -Iscc' }
 }
-$out = Join-Path ([IO.Path]::GetTempPath()) "relayarr-test-run-$PID"
+# In the build folder, not %TEMP%: Defender takes a small Setup run from there for Trojan:Win32/Cloxer.
+$out = Join-Path $PSScriptRoot "..\build\test-run-$PID"
 New-Item -ItemType Directory -Force $out | Out-Null
 try {
     & $Iscc /Q "/O$out" (Join-Path $PSScriptRoot 'test-run.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
     $result = Join-Path $out 'result.txt'
-    Start-Process (Join-Path $out 'test-run.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', "/RESULT=$result" -Wait
+    $answers = Join-Path $PSScriptRoot 'test-answers.ps1'
+    Start-Process (Join-Path $out 'test-run.exe') -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', "/RESULT=$result", "/ANSWERS=$answers" -Wait
     $lines = Get-Content $result
     $lines
     if (-not $lines -or ($lines | Where-Object { $_ -notmatch ': ok$' })) { exit 1 }
