@@ -147,7 +147,7 @@ fun main(args: Array<String>) {
     couchdogAddresses.warnings.forEach { log.warn(it) }
     pairings = Pairings(
         StateStore(data), { runtime.core.sources }, bare.adopts, certificateCheck = tls?.check,
-        addresses = couchdogAddresses,
+        addresses = couchdogAddresses, mappingIgnored = bare.pathsIgnored != null,
     )
     // Events (spec §7): each stream's log, sent as it's written, and what's missed caught up from the apps' history.
     val eventsFolder = data.resolve("events")

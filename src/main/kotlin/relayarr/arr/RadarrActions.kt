@@ -75,8 +75,8 @@ class RadarrActions(
         val movie = keptMovie(request.ids) ?: throw Refusal.notFound("Radarr doesn't keep that movie.")
         val id = movie["id"].int()!!
         if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$id", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
-        dropQueued { it["movieId"].int() == id }
-        return Said("${movie["title"].str()} isn't being got any more; what's on disk stays.")
+        val stopped = dropQueued { it["movieId"].int() == id }
+        return Said(downloadsSaid("${movie["title"].str()} isn't being got any more; what's on disk stays.", stopped))
     }
 
     override suspend fun replace(title: Int, request: Replace): Said {
@@ -98,10 +98,12 @@ class RadarrActions(
 
     override suspend fun deleteTitle(title: Int): Said {
         val movie = mustHave("/api/v3/movie/$title")
-        // Radarr leaves a deleted film's download running in the downloader, so it's stopped first.
-        dropQueued { it["movieId"].int() == title }
+        // Radarr leaves a deleted film's download running in the downloader: no longer wanted first (so nothing grabs
+        // it again meanwhile), then its downloads stopped, then deleted, whatever became of the downloads.
+        if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$title", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
+        val stopped = dropQueued { it["movieId"].int() == title }
         client.delete("/api/v3/movie/$title", null, "deleteFiles" to true, "addImportExclusion" to true)
-        return Said("${movie["title"].str()} is deleted.", buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
+        return Said(downloadsSaid("${movie["title"].str()} is deleted.", stopped), buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
 
     /** A film has no seasons. */

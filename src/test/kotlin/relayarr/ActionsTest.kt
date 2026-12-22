@@ -47,6 +47,9 @@ class ActionsTest {
         val commands = mutableListOf<String>()
         /** Its download queue: a record is gone once it's removed. */
         val queue = mutableListOf<JsonObject>()
+        /** Queue records whose removal fails, and whether reading the queue does. */
+        val failingRemovals = mutableSetOf<Int>()
+        var queueUnreadable = false
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
             val parts = path.trim('/').split('/')
@@ -58,6 +61,7 @@ class ActionsTest {
                 path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
                 path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
+                path == "/queue" && queueUnreadable -> respondError(HttpStatusCode.InternalServerError)
                 path == "/queue" -> ok(Json.parseToJsonElement("""{"records":${JsonArray(queue)},"totalRecords":${queue.size}}"""))
                 path == "/episode/monitor" -> {
                     val ids = body!!.jsonObject["episodeIds"].arr().mapNotNull { it.int() }
@@ -99,8 +103,14 @@ class ActionsTest {
                 }
                 request.method == HttpMethod.Delete && parts[0] == "queue" -> {
                     commands += "DELETE $path?${request.url.encodedQuery}"
-                    queue.removeAll { it["id"].int() == parts[1].toInt() }
-                    ok(JsonObject(emptyMap()))
+                    val gone = queue.firstOrNull { it["id"].int() == parts[1].toInt() }
+                    if (parts[1].toInt() in failingRemovals) respondError(HttpStatusCode.InternalServerError)
+                    else if (gone == null) respondError(HttpStatusCode.NotFound)
+                    else {
+                        // The downloader's job goes with the first record removed: its other records go too, like Sonarr's.
+                        queue.removeAll { it["downloadId"].str() == gone["downloadId"].str() }
+                        ok(JsonObject(emptyMap()))
+                    }
                 }
                 request.method == HttpMethod.Delete -> {
                     commands += "DELETE $path"
@@ -416,7 +426,7 @@ class ActionsTest {
         assertEquals(listOf("SABnzbd queue pause SAB_P", "DELETE /api/v3/queue/77?removeFromClient=true&blocklist=true"), sent)
     }
 
-    private fun queued(id: Int, vararg fields: String) = Json.parseToJsonElement("""{"id":$id,"downloadId":"SAB_$id"${fields.joinToString("") { ",$it" }}}""").jsonObject
+    private fun queued(id: Int, vararg fields: String, job: String = "SAB_$id") = Json.parseToJsonElement("""{"id":$id,"downloadId":"$job"${fields.joinToString("") { ",$it" }}}""").jsonObject
 
     @Test
     fun `deleting a film first removes its downloads from the queue and the downloader, and leaves other films' alone`() = runTest {
@@ -446,5 +456,58 @@ class ActionsTest {
         actions.deleteTitle(id)
         assertEquals(listOf("DELETE /queue/41?removeFromClient=true&blocklist=false", "DELETE /series/$id"), app.commands.filter { it.startsWith("DELETE") })
         assertEquals(listOf(43), app.queue.mapNotNull { it["id"].int() })
+    }
+
+    @Test
+    fun `a season pack is one download with a record per episode, removed once, and the show still goes`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val id = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2))).title
+        app.queue += listOf(51, 52, 53).map { queued(it, "\"seriesId\":$id", "\"seasonNumber\":1", job = "SAB_PACK") }
+        val said = actions.deleteTitle(id)
+        assertEquals(listOf("DELETE /queue/51?removeFromClient=true&blocklist=false", "DELETE /series/$id"), app.commands.filter { it.startsWith("DELETE") })
+        assertFalse("couldn't be stopped" in said.said)
+        app.queue += listOf(54, 55).map { queued(it, "\"seriesId\":$id", "\"seasonNumber\":1", job = "SAB_PACK2") }
+        app.commands.clear()
+        actions.stop(StopRequest(ids = mapOf("tvdb" to "305288"), season = 1))
+        assertEquals(listOf("DELETE /queue/54?removeFromClient=true&blocklist=false"), app.commands.filter { it.startsWith("DELETE") })
+    }
+
+    @Test
+    fun `a pack across seasons stops whole when one of its seasons is deleted`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val id = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2))).title
+        app.queue += listOf(queued(61, "\"seriesId\":$id", "\"seasonNumber\":1", job = "SAB_MULTI"), queued(62, "\"seriesId\":$id", "\"seasonNumber\":2", job = "SAB_MULTI"))
+        actions.deleteSeason(id, 2)
+        assertEquals(emptyList(), app.queue.mapNotNull { it["id"].int() })
+    }
+
+    @Test
+    fun `a delete stops watching the title first, and still deletes when the queue can't be read, saying so`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null, owns = true)
+        val id = actions.get(GetRequest(ids = mapOf("tmdb" to "680"))).title
+        app.queueUnreadable = true
+        app.commands.clear()
+        val said = actions.deleteTitle(id)
+        assertEquals(listOf("DELETE /movie/$id"), app.commands)
+        assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool(), "unmonitored before it went")
+        assertTrue("downloads couldn't be stopped" in said.said)
+        assertFalse("HTTP" in said.said || "500" in said.said)
+    }
+
+    @Test
+    fun `one removal failing doesn't stop the others or the delete, and is said in plain words`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val id = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2))).title
+        app.queue += listOf(queued(71, "\"seriesId\":$id"), queued(72, "\"seriesId\":$id"))
+        app.failingRemovals += 71
+        val said = actions.deleteTitle(id)
+        assertEquals(listOf(71), app.queue.mapNotNull { it["id"].int() })
+        assertEquals("DELETE /series/$id", app.commands.last())
+        assertTrue("downloads couldn't be stopped" in said.said)
+        assertFalse("HTTP" in said.said || "500" in said.said)
     }
 }

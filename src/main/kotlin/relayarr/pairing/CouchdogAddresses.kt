@@ -33,8 +33,12 @@ class CouchdogAddresses(
     /** Which requests came through forwarding (`RELAYARR_BEHIND_FORWARDING`). */
     private val forwarding: Forwarding = Forwarding(),
 ) {
-    /** What to do, in plain words, for a Couchdog at [address]: the README has how, so no setting is named to people. */
-    private fun tell(address: String) = "tell Relayarr that $address is Couchdog's (Relayarr's README, \"A Couchdog on the same machine\", says how)"
+    /**
+     * What to do, in plain words, for a Couchdog at [address]: the README has how, in the section for where Relayarr
+     * is (behind a reverse proxy, else beside Couchdog), so no setting is named to people.
+     */
+    private fun tell(address: String) =
+        "tell Relayarr that $address is Couchdog's (Relayarr's README, \"${if (forwarding.behindProxy) "Behind a reverse proxy" else "A Couchdog on the same machine"}\", says how)"
 
     private val allowed: Set<String> = allowed.map { given ->
         whole(given)?.takeIf { URI(given.trim()).let { it.rawPath.isNullOrEmpty() || it.rawPath == "/" } }

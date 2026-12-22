@@ -30,7 +30,7 @@ class PathMap(mappings: List<Pair<String, String>> = emptyList()) {
             Read(parse(text), null)
         } catch (e: IllegalArgumentException) {
             val why = e.message.orEmpty().removePrefix("RELAYARR_PATHS: ")
-            Read(PathMap(), "Relayarr ignored the folder mapping it was given (RELAYARR_PATHS=\"${text.orEmpty().trim()}\"): $why. " +
+            Read(PathMap(), "The folder mapping set for Relayarr (\"${text.orEmpty().trim()}\") couldn't be read, so it's ignored: $why. " +
                 "Until that's fixed and Relayarr restarted, it uses the apps' folders as they are.")
         }
 
@@ -48,7 +48,10 @@ class PathMap(mappings: List<Pair<String, String>> = emptyList()) {
 
         /**
          * Whether [path] is [folder] or inside it, by whole segments. A Windows path (a drive's, or a share's) is told
-         * by its drive letter or its two backslashes: either slash separates, and case doesn't matter.
+         * by its drive letter or its two backslashes: either slash separates, and case doesn't matter. Not taken for
+         * Windows paths, so compared as written, case and all: a share written with forward slashes (`//nas/share`). A
+         * long path (`\\?\C:\...`) is one by its backslashes but isn't the same folder as its drive-letter form
+         * (`C:\...`). A Windows path is never inside a Linux one, nor the reverse.
          */
         fun isIn(path: String, folder: String): Boolean {
             if (windows(path) || windows(folder)) return isInNormal(path.replace('\\', '/').lowercase(), folder.replace('\\', '/').lowercase())

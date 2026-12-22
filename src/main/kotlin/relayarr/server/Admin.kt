@@ -937,8 +937,6 @@ ${Ui.field("Password", "usenet.password", null, type = "password", attrs = if (u
 <div class="pair">${Ui.field("Connections", "usenet.connections", (usenet?.connections ?: relayarr.setup.Usenet.DEFAULT_CONNECTIONS).toString(), type = "number", hint = "Your plan's limit, or fewer.", attrs = "min=\"1\" max=\"$MAX_CONNECTIONS\"")}
 <label class="check"><input type="checkbox" name="usenet.ssl"${if (usenet?.ssl != false) " checked" else ""}> Use SSL</label></div>
 <div class="line"><button type="button" data-test="usenet">Test connection</button><p class="tested" data-result hidden></p></div>
-${if (first) """<div class="line"><button type="submit" form="later">$LATER</button></div>
-<p class="quiet">$LATER_SAID</p>""" else ""}
 </div>"""
         // An indexer Prowlarr turned down shows it in its own row, where it's fixed.
         val refused = runtime().setup.refusalsOf("Prowlarr").mapNotNull { (what, said) ->
@@ -966,11 +964,13 @@ ${if (!first) failureNotice() else ""}
 <form method="post" class="stack" novalidate>
 $usenetPart
 $indexersPart
+${if (first && (runsSab || runsProwlarr)) """<div class="line"><button type="submit" form="later">$LATER</button></div>
+<p class="quiet">$LATER_SAID</p>""" else ""}
 ${if (runsSab || runsProwlarr) """<p class="quiet">Don't have these yet? <a href="$PROVIDERS" target="_blank" rel="noopener">Compare providers</a> · <a href="$INDEXERS" target="_blank" rel="noopener">Compare indexers</a></p>""" else ""}
 <div class="actions">$back<button class="primary">${if (first) "Continue" else "Save"}</button></div>
 </form>
 </section>
-${if (first && runsSab) """<form id="later" method="post" action="/setup/later"></form>""" else ""}
+${if (first && (runsSab || runsProwlarr)) """<form id="later" method="post" action="/setup/later"></form>""" else ""}
 <template id="indexer-row">${indexerRow(IndexerSettings("", ""))}</template>"""
     }
 

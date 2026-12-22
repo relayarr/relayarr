@@ -95,6 +95,7 @@ find_native() {
 }
 
 updates=""
+any_found=0
 note() { updates="$updates$1=$2
 "; }
 for app in sonarr radarr prowlarr sabnzbd; do
@@ -103,6 +104,7 @@ for app in sonarr radarr prowlarr sabnzbd; do
   if find_container "$app" || { [ -z "$only" ] && find_native "$app"; }; then
     if [ -n "$found_key" ]; then said="key read from its config"; else said="key not readable: give it on Relayarr's page"; fi
     echo "Found $app at $found_url ($found_how; $said)."
+    any_found=1
     note "${upper}_URL" "$found_url"
     note "${upper}_API_KEY" "$found_key"
     note "${upper}_FOUND" "$found_how"
@@ -145,20 +147,38 @@ if [ ! -f .env ]; then
   note PGID "$(id -g)"
 fi
 
-# The apps in the containers see the library as /data, while Couchdog on this machine sees it where it is: so Relayarr
-# is told that, for the folders it names to Couchdog. Written here, not asked for. A mapping set by hand, anything but
-# /data=<folder>, is left alone.
+# The apps Relayarr runs itself, in its own container, see the library as /data (compose.yaml mounts MEDIA_DIR there),
+# while a Couchdog on this machine sees it where it is: so Relayarr is told that, for the folders it names to Couchdog.
+# Written here, not asked for, and only where it's known to be right: no app of someone else's was found (theirs may
+# mount another folder at /data, or none), and Couchdog isn't in a container of its own (it would see the library
+# elsewhere again). A mapping set by hand is never overwritten; one written here (marked by the comment line above it)
+# is replaced, or removed once it no longer applies.
+paths_mark="# Written by install.sh (delete this line to keep the next one as it is):"
 library=$(sed -n 's/^MEDIA_DIR=//p' .env 2>/dev/null | tail -n 1)
 [ -n "$library" ] || library=${media:-}
+library=$(printf '%s' "$library" | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
 library=${library%/}
 by_hand=$(sed -n 's/^RELAYARR_PATHS=//p' .env 2>/dev/null | tail -n 1)
-case "$by_hand" in
-  ""|/data=*)
-    case "$library" in
-      /data) ;;
-      /?*) case "$by_hand" in *,*) ;; *) note RELAYARR_PATHS "/data=$library" ;; esac ;;
-    esac ;;
-esac
+ours=0
+if [ -n "$by_hand" ] && [ "$(grep -F -x -B1 "RELAYARR_PATHS=$by_hand" .env | head -n 1)" = "$paths_mark" ]; then ours=1; fi
+couchdog_container=0
+for name in $($engine ps --format '{{.Names}}' 2>/dev/null); do
+  case "$($engine inspect --format '{{.Config.Image}}' "$name" 2>/dev/null || true)" in *couchdog*) couchdog_container=1 ;; esac
+done
+want_paths=""
+if [ "$any_found" = 0 ] && [ "$couchdog_container" = 0 ]; then
+  case "$library" in
+    /data) ;;
+    *,*) echo "Not telling Relayarr where your library is for Couchdog: the folder's name has a comma in it. Add it under Plays from in Couchdog if needed." ;;
+    /?*) want_paths="/data=$library" ;;
+  esac
+fi
+drop_paths=0
+if [ -n "$want_paths" ]; then
+  if [ -z "$by_hand" ] || [ "$ours" = 1 ]; then note RELAYARR_PATHS "$want_paths"; fi
+elif [ "$ours" = 1 ]; then
+  drop_paths=1
+fi
 
 set_env() {
   # KEY=value in .env: replaced where it's set (or commented out), added where it isn't.
@@ -193,6 +213,13 @@ fi
 printf '%s' "$updates" | while IFS= read -r line; do
   [ -n "$line" ] && set_env "${line%%=*}" "${line#*=}"
 done
+# The mapping written here is marked, so a later run knows it may replace or remove it (a hand-made one is never touched).
+if [ "$drop_paths" = 1 ] || { [ -n "$want_paths" ] && { [ -z "$by_hand" ] || [ "$ours" = 1 ]; }; }; then
+  if [ "$drop_paths" = 1 ]; then mode=drop; else mode=mark; fi
+  tmp=$(mktemp)
+  awk -v m="$paths_mark" -v mode="$mode" '/^RELAYARR_PATHS=/ { if (mode == "mark") { print m; print }; next } $0 == m { next } { print }' .env > "$tmp"
+  cat "$tmp" > .env && rm -f "$tmp"
+fi
 # HTTPS turned off as RELAYARR_HTTPS_PORT=off: compose would publish it as "off:off" and not start. Off is RELAYARR_HTTPS.
 old_off=$(grep -iE '^RELAYARR_HTTPS_PORT=(off|false|no|none|0)$' .env | tail -n 1 | cut -d= -f2)
 if [ -n "$old_off" ]; then

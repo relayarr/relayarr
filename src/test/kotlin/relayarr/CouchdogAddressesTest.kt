@@ -132,6 +132,15 @@ class CouchdogAddressesTest {
     }
 
     @Test
+    fun `the forwarding refusal points to the README section for where Relayarr is`() = runBlocking<Unit> {
+        val proxy = refused { addresses(forwarding = Forwarding(Forwarding.Mode.ON)).check("http://192.0.2.9:8797", "192.0.2.1") }
+        assertTrue("\"Behind a reverse proxy\"" in proxy.said!!, proxy.said)
+        val (route, route6) = routes()
+        val container = refused { addresses(forwarding = Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6)).check("http://192.0.2.1:9999", "192.0.2.1") }
+        assertTrue("\"A Couchdog on the same machine\"" in container.said!!, container.said)
+    }
+
+    @Test
     fun `in a container, a pairing from its gateway is taken only for an address the setting names`() = runBlocking<Unit> {
         val (route, route6) = routes()
         val auto = Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6)

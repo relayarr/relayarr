@@ -258,13 +258,22 @@ class AdminTest {
     }
 
     @Test
+    fun `the downloads step offers I'll do this later when only Prowlarr has something to skip`() = withPage(run = setOf(OwnApp.PROWLARR)) {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        post("/apps", "sonarr.mode" to "own", "radarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "mine")
+        val step = get("/setup").bodyAsText()
+        assertTrue("I'll do this later" in step && "action=\"/setup/later\"" in step && "Indexers" in step, step)
+    }
+
+    @Test
     fun `a bad folder mapping doesn't stop Relayarr, and its home page says which value it ignored and why`() =
         withPage(env = mapOf("RELAYARR_PATHS" to "/tv=/data/tv,movies=/data/movies")) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             settings.update { it.copy(firstRunDone = true) }
             val page = get("/").bodyAsText()
-            assertTrue("Relayarr ignored the folder mapping it was given" in page, page)
-            assertTrue("movies=/data/movies" in page && "isn&#39;t /app/folder=/couchdog/folder" in page || "isn't /app/folder=/couchdog/folder" in page, page)
+            assertTrue("couldn&#39;t be read, so it&#39;s ignored" in page || "couldn't be read, so it's ignored" in page, page)
+            assertFalse("RELAYARR_" in page, "names no variable")
+            assertTrue("movies=/data/movies" in page && ("isn&#39;t /app/folder=/couchdog/folder" in page || "isn't /app/folder=/couchdog/folder" in page), page)
         }
 
     @Test

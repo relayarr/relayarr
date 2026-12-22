@@ -361,11 +361,10 @@ begin
     How.Caption := 'None of Sonarr, Radarr, Prowlarr or SABnzbd is on this PC. Relayarr can install them for you.';
     Top := Top + ScaleY(44);
   end;
+  { With none found, the one line above says it: no list of four "not found". }
+  if AnyFound then
   for I := 0 to GetArrayLength(FoundRows) - 1 do
   begin
-    { With none found, the one line above says it: no list of four "not found". }
-    if not AnyFound then
-      Break;
     Found := Field(FoundRows[I], 1) = '1';
     Name := TNewStaticText.Create(WizardForm);
     Name.Parent := Page;

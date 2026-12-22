@@ -151,19 +151,41 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         }
     }
 
-    /** Removes the queue items [which] picks, and their downloads, without turning the releases down. */
-    protected suspend fun dropQueued(vararg params: Pair<String, Any?>, which: (JsonElement) -> Boolean) {
-        var page = 1
-        val ids = mutableListOf<Int>()
-        while (true) {
-            val reply = client.get("/api/v3/queue", "page" to page, "pageSize" to QUEUE_PAGE, *params)
-            val records = reply["records"].arr()
-            records.filter(which).mapNotNullTo(ids) { it["id"].int() }
-            if (records.isEmpty() || page * QUEUE_PAGE >= (reply["totalRecords"].int() ?: 0)) break
-            page++
+    /**
+     * Removes the queue items [which] picks, and their downloads, without turning the releases down. A season pack is
+     * one download with a record per episode, so each download is removed once; an app that no longer knows a record
+     * (404) has already dropped it. Answers whether every download is gone: a queue that can't be read or a removal
+     * that fails leaves the rest to the caller, which still goes on.
+     */
+    protected suspend fun dropQueued(vararg params: Pair<String, Any?>, which: (JsonElement) -> Boolean): Boolean {
+        val picked = mutableListOf<JsonElement>()
+        try {
+            var page = 1
+            while (true) {
+                val reply = client.get("/api/v3/queue", "page" to page, "pageSize" to QUEUE_PAGE, *params)
+                val records = reply["records"].arr()
+                picked += records.filter(which)
+                if (records.isEmpty() || page * QUEUE_PAGE >= (reply["totalRecords"].int() ?: 0)) break
+                page++
+            }
+        } catch (e: ApiException) {
+            return false
         }
-        ids.forEach { client.delete("/api/v3/queue/$it", null, "removeFromClient" to true, "blocklist" to false) }
+        val once = picked.filter { it["id"].int() != null }.distinctBy { it["downloadId"].str() ?: "record ${it["id"].int()}" }
+        var all = true
+        for (record in once) {
+            try {
+                client.delete("/api/v3/queue/${record["id"].int()}", null, "removeFromClient" to true, "blocklist" to false)
+            } catch (e: ApiException) {
+                if (e.status != NOT_FOUND) all = false
+            }
+        }
+        return all
     }
+
+    /** What a delete or a stop says, with the downloads that couldn't be stopped said in plain words. */
+    protected fun downloadsSaid(said: String, stopped: Boolean) =
+        if (stopped) said else "$said Some of its downloads couldn't be stopped, so they may still be running: stop them in ${client.name}'s queue."
 
     /**
      * `import`: a stuck download imported by hand, its files matched to episodes by their SxxEyy numbers (the app's own
@@ -237,8 +259,8 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     protected suspend fun handOff(attempt: Int) = delay((HAND_OFF * (attempt + 1)).milliseconds)
 
     companion object {
-        private const val NOT_FOUND = 404
         private const val QUEUE_PAGE = 200
+        private const val NOT_FOUND = 404
         private const val RENAMES_SHOWN = 30
         private const val HAND_OFF = 250L
         private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "avi", "m4v", "ts", "mov")

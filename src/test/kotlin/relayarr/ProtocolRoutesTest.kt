@@ -49,12 +49,13 @@ class ProtocolRoutesTest {
         addresses: relayarr.pairing.CouchdogAddresses = TestAddresses,
         /** Its events kept in [EventLog] at this clock, when given. */
         log: ((TestClock) -> relayarr.events.EventLog)? = null,
+        mappingIgnored: Boolean = false,
         block: suspend Setup.() -> Unit,
     ) =
         testApplication {
             val clock = TestClock()
             val sources = listOf(shows, films)
-            val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = addresses)
+            val pairings = Pairings(StateStore(dir), sources, adopts, clock, addresses = addresses, mappingIgnored = mappingIgnored)
             val streams = log?.invoke(clock)?.let { events ->
                 val delivery = relayarr.events.Delivery(events, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
                 relayarr.server.Streams(events, delivery, relayarr.events.Events(events, delivery, { pairings.pairings }, relayarr.source.PathMap(), relayarr.events.Seen(dir)))
@@ -296,6 +297,15 @@ class ProtocolRoutesTest {
         refused(response, HttpStatusCode.Conflict, "path_mismatch")
         val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
         assertTrue("Add C:\\Media\\tv under Plays from in This Couchdog, then pair again." in said && "RELAYARR_" !in said, said)
+    }
+
+    @Test
+    fun `with the folder mapping ignored, a refused folder says the mapping couldn't be read, not to add the apps' own folder`() = withConnector(mappingIgnored = true) {
+        shows.roots = listOf("/data/tv")
+        val response = pairRaw(request(code(), sources = """[{"key":"shows","sourceId":"shows-2"}]""", roots = """["/srv/media"]"""))
+        refused(response, HttpStatusCode.Conflict, "path_mismatch")
+        val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
+        assertTrue("couldn't be read" in said && "Add /data/tv" !in said && "RELAYARR_" !in said, said)
     }
 
     @Test
