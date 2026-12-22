@@ -154,7 +154,7 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     /**
      * Removes the queue items [which] picks, and their downloads, without turning the releases down. A season pack is
      * one download with a record per episode, so each download is removed once; an app that no longer knows a record
-     * (404) has already dropped it. Answers whether every download is gone: a queue that can't be read or a removal
+     * (404) has already dropped it. Answers whether every download is gone: a queue that can't be read (it answers an error, times out or can't be reached) or a removal
      * that fails leaves the rest to the caller, which still goes on.
      */
     protected suspend fun dropQueued(vararg params: Pair<String, Any?>, which: (JsonElement) -> Boolean): Boolean {
@@ -170,6 +170,8 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
             }
         } catch (e: ApiException) {
             return false
+        } catch (e: java.io.IOException) {
+            return false // a timeout or a refused connection: the client's own are IOExceptions; cancellation is not
         }
         val once = picked.filter { it["id"].int() != null }.distinctBy { it["downloadId"].str() ?: "record ${it["id"].int()}" }
         var all = true
@@ -178,6 +180,8 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
                 client.delete("/api/v3/queue/${record["id"].int()}", null, "removeFromClient" to true, "blocklist" to false)
             } catch (e: ApiException) {
                 if (e.status != NOT_FOUND) all = false
+            } catch (e: java.io.IOException) {
+                all = false
             }
         }
         return all

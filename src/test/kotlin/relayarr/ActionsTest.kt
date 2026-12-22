@@ -1,6 +1,7 @@
 package relayarr
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError
@@ -50,6 +51,8 @@ class ActionsTest {
         /** Queue records whose removal fails, and whether reading the queue does. */
         val failingRemovals = mutableSetOf<Int>()
         var queueUnreadable = false
+        /** What reading the queue throws instead of answering, as a timeout or a refused connection does. */
+        var queueThrows: (() -> Throwable)? = null
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
             val parts = path.trim('/').split('/')
@@ -61,6 +64,7 @@ class ActionsTest {
                 path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
                 path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
+                path == "/queue" && queueThrows != null -> throw queueThrows!!()
                 path == "/queue" && queueUnreadable -> respondError(HttpStatusCode.InternalServerError)
                 path == "/queue" -> ok(Json.parseToJsonElement("""{"records":${JsonArray(queue)},"totalRecords":${queue.size}}"""))
                 path == "/episode/monitor" -> {
@@ -509,5 +513,25 @@ class ActionsTest {
         assertEquals("DELETE /series/$id", app.commands.last())
         assertTrue("downloads couldn't be stopped" in said.said)
         assertFalse("HTTP" in said.said || "500" in said.said)
+    }
+
+    @Test
+    fun `a delete still goes when the queue read times out or the connection fails, saying so`() = runTest {
+        val failures = listOf<() -> Throwable>(
+            { HttpRequestTimeoutException("http://radarr/api/v3/queue", 1000) },
+            { java.net.ConnectException("Connection refused") },
+        )
+        for (failure in failures) {
+            val app = radarr()
+            val actions = RadarrActions(app.client, null, owns = true)
+            val id = actions.get(GetRequest(ids = mapOf("tmdb" to "680"))).title
+            app.queueThrows = failure
+            app.commands.clear()
+            val said = actions.deleteTitle(id)
+            assertEquals(listOf("DELETE /movie/$id"), app.commands)
+            assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool(), "unmonitored before it went")
+            assertTrue("downloads couldn't be stopped" in said.said)
+            assertFalse("Connection" in said.said || "timeout" in said.said.lowercase())
+        }
     }
 }
