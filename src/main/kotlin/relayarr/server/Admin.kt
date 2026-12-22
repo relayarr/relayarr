@@ -348,6 +348,7 @@ class Admin(
             signedInOr {
                 val form = call.receiveParameters()
                 val before = settings.get()
+                val runsSab = own.runs(OwnApp.SABNZBD) || before.apps[OwnApp.SABNZBD.key]?.mode == AppChoice.OWN
                 val usenet = form["usenet.host"]?.trim()?.takeIf { it.isNotEmpty() }?.let { host ->
                     UsenetSettings(
                         host = host,
@@ -363,8 +364,14 @@ class Admin(
                 } ?: before.usenet.takeIf { form["usenet.host"] == null }
                 val indexers = indexersFrom(form, before.indexers.orEmpty())
                 settings.update { it.copy(usenet = usenet, indexers = indexers.takeIf { form["indexers"] != null } ?: it.indexers) }
-                call.respondRedirect(if (firstRun()) "/connect" else "/?saved=setup")
+                // Next with no Usenet provider, for the SABnzbd Relayarr runs, is the same as "I'll do this later", and says so.
+                val nothing = firstRun() && runsSab && usenetNow() == null
+                call.respondRedirect(if (!firstRun()) "/?saved=setup" else if (nothing) "/connect?saved=later" else "/connect")
             }
+        }
+        // "I'll do this later" on the first run's downloads step: nothing typed there is kept.
+        post("/setup/later") {
+            signedInOr { call.respondRedirect(if (firstRun()) "/connect?saved=later" else "/") }
         }
         post("/setup/test-usenet") {
             signedInOr {
@@ -957,10 +964,13 @@ ${if (!first) failureNotice() else ""}
 <form method="post" class="stack" novalidate>
 $usenetPart
 $indexersPart
+${if (first && (runsSab || runsProwlarr)) """<div class="line"><button type="submit" form="later">$LATER</button></div>
+<p class="quiet">$LATER_SAID</p>""" else ""}
 ${if (runsSab || runsProwlarr) """<p class="quiet">Don't have these yet? <a href="$PROVIDERS" target="_blank" rel="noopener">Compare providers</a> · <a href="$INDEXERS" target="_blank" rel="noopener">Compare indexers</a></p>""" else ""}
 <div class="actions">$back<button class="primary">${if (first) "Continue" else "Save"}</button></div>
 </form>
 </section>
+${if (first && (runsSab || runsProwlarr)) """<form id="later" method="post" action="/setup/later"></form>""" else ""}
 <template id="indexer-row">${indexerRow(IndexerSettings("", ""))}</template>"""
     }
 
@@ -1062,7 +1072,7 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         if (connector.pairings.pairings.isNotEmpty()) {
             return """
 <p class="line" data-paired>${Ui.dot("ok")}<span>Connected to Couchdog</span></p>
-<p class="quiet">Couchdog gets shows and films from here.</p>
+<p class="quiet">Couchdog gets shows and movies from here.</p>
 <form method="post" action="/couchdog/disconnect"><button>Disconnect</button></form>"""
         }
         val (code, until) = connector.pairings.currentCode()
@@ -1070,7 +1080,7 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         val name = settings.get().name ?: runtime().config.name
         return """
 ${if (big) "" else """<p class="line">${Ui.dot("idle")}<span>Not connected</span></p>"""}
-<p class="${if (big) "lead" else "quiet"}">In Couchdog, open <b>Settings › Sources › Add a source</b>, choose <b>${esc(name)}</b> and enter this code.</p>
+<p class="${if (big) "lead" else "quiet"}">In Couchdog, open <b>This Couchdog › Sources</b>, choose <b>${esc(name)}</b> and enter this code.</p>
 <p class="line"><span class="code${if (big) "" else " small"}" data-code>${code.take(HALF)} ${code.drop(HALF)}</span><span class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</span></p>
 <p class="quiet">Relayarr isn't listed? Add it by address: <span class="copy"><code id="address">${esc(address)}</code><button type="button" data-copy="address">Copy</button></span></p>
 ${plain?.let { """<p class="quiet">Couchdog on this same computer can use <code>${esc(it)}</code> instead.</p>""" } ?: ""}
@@ -1097,6 +1107,7 @@ ${connector.certificateCheck?.let { """<p class="quiet">Connecting over HTTPS, C
         return """
 <section class="card">
 <h1>Connect Couchdog</h1>
+${savedNotice()}
 ${couchdog(big = true)}
 ${installing()}
 <div class="actions"><a class="button" href="$back">Back</a><a class="button primary" href="/quick">Continue</a></div>
@@ -1134,7 +1145,8 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "repaired" -> Ui.notice("ok", "Repaired ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
             "added" -> Ui.notice("ok", "Added to ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
             "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't done yet. If it's starting, try again in a moment; what it said is on its row.")
-            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and films from here.")
+            "later" -> Ui.notice("warn", "No Usenet provider yet. $LATER_SAID")
+            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and movies from here.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
             "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")
             else -> ""
@@ -1187,7 +1199,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
             val c = s.apps[app.key]
             async { if (c?.mode == AppChoice.MINE && !c.url.isNullOrBlank() && !c.apiKey.isNullOrBlank()) withTimeoutOrNull(CARD_CHECK) { checks.app(app, c.url, c.apiKey) } else null }
         }.mapValues { it.value.await() }
-        val problems = (OwnApp.entries.mapNotNull { stateOf(it, s.apps[it.key], checked[it]).problem } + downloadsMissing()).distinctBy { it.said }
+        val problems = (OwnApp.entries.mapNotNull { stateOf(it, s.apps[it.key], checked[it]).problem } + downloadsMissing() + listOfNotNull(runtime().config.pathsIgnored?.let { Problem(it, "") })).distinctBy { it.said }
         val banners = problems.joinToString("") { """<div class="notice warn banner"><span>${esc(it.said)}</span>${it.action}</div>""" }
         val rows = OwnApp.entries.joinToString("") { appRow(it, s.apps[it.key], checked[it], https) }
         val release = release()
@@ -1263,7 +1275,10 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
         private const val WRONG_CODE = "That isn't the setup code. Check it in the installer's last lines or Relayarr's log."
 
         /** What each app does for Relayarr, beside its name. */
-        private val ROLE = mapOf(OwnApp.SONARR to "shows", OwnApp.RADARR to "films", OwnApp.PROWLARR to "searches indexers", OwnApp.SABNZBD to "downloads")
+        private val ROLE = mapOf(OwnApp.SONARR to "shows", OwnApp.RADARR to "movies", OwnApp.PROWLARR to "searches indexers", OwnApp.SABNZBD to "downloads")
+        /** The first run's downloads step: skipping it, and what that leaves. */
+        const val LATER = "I'll do this later"
+        const val LATER_SAID = "Relayarr can't download anything until you add one. Its home page will remind you."
         const val PROVIDERS = "https://www.reddit.com/r/usenet/wiki/providers"
         const val INDEXERS = "https://www.reddit.com/r/usenet/wiki/indexers"
         private val COMMON_INDEXERS = listOf("Generic Newznab")

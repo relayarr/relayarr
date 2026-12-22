@@ -39,7 +39,7 @@ Couchdog connects to it.
 3. **Setup.** "Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr
    doesn't sell or recommend any." Each box explains what it is, with a neutral "Compare providers ↗" or "Compare
    indexers ↗" link, and has its own **Test connection** or **Test indexer** button, its result shown inside the box;
-   the page's button is **Save**. Using the household's
+   the page's button is **Save** (on the first run, **Continue**, and **I'll do this later** beside it: Relayarr can't download anything until a provider is added, and its home page reminds you; leaving the provider blank and pressing Continue does the same, and says so). Using the household's
    own SABnzbd and Prowlarr needs nothing here. Switching to Relayarr's own apps offers to copy the provider and
    indexers from the old ones.
 4. **Connect to Couchdog.** The pairing code (it changes every 10 minutes, and says so), the certificate fingerprint,
@@ -135,7 +135,7 @@ to that user at start, as the media folder is.
 ## Couchdog's side
 
 - **Sources** lists each connection by the name it reports (its **Instance name**, "Relayarr" by default) with its
-  address under it, and the sources it brings (Shows, Films). States: Ready, Needs setup, Not responding, Connecting.
+  address under it, and the sources it brings (Shows, Movies). States: Ready, Needs setup, Not responding, Connecting.
 - **Add a source** shows connectors found on the network and a box for an address; connecting takes the code and, over
   HTTPS, the fingerprint check.
 - Couchdog never asks for Usenet or indexer details, and never links to or recommends a connector.
@@ -171,7 +171,7 @@ How each part works, and what isn't done yet:
   `C:\ProgramData\Relayarr\logs`. `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
   `sabnzbd.ini` in their usual folders, their ports) and writes `relayarr.env` in the data folder, which Relayarr
   reads at start (`EnvFile`; the process's own environment wins). The data folder is the service's and
-  Administrators' alone. The library is the one chosen on Setup's Library folder page (`C:\Media` to start with;
+  Administrators' alone. The library is the one chosen on Setup's Library folder page (the library folder already in use, else a `Media` folder that exists on a local drive, else `C:\Media`, which Couchdog finds by itself;
   `RELAYARR_MEDIA` in `relayarr.env`), the apps' folders given as Windows paths; a library folder Setup makes gets its
   own permissions (the service writes, users read). The firewall rules are for private and work networks only: TCP
   on the page's and HTTPS ports, UDP 5353 for mDNS. The setup code is Relayarr's own (`setup-code` in the data

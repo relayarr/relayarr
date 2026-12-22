@@ -22,6 +22,9 @@ class Forwarding(
 ) {
     enum class Mode { ON, OFF, AUTO }
 
+    /** Whether it was said to be behind a reverse proxy (every request is forwarded). */
+    val behindProxy: Boolean get() = mode == Mode.ON
+
     /** Whether a request from [from] came through forwarding. */
     fun forwarded(from: InetAddress): Boolean = when (mode) {
         Mode.ON -> true

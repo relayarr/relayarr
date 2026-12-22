@@ -118,7 +118,11 @@ class Config(env: Map<String, String>) {
     val prowlarr: App? = app(env, "PROWLARR")
     val sabnzbd: App? = app(env, "SABNZBD")
     val sabnzbdNzbKey: String? = env["SABNZBD_NZB_KEY"]?.takeIf { it.isNotBlank() }
-    val paths: PathMap = PathMap.parse(env["RELAYARR_PATHS"])
+    private val pathsRead = PathMap.read(env["RELAYARR_PATHS"])
+    val paths: PathMap = pathsRead.map
+
+    /** Why `RELAYARR_PATHS` was ignored, when it was a bad value: said on Relayarr's page and in its log, never stopping it. */
+    val pathsIgnored: String? = pathsRead.ignored
     val adopts: Map<String, String> = pairs(env["RELAYARR_ADOPTS"], "RELAYARR_ADOPTS")
 
     /**

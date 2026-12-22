@@ -218,7 +218,7 @@ class AdminTest {
         assertEquals("/connect", post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563", "usenet.connections" to "20").to())
         val connect = get("/connect").bodyAsText()
         assertTrue("Step 5 of 6 · Couchdog" in connect && "href=\"/quick\">Continue</a>" in connect, connect)
-        assertTrue("Settings › Sources › Add a source" in connect)
+        assertTrue("In Couchdog, open <b>This Couchdog › Sources</b>, choose" in connect && "Add a source" !in connect, connect)
         val quick = get("/quick").bodyAsText()
         assertTrue("Step 6 of 6 · Quick settings" in quick && "action=\"/quick/done\"" in quick, quick)
         assertEquals("/", post("/quick/done").to())
@@ -233,8 +233,48 @@ class AdminTest {
         assertEquals(HttpStatusCode.OK, get("/").status)
         // Disconnect, with nothing connected, changes nothing, and says it's done.
         assertEquals("/?saved=disconnected#couchdog", post("/couchdog/disconnect").to())
-        assertTrue("Disconnected. Couchdog no longer gets shows and films from here." in get("/?saved=disconnected").bodyAsText())
+        assertTrue("Disconnected. Couchdog no longer gets shows and movies from here." in get("/?saved=disconnected").bodyAsText())
     }
+
+    @Test
+    fun `the downloads step can be skipped, by its button or by Next left blank, and either says what that leaves`() = withPage(apps = answering) {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        post("/apps", "sonarr.mode" to "own", "radarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "own")
+        val said = "Relayarr can't download anything until you add one. Its home page will remind you."
+        val step = get("/setup").bodyAsText()
+        assertTrue("I'll do this later" in step && said in step, step)
+        assertTrue("action=\"/setup/later\"" in step, "a form of its own, so Enter still means Continue")
+        // The button: what was typed is not kept.
+        assertEquals("/connect?saved=later", post("/setup/later").to())
+        assertNull(settings.get().usenet)
+        val remind = "Its home page will remind you."
+        val later = get("/connect?saved=later").bodyAsText()
+        assertTrue("No Usenet provider yet." in later && remind in later, later)
+        // Next with nothing given does the same, and says so.
+        assertEquals("/connect?saved=later", post("/setup", "usenet.host" to "", "usenet.port" to "563").to())
+        // With a provider given, no notice.
+        assertEquals("/connect", post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563").to())
+        assertTrue(remind !in get("/connect").bodyAsText())
+    }
+
+    @Test
+    fun `the downloads step offers I'll do this later when only Prowlarr has something to skip`() = withPage(run = setOf(OwnApp.PROWLARR)) {
+        post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+        post("/apps", "sonarr.mode" to "own", "radarr.mode" to "own", "prowlarr.mode" to "own", "sabnzbd.mode" to "mine")
+        val step = get("/setup").bodyAsText()
+        assertTrue("I'll do this later" in step && "action=\"/setup/later\"" in step && "Indexers" in step, step)
+    }
+
+    @Test
+    fun `a bad folder mapping doesn't stop Relayarr, and its home page says which value it ignored and why`() =
+        withPage(env = mapOf("RELAYARR_PATHS" to "/tv=/data/tv,movies=/data/movies")) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            settings.update { it.copy(firstRunDone = true) }
+            val page = get("/").bodyAsText()
+            assertTrue("couldn&#39;t be read, so it&#39;s ignored" in page || "couldn't be read, so it's ignored" in page, page)
+            assertFalse("RELAYARR_" in page, "names no variable")
+            assertTrue("movies=/data/movies" in page && ("isn&#39;t /app/folder=/couchdog/folder" in page || "isn't /app/folder=/couchdog/folder" in page), page)
+        }
 
     @Test
     fun `the home page says what Relayarr's SABnzbd and Prowlarr still need before anything downloads, until it's given`() =
@@ -455,7 +495,7 @@ class AdminTest {
         val code = connector.pairings.currentCode().first
         val page = get("/connect").bodyAsText()
         assertTrue("${code.take(3)} ${code.drop(3)}" in page)
-        assertTrue("Settings › Sources" in page)
+        assertTrue("This Couchdog › Sources" in page)
         cookie = null
         assertTrue(code.take(3) + " " + code.drop(3) !in get("/connect").bodyAsText(), "never without signing in")
         post("/sign-in", "username" to "me", "password" to "a long password")

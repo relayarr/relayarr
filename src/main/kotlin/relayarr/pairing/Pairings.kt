@@ -33,6 +33,8 @@ class Pairings(
     /** Said beside the code where the connector is reached over https: its certificate's check. */
     private val certificateCheck: String? = null,
     private val addresses: CouchdogAddresses = CouchdogAddresses(),
+    /** Whether the folder mapping set for Relayarr couldn't be read: the apps' own folders are then not what Couchdog sees. */
+    private val mappingIgnored: Boolean = false,
 ) {
     constructor(
         store: StateStore,
@@ -42,7 +44,8 @@ class Pairings(
         random: SecureRandom = SecureRandom(),
         certificateCheck: String? = null,
         addresses: CouchdogAddresses = CouchdogAddresses(),
-    ) : this(store, { sources }, adopts, clock, random, certificateCheck, addresses)
+        mappingIgnored: Boolean = false,
+    ) : this(store, { sources }, adopts, clock, random, certificateCheck, addresses, mappingIgnored)
 
     private val sources: List<Source> get() = liveSources()
 
@@ -160,9 +163,14 @@ class Pairings(
             }
             if (roots.isEmpty()) throw Refusal.notReady("${source.name} has no root folder yet.")
             roots.firstOrNull { root -> request.space.roots.none { PathMap.isIn(root, it) } }?.let { outside ->
+                if (mappingIgnored) throw Refusal.pathMismatch(
+                    "${source.name} keeps its titles in $outside, which Couchdog doesn't play from, and the folder mapping set for " +
+                        "Relayarr couldn't be read, so $outside may not be where Couchdog sees them. See Relayarr's page, fix it, " +
+                        "then pair again.",
+                )
                 throw Refusal.pathMismatch(
-                    "${source.name} keeps its titles in $outside, which isn't one of Couchdog's folders " +
-                        "(${request.space.roots.joinToString()}). Map it with RELAYARR_PATHS.",
+                    "${source.name} keeps its titles in $outside, which Couchdog doesn't play from " +
+                        "(${request.space.roots.joinToString()}). Add $outside under Plays from in This Couchdog, then pair again.",
                 )
             }
             // After its folders are read: adopting needs the same app and a folder in common.

@@ -33,6 +33,13 @@ class CouchdogAddresses(
     /** Which requests came through forwarding (`RELAYARR_BEHIND_FORWARDING`). */
     private val forwarding: Forwarding = Forwarding(),
 ) {
+    /**
+     * What to do, in plain words, for a Couchdog at [address]: the README has how, in the section for where Relayarr
+     * is (behind a reverse proxy, else beside Couchdog), so no setting is named to people.
+     */
+    private fun tell(address: String) =
+        "tell Relayarr that $address is Couchdog's (Relayarr's README, \"${if (forwarding.behindProxy) "Behind a reverse proxy" else "A Couchdog on the same machine"}\", says how)"
+
     private val allowed: Set<String> = allowed.map { given ->
         whole(given)?.takeIf { URI(given.trim()).let { it.rawPath.isNullOrEmpty() || it.rawPath == "/" } }
             ?: throw IllegalArgumentException("$SETTING: \"$given\" isn't a scheme, host and port, like http://192.0.2.10:8797")
@@ -51,8 +58,9 @@ class CouchdogAddresses(
     /**
      * Where the events of a pairing that names [named], from a request that came from [from], go: [named] with the
      * address that was checked in place of its host (as named when that's already an address, or when [allowed] names
-     * it). Refused (`bad_request`, saying what was named, where the request came from, and the setting) when [named]
+     * it). Refused (`bad_request`, saying what was named, where the request came from, and what to do) when [named]
      * isn't where the request came from, or when the request came through forwarding and [allowed] doesn't name it.
+     * The words never name an environment variable: they say what to do.
      */
     suspend fun check(named: String, from: String): String {
         val uri = runCatching { URI(named) }.getOrNull()
@@ -65,16 +73,16 @@ class CouchdogAddresses(
             ?: throw Refusal.badRequest("Relayarr can't tell where this pairing request came from ($from), so it can't send events back there.")
         if (forwarding.forwarded(sender)) {
             val why = "This pairing request came through forwarding (from ${sender.hostAddress}: a proxy, or the container's gateway), " +
-                "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address $SETTING names."
+                "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address it has been told."
             // In a container, loopback is the container itself: never the address to add.
             if (forwarding.inContainer && loopback(host)) {
                 val machine = key.replaceFirst(Regex("//[^/]*:"), "//host.docker.internal:")
                 throw Refusal.badRequest(
                     "$why $named names Relayarr's container itself, not Couchdog's machine: give Couchdog's address as the container " +
-                        "reaches it, $machine, and add $machine to $SETTING.",
+                        "reaches it, $machine, and ${tell(machine)}.",
                 )
             }
-            throw Refusal.badRequest("$why If $named is Couchdog's address, add $key to $SETTING.")
+            throw Refusal.badRequest("$why If $named is Couchdog's address, ${tell(key)}.")
         }
         val literal = literal(host)
         val addresses = literal?.let(::listOf) ?: try {
@@ -82,7 +90,7 @@ class CouchdogAddresses(
         } catch (e: UnknownHostException) {
             throw Refusal.badRequest(
                 "Couchdog's address $named names $host, which can't be looked up from here, and this pairing request came from " +
-                    "${sender.hostAddress}. Name the address it comes from, or add $key to $SETTING.",
+                    "${sender.hostAddress}. Name the address it comes from, or ${tell(key)}.",
             )
         }
         val mine = own().map(::canonical).toSet()
@@ -94,7 +102,7 @@ class CouchdogAddresses(
         val resolved = if (literal == null) " (${addresses.joinToString { it.hostAddress }})" else ""
         throw Refusal.badRequest(
             "Couchdog's address $named names $host$resolved, but this pairing request came from ${sender.hostAddress}: Relayarr " +
-                "sends events only back to the Couchdog that paired. To pair with that address anyway, add $key to $SETTING.",
+                "sends events only back to the Couchdog that paired. To pair with that address anyway, ${tell(key)}.",
         )
     }
 
