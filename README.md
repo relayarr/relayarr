@@ -426,7 +426,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 ./gradlew buildFatJar     # build/libs/relayarr.jar; run it with java -jar
 ./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
 windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
-windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, a % in a path)
+windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, folder names, the wizard left movable)
 ```
 
 The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r7`'s. Its conformance kit (the

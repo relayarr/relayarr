@@ -1,5 +1,7 @@
-; Checks run.iss (Setup's way of running a command) and library.iss (the library folder's permissions) as Setup runs them: built and run by test-run.ps1, it shows no window,
-; writes what it found to /RESULT=<file>, one "name: ok" or "name: FAILED ..." line per check, and exits.
+; Checks run.iss (Setup's way of running a command) and library.iss (the library folder's permissions) as Setup runs
+; them: built and run by test-run.ps1 with /SILENT, it shows its wizard's progress page, runs the checks where
+; relayarr.iss runs its commands (ssPostInstall), writes what it found to /RESULT=<file>, one "name: ok" or
+; "name: FAILED ..." line per check, and ends.
 
 [Setup]
 AppName=Relayarr Run check
@@ -8,6 +10,13 @@ CreateAppDir=no
 Uninstallable=no
 PrivilegesRequired=lowest
 OutputBaseFilename=test-run
+; As relayarr.iss: run.iss's records are 64-bit Windows'.
+SetupArchitecture=x64
+ArchitecturesAllowed=x64compatible
+AppPublisher=Relayarr
+VersionInfoDescription=Relayarr Setup check
+VersionInfoProductName=Relayarr
+SetupIconFile=relayarr.ico
 
 [Code]
 #include "run.iss"
@@ -15,6 +24,9 @@ OutputBaseFilename=test-run
 
 var
   Results: TArrayOfString;
+
+function GetCurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
 
 procedure Check(const Name: String; Ok: Boolean; const Said: String);
 var
@@ -28,22 +40,47 @@ begin
     Results[N] := Name + ': FAILED ' + Said;
 end;
 
-function InitializeSetup: Boolean;
+procedure CurStepChanged(CurStep: TSetupStep);
 var
   Cmd, Folder: String;
-  Code: Integer;
+  Code, I: Integer;
+  Folders: array of String;
 begin
+  if CurStep <> ssPostInstall then
+    Exit;
   Cmd := ExpandConstant('{cmd}');
   Code := Run(Cmd, '/c exit 3');
   Check('exit code', Code = 3, 'got ' + IntToStr(Code));
   Code := Run(Cmd, '/c exit 0');
   Check('exit code 0', Code = 0, 'got ' + IntToStr(Code));
-  // A folder whose name has % in it, as a library folder's might: given to icacls (as Setup gives it) by that very
-  // name, not with PATH's value put in its place, which would be a folder that isn't there (exit 2).
-  Folder := ExpandConstant('{tmp}\a%PATH%b');
-  ForceDirectories(Folder);
-  Code := Run(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '"');
-  Check('percent kept for icacls', Code = 0, 'exit ' + IntToStr(Code));
+  Code := Run(ExpandConstant('{sys}\no-such-program.exe'), '');
+  Check('not started', Code = -1, 'got ' + IntToStr(Code));
+  // Folders named as a library folder or an account's profile can be (Setup's {tmp} is in the profile), each found by
+  // that very name (-LiteralPath: no wildcards, so a letter turned into ? isn't found): % kept rather than PATH's value
+  // put in its place, letters outside the ANSI code page kept, & and brackets inside quotes.
+  SetArrayLength(Folders, 4);
+  Folders[0] := 'a%PATH%b';
+  Folders[1] := 'Jos' + #$E9;
+  Folders[2] := #$732B;
+  Folders[3] := 'Tom & Jerry (Admin)';
+  for I := 0 to GetArrayLength(Folders) - 1 do
+  begin
+    Folder := ExpandConstant('{tmp}\') + Folders[I];
+    ForceDirectories(Folder);
+    Code := Run(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -NonInteractive -Command "if (Test-Path -LiteralPath ''' + Folder + ''') { exit 0 } else { exit 5 }"');
+    Check('folder ' + IntToStr(I + 1) + ' found by its name', Code = 0, 'exit ' + IntToStr(Code));
+  end;
+  // A program whose own path has & and brackets, as one under such a profile does.
+  FileCopy(ExpandConstant('{sys}\icacls.exe'), Folder + '\icacls.exe', False);
+  Code := Run(Folder + '\icacls.exe', '"' + Folder + '"');
+  Check('program in folder 4 runs', Code = 0, 'exit ' + IntToStr(Code));
+  // The wizard stays enabled and answering while Setup waits on a command: Inno's own wait disables it, so it can't be
+  // moved (test-answers.ps1: 1 a window disabled, 3 one not answering, 2 none shown, 4 it couldn't look).
+  Code := Run(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{param:answers}') + '" -SetupPid ' +
+    IntToStr(GetCurrentProcessId));
+  Check('wizard enabled while waiting', Code = 0, 'exit ' + IntToStr(Code));
   // The library's permissions: its own for a folder Setup made, the service's write added to one found there, and none
   // set on a network share (the share's to say).
   Check('library made here', Pos('/inheritance:r', LibraryPermissions('D:\Media', True)) > 0, LibraryPermissions('D:\Media', True));
@@ -51,5 +88,4 @@ begin
   Check('library on a share, made', LibraryPermissions('\\nas\media', True) = '', LibraryPermissions('\\nas\media', True));
   Check('library on a share, found', LibraryPermissions('\\nas\media', False) = '', LibraryPermissions('\\nas\media', False));
   SaveStringsToFile(ExpandConstant('{param:result}'), Results, False);
-  Result := False;
 end;

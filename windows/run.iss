@@ -1,17 +1,31 @@
-// Relayarr's Setup: running a command while the wizard keeps answering (included by relayarr.iss, and by
-// test-run.iss, which checks it). Inno's Exec with ewWaitUntilTerminated doesn't handle the window's messages while
-// it waits, so the window can't be moved or redrawn meanwhile; Run does.
+// Relayarr's Setup: running a command while the wizard can still be moved (included by relayarr.iss, and by
+// test-run.iss, which checks it). Inno's Exec with ewWaitUntilTerminated disables the wizard while it waits, and Windows
+// won't let a disabled window be dragged. Run starts the command itself (CreateProcessW, hidden and in the program's
+// own folder, as Exec starts it) and waits on the process, handling the window's messages meanwhile, so nothing goes through cmd: no script to be
+// read in the wrong code page, no quotes for cmd to drop around a path with & or brackets, no AutoRun.
+// Only for an x64 Setup: the records below are laid out as 64-bit Windows has them.
 
-{ Windows' own message pump, for waiting without freezing the window: Exec's ewWaitUntilTerminated doesn't handle the
-  window's messages while it waits, so it can't be moved or redrawn meanwhile. }
 type
-  { MSG as 64-bit Windows lays it out: 48 bytes, never read here, only handed back. }
+  { MSG: 48 bytes, never read here, only handed back. }
   TMsg = record
     A, B, C, D, E, F: Int64;
+  end;
+  { STARTUPINFOW: 104 bytes, all zero but its size (cb, the first 4 bytes) and its flags (dwFlags, the top 4 bytes of
+    G), STARTF_USESHOWWINDOW, so that wShowWindow (the low 2 bytes of H, 0) is SW_HIDE, as Exec's SW_HIDE. }
+  TStartupInfo = record
+    Cb, A, B, C, D, E, F, G, H, I, J, K, L: Int64;
+  end;
+  { PROCESS_INFORMATION: the process's and its thread's handles, then their ids. }
+  TProcessInfo = record
+    Process, Thread, Ids: Int64;
   end;
 
 const
   PM_REMOVE = 1;
+  CREATE_NO_WINDOW = $08000000;
+  { STARTF_USESHOWWINDOW (1) in dwFlags, the top half of TStartupInfo.G. }
+  USE_SHOW_WINDOW = 4294967296;
+  WAIT_TIMEOUT = 258;
 
 function PeekMessage(var lpMsg: TMsg; hWnd: HWND; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: Cardinal): Boolean;
   external 'PeekMessageW@user32.dll stdcall';
@@ -19,6 +33,18 @@ function TranslateMessage(var lpMsg: TMsg): Boolean;
   external 'TranslateMessage@user32.dll stdcall';
 function DispatchMessage(var lpMsg: TMsg): Int64;
   external 'DispatchMessageW@user32.dll stdcall';
+{ The pointers Run never passes (no application name apart from the command line, no security attributes or
+  environment of its own) are 0, as Int64. }
+function CreateProcess(lpApplicationName: Int64; lpCommandLine: String; lpProcessAttributes, lpThreadAttributes: Int64;
+  bInheritHandles: Boolean; dwCreationFlags: Cardinal; lpEnvironment: Int64; lpCurrentDirectory: String;
+  var lpStartupInfo: TStartupInfo; var lpProcessInformation: TProcessInfo): Boolean;
+  external 'CreateProcessW@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: Int64; dwMilliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function GetExitCodeProcess(hProcess: Int64; var lpExitCode: Cardinal): Boolean;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function CloseHandle(hObject: Int64): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
 
 procedure HandleMessages;
 var
@@ -43,37 +69,25 @@ begin
   end;
 end;
 
-var
-  Runs: Integer;
-
-{ Runs Exe with Params, hidden, and gives its exit code (-1 if it didn't start), with the window answering all the
-  while: the command runs from a .cmd of its own that writes its exit code last, and this waits for that file. }
+{ Runs Exe with Params without a window, logging how it ended, and gives its exit code (-1 if it couldn't be started),
+  with Setup's wizard enabled and answering all the while. Like Exec, it waits as long as the command runs. }
 function Run(const Exe, Params: String): Integer;
 var
-  Script, Done, Line: String;
-  Lines: TArrayOfString;
-  Code, Waited: Integer;
+  Startup: TStartupInfo;
+  Info: TProcessInfo;
+  Code: Cardinal;
 begin
-  Runs := Runs + 1;
-  Script := ExpandConstant('{tmp}\run-' + IntToStr(Runs) + '.cmd');
-  Done := ExpandConstant('{tmp}\run-' + IntToStr(Runs) + '.done');
-  // The redirect first: "echo 0> file" would read as redirecting handle 0.
-  // cmd reads % as the start of a variable, in a .cmd file as anywhere: each one doubled stays itself.
-  Line := '"' + Exe + '" ' + Params;
-  StringChangeEx(Line, '%', '%%', True);
-  SaveStringToFile(Script, '@echo off' + #13#10 + Line + #13#10 +
-    '>"' + Done + '.part" echo %ERRORLEVEL%' + #13#10 + 'move /y "' + Done + '.part" "' + Done + '" >nul' + #13#10, False);
   Result := -1;
-  if Exec(ExpandConstant('{cmd}'), '/c "' + Script + '"', '', SW_HIDE, ewNoWait, Code) then
+  Startup.Cb := 104;
+  Startup.G := USE_SHOW_WINDOW;
+  if CreateProcess(0, '"' + Exe + '" ' + Params, 0, 0, False, CREATE_NO_WINDOW, 0, ExtractFileDir(Exe), Startup, Info) then
   begin
-    Waited := 0;
-    while not FileExists(Done) and (Waited < 600000) do
-    begin
-      Pause(50);
-      Waited := Waited + 50;
-    end;
-    if LoadStringsFromFile(Done, Lines) and (GetArrayLength(Lines) > 0) then
-      Result := StrToIntDef(Trim(Lines[0]), -1);
+    CloseHandle(Info.Thread);
+    while WaitForSingleObject(Info.Process, 25) = WAIT_TIMEOUT do
+      HandleMessages;
+    if GetExitCodeProcess(Info.Process, Code) then
+      Result := Code;
+    CloseHandle(Info.Process);
   end;
   Log(Format('%s %s: %d', [Exe, Params, Result]));
 end;
