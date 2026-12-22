@@ -509,9 +509,6 @@ begin
   ShowSteps;
 end;
 
-function GetDriveType(Root: String): Cardinal;
-  external 'GetDriveTypeW@kernel32.dll stdcall';
-
 const
   DRIVE_NO_ROOT_DIR = 1;
   DRIVE_REMOTE = 4;
