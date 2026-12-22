@@ -62,11 +62,11 @@ class CouchdogAddressesTest {
         val elsewhere = refused { addresses().check("http://192.0.2.1:8797", "192.0.2.5") }
         assertTrue("http://192.0.2.1:8797" in elsewhere.said!!, elsewhere.said)
         assertTrue("came from 192.0.2.5" in elsewhere.said!!, elsewhere.said)
-        assertTrue("add http://192.0.2.1:8797 to RELAYARR_COUCHDOG_ADDRESSES" in elsewhere.said!!, elsewhere.said)
+        assertTrue("tell Relayarr that http://192.0.2.1:8797 is Couchdog's" in elsewhere.said!! && "RELAYARR_" !in elsewhere.said!!, elsewhere.said)
         val name = refused { addresses().check("http://couchdog.example.com:8797", "192.0.2.6") }
         assertTrue("couchdog.example.com (192.0.2.5)" in name.said!!, name.said)
         val unknown = refused { addresses().check("http://nowhere.example.com:8797", "192.0.2.5") }
-        assertTrue("can't be looked up" in unknown.said!! && "RELAYARR_COUCHDOG_ADDRESSES" in unknown.said!!, unknown.said)
+        assertTrue("can't be looked up" in unknown.said!! && "RELAYARR_" !in unknown.said!!, unknown.said)
     }
 
     @Test
@@ -137,7 +137,7 @@ class CouchdogAddressesTest {
         val auto = Forwarding(Forwarding.Mode.AUTO, inContainer = true, route = route, route6 = route6)
         // From the gateway, naming the gateway itself on any port: forwarded, so refused.
         val refused = refused { addresses(forwarding = auto).check("http://192.0.2.1:9999", "192.0.2.1") }
-        assertTrue("came through forwarding" in refused.said!! && "add http://192.0.2.1:9999 to RELAYARR_COUCHDOG_ADDRESSES" in refused.said!!, refused.said)
+        assertTrue("came through forwarding" in refused.said!! && "tell Relayarr that http://192.0.2.1:9999 is Couchdog's" in refused.said!!, refused.said)
         refused { addresses(forwarding = auto).check("http://[2001:db8::1]:9999", "2001:db8::1") }
         refused { addresses(forwarding = auto).check("http://[::ffff:192.0.2.1]:9999", "::ffff:192.0.2.1") }
         // Named by the setting, it pairs; from anywhere but the gateway, the rule as ever.
@@ -176,12 +176,12 @@ class CouchdogAddressesTest {
             "https://[::1]:8788" to "https://host.docker.internal:8788",
         )) {
             val said = refused { addresses(forwarding = auto).check(named, "192.0.2.1") }.said!!
-            assertTrue("add $machine to RELAYARR_COUCHDOG_ADDRESSES" in said, said)
-            assertTrue("add $named" !in said && "add http://127.0.0.1" !in said && "add http://localhost" !in said, said)
+            assertTrue("tell Relayarr that $machine is Couchdog's" in said && "RELAYARR_" !in said, said)
+            assertTrue("tell Relayarr that $named" !in said && "that http://127.0.0.1" !in said && "that http://localhost" !in said, said)
         }
         // Behind a reverse proxy outside a container, loopback is the machine itself, and may be added.
         val said = refused { addresses(forwarding = Forwarding(Forwarding.Mode.ON, inContainer = false)).check("http://127.0.0.1:8787", "127.0.0.1") }.said!!
-        assertTrue("add http://127.0.0.1:8787 to RELAYARR_COUCHDOG_ADDRESSES" in said, said)
+        assertTrue("tell Relayarr that http://127.0.0.1:8787 is Couchdog's" in said, said)
     }
 
     @Test

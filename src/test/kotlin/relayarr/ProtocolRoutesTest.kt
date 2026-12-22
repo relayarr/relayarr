@@ -290,6 +290,15 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `a folder Couchdog doesn't play from is refused in words that say what to do in Couchdog, never naming a setting`() = withConnector {
+        shows.roots = listOf("C:\\Media\\tv")
+        val response = pairRaw(request(code(), sources = """[{"key":"shows","sourceId":"shows-2"}]""", roots = """["C:\\Videos"]"""))
+        refused(response, HttpStatusCode.Conflict, "path_mismatch")
+        val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
+        assertTrue("Add C:\\Media\\tv under Plays from in This Couchdog, then pair again." in said && "RELAYARR_" !in said, said)
+    }
+
+    @Test
     fun `a pairing refused for anything but its code leaves the code as it was`() = withConnector {
         val code = code()
         refused(pairRaw(request(code, roots = "[\"/elsewhere\"]")), HttpStatusCode.Conflict, "path_mismatch")
@@ -306,7 +315,7 @@ class ProtocolRoutesTest {
             val response = pairRaw(request(code, address = "http://192.0.2.1:8787"))
             refused(response, HttpStatusCode.BadRequest, "bad_request")
             val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
-            assertTrue("http://192.0.2.1:8787" in said && "RELAYARR_COUCHDOG_ADDRESSES" in said, said)
+            assertTrue("http://192.0.2.1:8787" in said && "tell Relayarr" in said && "RELAYARR_" !in said, said)
         }
         assertEquals(code, code())
         assertTrue(connector.pairings.pairings.isEmpty())
@@ -324,7 +333,7 @@ class ProtocolRoutesTest {
             val code = code()
             val response = pairRaw(request(code, address = "http://127.0.0.1:9999"))
             refused(response, HttpStatusCode.BadRequest, "bad_request")
-            assertTrue("RELAYARR_COUCHDOG_ADDRESSES" in response.bodyAsText())
+            assertTrue("tell Relayarr" in response.bodyAsText() && "RELAYARR_" !in response.bodyAsText())
             assertEquals(code, code())
         }
         withConnector(addresses = relayarr.pairing.CouchdogAddresses(listOf("http://127.0.0.1:9999"), forwarding = on)) {

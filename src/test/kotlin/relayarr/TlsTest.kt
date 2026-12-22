@@ -7,6 +7,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TlsTest {
@@ -30,6 +31,27 @@ class TlsTest {
         assertEquals("SHA256withRSA", first.certificate.sigAlgName)
         // Valid for long: Couchdog pins it.
         assertTrue(first.certificate.notAfter.toInstant().isAfter(java.time.Instant.now().plus(java.time.Duration.ofDays(3650))))
+    }
+
+    @Test
+    fun `a bad setting is ignored whole, saying which value and why, and a good one is read`() {
+        val bad = PathMap.read("/tv=/data/tv, movies=/data/movies")
+        assertEquals("/tv", bad.map.toSpace("/tv"), "no mapping at all")
+        assertTrue("\"movies=/data/movies\" isn't /app/folder=/couchdog/folder" in bad.ignored!!, bad.ignored)
+        assertTrue("/tv=/data/tv, movies=/data/movies" in bad.ignored!!, bad.ignored)
+        val good = PathMap.read("/tv=/data/tv")
+        assertNull(good.ignored)
+        assertEquals("/data/tv/Show", good.map.toSpace("/tv/Show"))
+        assertNull(PathMap.read(null).ignored)
+        assertEquals(bad.ignored, relayarr.Config(mapOf("RELAYARR_PATHS" to "/tv=/data/tv, movies=/data/movies")).pathsIgnored, "Relayarr starts: its settings are read")
+    }
+
+    @Test
+    fun `a Windows folder is inside another by either slash, whatever the case`() {
+        assertTrue(PathMap.isIn("""C:\Media\tv""", """C:\Media"""))
+        assertTrue(PathMap.isIn("c:/media/TV/Show", """C:\Media\"""))
+        assertFalse(PathMap.isIn("""C:\Media2\tv""", """C:\Media"""))
+        assertTrue(PathMap.isIn("""\\nas\share\tv""", """\\NAS\share"""))
     }
 
     @Test

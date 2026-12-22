@@ -130,7 +130,7 @@ internal class AppSettings(
     }
 
     /**
-     * Quick settings: Finding (a box for each of Sonarr and Radarr in use, as Shows and Films) and Downloading
+     * Quick settings: Finding (a box for each of Sonarr and Radarr in use, as Shows and Movies) and Downloading
      * (SABnzbd), each value read from the app now. A setting the household set up its own way in its own app is
      * named there ([open] its page), never shown as a switch. Each control applies on its own, at once.
      */
@@ -188,7 +188,7 @@ internal class AppSettings(
         val profiles = client.get("/api/v3/qualityprofile").arr()
         val picked = picker(app, client).id()
         val pickedName = profiles.firstOrNull { it["id"].toString() == picked.toString() }?.get("name").str().orEmpty()
-        val titles = if (app == OwnApp.RADARR) "films" else "shows"
+        val titles = if (app == OwnApp.RADARR) "movies" else "shows"
         val settings = ArrSettings(client, profileId = { picked })
         val lock = locked(app)
         val ours = ArrRecipe.PROFILES.map { it.name }.toSet()
@@ -221,11 +221,11 @@ internal class AppSettings(
             }
         }
         val whose = if (own.runs(app)) "${app.title}, installed by Relayarr" else "your ${app.title}"
-        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"} <span>· $whose</span></h4>$profileRow${allowRow(app, lock)}$formats</div>"""
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Movies" else "Shows"} <span>· $whose</span></h4>$profileRow${allowRow(app, lock)}$formats</div>"""
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Films" else "Shows"}</h4>${unread(app, e)}</div>"""
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Movies" else "Shows"}</h4>${unread(app, e)}</div>"""
     }
 
     private suspend fun sabRows(applied: Applied?, open: (OwnApp) -> String?): String = try {

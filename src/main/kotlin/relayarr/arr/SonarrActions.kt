@@ -295,6 +295,8 @@ class SonarrActions(
 
     override suspend fun deleteTitle(title: Int): Said {
         val series = mustHave("/api/v3/series/$title")
+        // Sonarr leaves a deleted show's downloads running in the downloader, so they're stopped first.
+        dropQueued { it["seriesId"].int() == title }
         client.delete("/api/v3/series/$title", null, "deleteFiles" to true, "addImportListExclusion" to true)
         return Said("${series["title"].str()} is deleted.", buildJsonObject { series["statistics"]["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
@@ -304,6 +306,7 @@ class SonarrActions(
         val series = mustHave("/api/v3/series/$title")
         if (series["seasons"].arr().none { it["seasonNumber"].int() == season }) throw Refusal.notFound("Sonarr has no season $season of ${series["title"].str()}.")
         client.monitorSeason(title, season, monitored = false)
+        dropQueued("includeEpisode" to true) { it["seriesId"].int() == title && (it["seasonNumber"].int() ?: it["episode"]["seasonNumber"].int()) == season }
         val files = client.get("/api/v3/episodefile", "seriesId" to title).arr().filter { it["seasonNumber"].int() == season }
         if (files.isNotEmpty()) client.delete("/api/v3/episodefile/bulk", buildJsonObject {
             putJsonArray("episodeFileIds") { files.forEach { add(JsonPrimitive(it["id"].int())) } }

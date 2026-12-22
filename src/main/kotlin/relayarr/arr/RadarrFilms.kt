@@ -22,7 +22,7 @@ class RadarrFilms(
     override val actions: relayarr.arr.Actions? = null,
 ) : Arr(radarr, paths), Source {
     override val kind = "movie"
-    override val name = "Films"
+    override val name = "Movies"
     override val app: String get() = appAddress
     override val pieces: List<String> = listOfNotNull("downloads".takeIf { downloads != null }) + actions?.pieces.orEmpty()
 
@@ -102,7 +102,7 @@ class RadarrFilms(
             hasFile = movie["hasFile"].bool() == true,
             addedAt = time(movie["added"].str()),
             description = Description(
-                name = movie["title"].str()?.takeIf { it.isNotBlank() } ?: "Film $id",
+                name = movie["title"].str()?.takeIf { it.isNotBlank() } ?: "Movie $id",
                 year = movie["year"].int()?.takeIf { it > 0 },
                 overview = movie["overview"].str()?.takeIf { it.isNotBlank() },
                 rating = movie["certification"].str()?.takeIf { it.isNotBlank() },

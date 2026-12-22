@@ -161,8 +161,8 @@ class Pairings(
             if (roots.isEmpty()) throw Refusal.notReady("${source.name} has no root folder yet.")
             roots.firstOrNull { root -> request.space.roots.none { PathMap.isIn(root, it) } }?.let { outside ->
                 throw Refusal.pathMismatch(
-                    "${source.name} keeps its titles in $outside, which isn't one of Couchdog's folders " +
-                        "(${request.space.roots.joinToString()}). Map it with RELAYARR_PATHS.",
+                    "${source.name} keeps its titles in $outside, which Couchdog doesn't play from " +
+                        "(${request.space.roots.joinToString()}). Add $outside under Plays from in This Couchdog, then pair again.",
                 )
             }
             // After its folders are read: adopting needs the same app and a folder in common.

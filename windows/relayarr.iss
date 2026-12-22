@@ -90,7 +90,7 @@ CloseApplications=no
 OutputBaseFilename=Relayarr-Setup-{#Version}
 
 [Messages]
-ReadyLabel1=Setup will install Relayarr to C:\Program Files\Relayarr and run it as a Windows service. It found these apps on this PC:
+ReadyLabel1=Setup will install Relayarr to C:\Program Files\Relayarr and run it as a Windows service.
 WizardReady=Ready to install
 ButtonInstall=&Install
 WizardInstalling=Installing
@@ -314,8 +314,20 @@ begin
   else Result := 'SABnzbd';
 end;
 
-{ The Ready page: one row for each app, "Sonarr · found" with how, or "· not found" with "Relayarr can install it for
-  you"; then that the choice is made in the browser, after setup. }
+{ Whether any of the apps was found on this PC. }
+function AnyFound: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to GetArrayLength(FoundRows) - 1 do
+    if Field(FoundRows[I], 1) = '1' then
+      Result := True;
+end;
+
+{ The Ready page, under the heading "Apps on this PC": one row for each app, "Sonarr · found" with how, or "· not
+  found" with "Relayarr can install it for you". With none found, that in one line instead, with no list. Then that the
+  choice is made in the browser, after setup. }
 procedure ShowFoundApps;
 var
   I, Top: Integer;
@@ -326,8 +338,34 @@ begin
   Page := WizardForm.ReadyPage;
   WizardForm.ReadyMemo.Visible := False;
   Top := WizardForm.ReadyMemo.Top;
+  if AnyFound then
+  begin
+    Name := TNewStaticText.Create(WizardForm);
+    Name.Parent := Page;
+    Name.Left := WizardForm.ReadyMemo.Left;
+    Name.Top := Top;
+    Name.Font.Style := [fsBold];
+    Name.Caption := 'Apps on this PC';
+    Top := Top + ScaleY(28);
+  end
+  else
+  begin
+    How := TNewStaticText.Create(WizardForm);
+    How.Parent := Page;
+    How.Left := WizardForm.ReadyMemo.Left;
+    How.Top := Top;
+    How.Width := WizardForm.ReadyMemo.Width;
+    How.Height := ScaleY(36);
+    How.AutoSize := False;
+    How.WordWrap := True;
+    How.Caption := 'None of Sonarr, Radarr, Prowlarr or SABnzbd is on this PC. Relayarr can install them for you.';
+    Top := Top + ScaleY(44);
+  end;
   for I := 0 to GetArrayLength(FoundRows) - 1 do
   begin
+    { With none found, the one line above says it: no list of four "not found". }
+    if not AnyFound then
+      Break;
     Found := Field(FoundRows[I], 1) = '1';
     Name := TNewStaticText.Create(WizardForm);
     Name.Parent := Page;
@@ -359,14 +397,42 @@ begin
   Name.Caption := 'You''ll choose which apps Relayarr runs after setup, in your browser.';
 end;
 
-{ The Library folder page, before Ready: where films and shows go, C:\Media unless one's already in use. }
+{ The Library folder page, before Ready: where movies and shows go: the folder already in use, else (SuggestedLibrary) one
+  Couchdog finds by itself, else C:\Media. }
 procedure BrowseLibrary(Sender: TObject);
 var
   Dir: String;
 begin
   Dir := LibraryPage.Values[0];
-  if BrowseForFolder('Choose the folder for your films and shows.', Dir, True) then
+  if BrowseForFolder('Choose the folder for your movies and shows.', Dir, True) then
     LibraryPage.Values[0] := Dir;
+end;
+
+{ Windows' kind of disk of a drive: 3 is a fixed (local) one, never a mapped network drive, which the service can't see. }
+function GetDriveType(Root: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
+{ The folder to offer for the library: the one already in use (relayarr.env), else a Media folder that's already on a
+  local drive, else C:\Media. Couchdog, when it's on this PC, finds each of those by itself: it looks in C:\Media and at
+  the top of every local drive, for folders called Media, Movies, Films, TV or Shows. }
+function SuggestedLibrary: String;
+var
+  Letter: Integer;
+  Root: String;
+begin
+  Result := EnvValue('RELAYARR_MEDIA', '');
+  if Result <> '' then
+    Exit;
+  for Letter := Ord('C') to Ord('Z') do
+  begin
+    Root := Chr(Letter) + ':\';
+    if (GetDriveType(Root) = 3) and DirExists(Root + 'Media') then
+    begin
+      Result := Root + 'Media';
+      Exit;
+    end;
+  end;
+  Result := 'C:\Media';
 end;
 
 { A text box and Browse of its own, rather than Setup's folder page, whose own check of the path comes first and says
@@ -376,11 +442,11 @@ var
   Browse: TNewButton;
   Edit: TPasswordEdit;
 begin
-  LibraryPage := CreateInputQueryPage(wpWelcome, 'Library folder', 'Where your films and shows go.',
-    'Sonarr and Radarr download into this folder, and Couchdog reads your films and shows from it. Choose a disk with ' +
+  LibraryPage := CreateInputQueryPage(wpWelcome, 'Library folder', 'Where your movies and shows go.',
+    'Sonarr and Radarr download into this folder, and Couchdog reads your movies and shows from it. Choose a disk with ' +
     'plenty of space.');
   LibraryPage.Add('', False);
-  LibraryPage.Values[0] := EnvValue('RELAYARR_MEDIA', 'C:\Media');
+  LibraryPage.Values[0] := SuggestedLibrary;
   Edit := LibraryPage.Edits[0];
   Browse := TNewButton.Create(LibraryPage);
   Browse.Parent := Edit.Parent;
@@ -651,7 +717,7 @@ begin
     Log(DataProblem);
 end;
 
-{ The library folder the apps Relayarr runs keep films and shows in (and download to, on the same disk, so imports are
+{ The library folder the apps Relayarr runs keep movies and shows in (and download to, on the same disk, so imports are
   hardlinks), made where it isn't there yet, with the permissions LibraryPermissions says. }
 procedure MakeMediaFolder;
 var

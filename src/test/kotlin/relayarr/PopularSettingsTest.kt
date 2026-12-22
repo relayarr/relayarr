@@ -357,7 +357,7 @@ class PopularSettingsTest {
             assertTrue("""<option value="" selected>Automatic (HD-1080p)</option>""" in page.setting("sonarr.profile"), "Automatic, as the profile most of its shows use")
             assertTrue("placeholder=\"None\"" in page.setting("sabnzbd.speed") && "value=\"\"" in page.setting("sabnzbd.speed"), "no limit")
             assertTrue("aria-label=\"Clear failed downloads\">" in page.setting("sabnzbd.removefailed"), "off")
-            assertTrue("radarr." !in page && "Films" !in page.substringAfter("id=\"quick\""), "only the apps Relayarr uses")
+            assertTrue("radarr." !in page && "Movies" !in page.substringAfter("id=\"quick\""), "only the apps Relayarr uses")
             assertTrue("<noscript><button>Save</button></noscript>" in page.setting("sonarr.language"), "a Save button without the page's script")
 
             // From the page's script: a sentence.

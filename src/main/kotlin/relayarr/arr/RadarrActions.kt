@@ -60,7 +60,7 @@ class RadarrActions(
             }
             return GetAnswer(id, emptyList(), Claim(emptyList(), alreadyHere = here, alreadyWanted = wanted && !here), said)
         }
-        val found = lookupOne(request.ids) ?: throw Refusal.notFound("No catalogue Radarr looks in knows that film.")
+        val found = lookupOne(request.ids) ?: throw Refusal.notFound("No catalogue Radarr looks in knows that movie.")
         val added = client.post("/api/v3/movie", JsonObject(found + mapOf(
             "qualityProfileId" to JsonPrimitive(profileId()),
             "rootFolderPath" to JsonPrimitive(rootFolder()),
@@ -72,7 +72,7 @@ class RadarrActions(
     }
 
     override suspend fun stop(request: StopRequest): Said {
-        val movie = keptMovie(request.ids) ?: throw Refusal.notFound("Radarr doesn't keep that film.")
+        val movie = keptMovie(request.ids) ?: throw Refusal.notFound("Radarr doesn't keep that movie.")
         val id = movie["id"].int()!!
         if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$id", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
         dropQueued { it["movieId"].int() == id }
@@ -98,6 +98,8 @@ class RadarrActions(
 
     override suspend fun deleteTitle(title: Int): Said {
         val movie = mustHave("/api/v3/movie/$title")
+        // Radarr leaves a deleted film's download running in the downloader, so it's stopped first.
+        dropQueued { it["movieId"].int() == title }
         client.delete("/api/v3/movie/$title", null, "deleteFiles" to true, "addImportExclusion" to true)
         return Said("${movie["title"].str()} is deleted.", buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
@@ -105,13 +107,13 @@ class RadarrActions(
     /** A film has no seasons. */
     override suspend fun deleteSeason(title: Int, season: Int): Said {
         mustHave("/api/v3/movie/$title")
-        throw Refusal.notFound("A film has no seasons.")
+        throw Refusal.notFound("A movie has no seasons.")
     }
 
     /** A film has no episode files. */
     override suspend fun deleteFiles(title: Int, request: relayarr.protocol.DeleteFiles): Said {
         mustHave("/api/v3/movie/$title")
-        throw Refusal.notFound("A film has no episode files.")
+        throw Refusal.notFound("A movie has no episode files.")
     }
 
     override suspend fun qualities(): Qualities = qualitiesOf()

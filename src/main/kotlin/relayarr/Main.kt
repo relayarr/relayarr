@@ -184,6 +184,7 @@ fun main(args: Array<String>) {
     // How it listens, and where it's published: said once at start, loudly where the two don't match.
     config.portsSaid().forEach { (warn, said) -> if (warn) log.warn(said) else log.info(said) }
     log.info("Relayarr {} ({}) with {}", pairings.instance, config.name, runtime.core.sources.joinToString { it.name }.ifEmpty { "no sources" })
+    config.pathsIgnored?.let { log.warn(it) }
     if (config.retiredSetup) log.warn("RELAYARR_SETUP is no longer used: Relayarr sets up only the apps it installed, and adds what it needs to yours when you ask on its page")
     // Advertised on the network by mDNS (spec §5), as its name: again when the name changes.
     val ports = Advertise.portsOf(config)

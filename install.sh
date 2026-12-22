@@ -128,14 +128,37 @@ fi
 if [ ! -f .env ]; then
   [ "$dry_run" = 1 ] || { cp .env.example .env && chmod 600 .env; }
   media="${MEDIA_DIR:-}"
+  # Couchdog, when it's on this machine, plays from the folders it finds at the top of /srv, /mnt and /media (a library
+  # at /srv/media has tv and movies one level down, which it finds by itself): so one that's already there is offered
+  # first, else /srv/media.
+  suggested=/srv/media
+  for candidate in /srv/media /mnt/media /media/media; do
+    if [ -d "$candidate" ]; then suggested=$candidate; break; fi
+  done
   if [ -z "$media" ] && [ -t 0 ]; then
-    printf 'The folder your library is on (its own disk, with room for downloads) [/srv/media]: '
+    printf 'The folder your library is on (its own disk, with room for downloads) [%s]: ' "$suggested"
     read -r media
   fi
-  note MEDIA_DIR "${media:-/srv/media}"
+  media="${media:-$suggested}"
+  note MEDIA_DIR "$media"
   note PUID "$(id -u)"
   note PGID "$(id -g)"
 fi
+
+# The apps in the containers see the library as /data, while Couchdog on this machine sees it where it is: so Relayarr
+# is told that, for the folders it names to Couchdog. Written here, not asked for. A mapping set by hand, anything but
+# /data=<folder>, is left alone.
+library=$(sed -n 's/^MEDIA_DIR=//p' .env 2>/dev/null | tail -n 1)
+[ -n "$library" ] || library=${media:-}
+library=${library%/}
+by_hand=$(sed -n 's/^RELAYARR_PATHS=//p' .env 2>/dev/null | tail -n 1)
+case "$by_hand" in
+  ""|/data=*)
+    case "$library" in
+      /data) ;;
+      /?*) case "$by_hand" in *,*) ;; *) note RELAYARR_PATHS "/data=$library" ;; esac ;;
+    esac ;;
+esac
 
 set_env() {
   # KEY=value in .env: replaced where it's set (or commented out), added where it isn't.

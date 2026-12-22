@@ -4,7 +4,7 @@
 
 Relayarr brings Sonarr, Radarr, Prowlarr and SABnzbd to an app that speaks the
 [Couchdog source protocol](https://github.com/couchdog-tv/couchdog-source-protocol), an open protocol for anything that
-brings films and shows to a household. It works with [Couchdog](https://couchdog.tv), as one implementation of that
+brings movies and shows to a household. It works with [Couchdog](https://couchdog.tv), as one implementation of that
 protocol.
 
 It's two things:
@@ -14,13 +14,19 @@ It's two things:
   in its one container; or it uses the ones you already run. It reaches them only through what they already offer
   (their environment, SABnzbd's settings file, their APIs).
 - **The adapter**, a small Kotlin program in this repository, which sets them up from outside and speaks
-  the protocol over them: a show source (Sonarr) and a film source (Radarr), each offered only when its app is there.
+  the protocol over them: a show source (Sonarr) and a movie source (Radarr), each offered only when its app is there.
 
 How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/setup.md).
 
 ## Running it
 
-On Linux, with Docker or Podman, in a copy of this repository:
+**Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest) from the latest
+release (`Relayarr-Setup-<version>.exe`) and run it. It asks which folder your library goes in, finds the apps you
+already run, installs Relayarr as a Windows service and gives you the address to open. Windows uses Setup, not Docker:
+Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name a Windows folder to it.
+What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
+
+**Linux**, with Docker or Podman, in a copy of this repository:
 
 ```sh
 ./install.sh
@@ -31,23 +37,10 @@ containers, or installed on this machine at their usual ports and folders), read
 config where it can, records what it found in `.env`, starts Relayarr and prints the address to open. It downloads no
 apps. (By hand instead: `cp .env.example .env`, set `MEDIA_DIR`, then `docker compose up -d`.)
 
-On Windows 10 or 11, run `Relayarr-Setup-<version>.exe` (from a release; `windows/build-installer.ps1` builds it).
-It looks for Sonarr, Radarr, Prowlarr and SABnzbd already on the PC (their Windows services, their config in
-`C:\ProgramData`, their usual ports), reads each one's key from its own config, records what it found in
-`C:\ProgramData\Relayarr\relayarr.env`, and installs Relayarr as a Windows service (its own Java inside; running as
-`NT SERVICE\Relayarr`; started with Windows, before anyone signs in). Its **Library folder** page asks where films and
-shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it): a folder it makes is the
-service's to write and the PC's users' to read, while one that's already there keeps its own permissions, with the
-service's write added (on a PC several people sign in to, make sure they can't change it). A whole drive isn't
-taken (a folder on it is), nor a mapped network drive (the service can't see those: give the share's own address,
-`\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
-write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
-Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
-**Install it** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
-its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
-frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
-another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
-them, Windows ends them with it. The Start menu has **Relayarr › Open**, **Show log** and **Reset password**.
+The installer suggests a folder for your library that Couchdog finds by itself on this machine (`/srv/media`, or
+`/mnt/media` or `/media/media` where one is already there), and writes what Relayarr needs to tell Couchdog where the
+containers' `/data` is on this machine. For a setup done by hand, `RELAYARR_PATHS` is the override for that (see
+below).
 
 Then, in the browser:
 
@@ -60,7 +53,8 @@ Then, in the browser:
 4. **Downloads.** For the apps Relayarr installs: your Usenet provider and at least one indexer, each with its own
    Test button. You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own
    SABnzbd or Prowlarr to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or
-   keys, so you give those again).
+   keys, so you give those again). **I'll do this later** skips the step, as does leaving the provider blank: Relayarr
+   can't download anything until you add one, and its home page reminds you.
 5. **Couchdog.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's
    in the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
    `/connect`), so Couchdog can link to it while you pair.
@@ -98,6 +92,26 @@ Radarr reach Relayarr's webhooks there too, unless `RELAYARR_HOOKS_URL` says oth
 
 Relayarr and the apps run as `PUID`:`PGID` (1000 by default): the container starts as root only to give `/relayarr` to
 them, then runs as them.
+
+## How the Windows Setup works
+
+Setup (`Relayarr-Setup-<version>.exe`, from a release; `windows/build-installer.ps1` builds it)
+It looks for Sonarr, Radarr, Prowlarr and SABnzbd already on the PC (their Windows services, their config in
+`C:\ProgramData`, their usual ports), reads each one's key from its own config, records what it found in
+`C:\ProgramData\Relayarr\relayarr.env`, and installs Relayarr as a Windows service (its own Java inside; running as
+`NT SERVICE\Relayarr`; started with Windows, before anyone signs in). Its **Library folder** page asks where movies and
+shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it): a folder it makes is the
+service's to write and the PC's users' to read, while one that's already there keeps its own permissions, with the
+service's write added (on a PC several people sign in to, make sure they can't change it). A whole drive isn't
+taken (a folder on it is), nor a mapped network drive (the service can't see those: give the share's own address,
+`\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
+write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
+Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
+**Install it** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
+its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
+frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
+another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
+them, Windows ends them with it. The Start menu has **Relayarr › Open**, **Show log** and **Reset password**.
 
 ## Updating
 
@@ -197,21 +211,21 @@ up; yours it only checks:
   A "Relayarr Opus audio" custom format an older Relayarr added stays: Sonarr and Radarr list every custom format in
   every profile (at score 0 in yours), so removing it would change your profiles too.
 
-**Quality profiles in your own Sonarr and Radarr.** The shows and films Relayarr adds to yours get one of your own
+**Quality profiles in your own Sonarr and Radarr.** The shows and movies Relayarr adds to yours get one of your own
 profiles, never one of Relayarr's:
 
 1. the one chosen on Relayarr's page (Your apps, the app's Quality profile), or by name in
    `RELAYARR_SONARR_PROFILE` / `RELAYARR_RADARR_PROFILE`. A choice changed on the page wins, its Automatic included;
    saving the page without changing it leaves the setting to apply. "Relayarr HD-1080p" is never one to choose: named,
    it's ignored, and the log says so;
-2. else, Automatic: the profile most of your shows (in Sonarr) or films (in Radarr) use, a tie going to the one the
+2. else, Automatic: the profile most of your shows (in Sonarr) or movies (in Radarr) use, a tie going to the one the
    app lists first;
-3. with no shows or films yet, your "HD-1080p" (the profile Sonarr and Radarr start with), else the first profile
+3. with no shows or movies yet, your "HD-1080p" (the profile Sonarr and Radarr start with), else the first profile
    the app lists.
 
 A name the app doesn't have is said in the log, and Automatic is used. Automatic is worked out when Relayarr sets the
 apps up, and again every few hours, or at once when that profile is gone: adding a title doesn't read your library. Everything else about adding stays as it was:
-the first root folder, only the seasons asked for (later ones aren't got by themselves), a film wanted once it's
+the first root folder, only the seasons asked for (later ones aren't got by themselves), a movie wanted once it's
 released.
 
 **Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
@@ -237,10 +251,10 @@ refuses says why, in its own words. Your own apps' settings are locked until you
 from then on, a change there overwrites what you set in the app. Which profile what Relayarr adds gets is never locked.
 
 - **Sonarr and Radarr**:
-  - **Quality profile for new shows / films**: the profile the titles Relayarr adds to yours get (the same choice as on
+  - **Quality profile for new shows / movies**: the profile the titles Relayarr adds to yours get (the same choice as on
     Your apps; in Relayarr's own apps, one of its two or one of yours there). The two settings below are scored in this
     profile.
-  - **Only the title's original language**: turns down releases in any other language (a dubbed film, say). It uses a
+  - **Only the title's original language**: turns down releases in any other language (a dubbed movie, say). It uses a
     custom format matching "language is not Original" (adding one, "Not original language", where there's none like
     it), scored -10000. Applied off, its score goes back to 0.
   - **Prefer smaller files (x265)**: a custom format for x265/HEVC release titles (adding one, "x265", where there's
@@ -302,12 +316,12 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
 | `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows install). |
 | `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "I have one" from these. With no Sonarr, there's no show source. |
-| `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the film source. |
+| `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the movie source. |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |
 | `SABNZBD_URL`, `SABNZBD_API_KEY`, `SABNZBD_NZB_KEY` | Your own SABnzbd, Sonarr's and Radarr's download client. The apps reach each other at these same addresses. |
 | `RELAYARR_PYTHON` | The Python SABnzbd runs on when Relayarr runs it (its image's own, with SABnzbd's requirements). |
 | `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profiles, so only in the apps Relayarr runs itself (off by default): see above. |
-| `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and films Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
+| `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and movies Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
 | `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
@@ -316,9 +330,9 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS` | The ports the compose file publishes for them (`8791-8794:8791-8794` and `8795-8798:8795-8798`), and that Open links to: set to match when moving the ports. |
 | `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too, once its address is in `RELAYARR_COUCHDOG_ADDRESSES`: see [A Couchdog on the same machine](#a-couchdog-on-the-same-machine)) and `8790:8790` (HTTPS, for Couchdog on another machine). |
 | `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it (in a container, with its address in `RELAYARR_COUCHDOG_ADDRESSES`). mDNS advertises each port with its `tls=`. |
-| `RELAYARR_PATHS` | Where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's). Pairing checks every root folder is one of Couchdog's. |
+| `RELAYARR_PATHS` | An override, for setups done by hand: where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's; both start with `/`). `install.sh` writes it itself, as `/data=<your library folder>`, where the containers' `/data` is somewhere else on this machine. Pairing checks every folder Relayarr keeps titles in is one Couchdog plays from, and says to add it under Plays from in Couchdog's This Couchdog if it isn't. A value that isn't written like that is ignored, not a reason for Relayarr not to start: its home page says which value it ignored and why. |
 | `RELAYARR_ADOPTS` | `shows=sonarr,films=radarr`: Couchdog ids its sources may take over when pairing, for a Couchdog that already used these same apps by those ids. |
-| `RELAYARR_COUCHDOG_ADDRESSES` | Other Couchdog addresses a pairing may name, separated by commas: `http://192.0.2.10:8797,https://couchdog.example.com:8798`. None by default. Relayarr sends a pairing's events only back to the Couchdog that paired: the address a pairing names must be where its request came from (or a name that resolves to it, looked up once, its events then sent to that address), and a request from Relayarr's own machine may name any of the machine's addresses. An address named here may pair from anywhere (address translation, a pairing made from elsewhere), and a pairing that came through forwarding (`RELAYARR_BEHIND_FORWARDING`) is taken only for one: each a whole scheme, host and port (the port, when left out, is the scheme's own), never a host on any port, and compared with the address Couchdog gives exactly as written (a name stays a name). A pairing refused for it says what it named, where it came from, and this setting; it doesn't use the code up. Read at start. |
+| `RELAYARR_COUCHDOG_ADDRESSES` | Other Couchdog addresses a pairing may name, separated by commas: `http://192.0.2.10:8797,https://couchdog.example.com:8798`. None by default. Relayarr sends a pairing's events only back to the Couchdog that paired: the address a pairing names must be where its request came from (or a name that resolves to it, looked up once, its events then sent to that address), and a request from Relayarr's own machine may name any of the machine's addresses. An address named here may pair from anywhere (address translation, a pairing made from elsewhere), and a pairing that came through forwarding (`RELAYARR_BEHIND_FORWARDING`) is taken only for one: each a whole scheme, host and port (the port, when left out, is the scheme's own), never a host on any port, and compared with the address Couchdog gives exactly as written (a name stays a name). A pairing refused for it says what it named, where it came from, and points to [A Couchdog on the same machine](#a-couchdog-on-the-same-machine); it doesn't use the code up. Read at start. |
 | `RELAYARR_BEHIND_FORWARDING` | Whether requests reach Relayarr through forwarding, so that where a request came from says nothing of who sent it: `on` behind a reverse proxy (every request), `off` for none. Unset, Relayarr tells by itself: in a container, a request from the container's default gateway is forwarded (a published port reached from its own machine, or a rootless container's port forwarding). A pairing that came through forwarding is taken only for an address `RELAYARR_COUCHDOG_ADDRESSES` names. Read at start. |
 | `RELAYARR_HOOKS_URL` | Where your own Sonarr's and Radarr's webhooks reach it (its own reach it in its container). Beside apps Relayarr runs, it's `http://<RELAYARR_ADDRESS>:8789/hooks` by default; with only your own apps and no setting, it follows only their history, a minute behind. |
 | `RELAYARR_APPS_DIR` | Where it fetches the apps' builds, when that folder is shared by several Relayarrs on one machine, each version downloaded once between them and none ever deleted there; unset, `apps/` in its data folder. See [docs/setup.md](docs/setup.md#unattended-install). |
@@ -341,8 +355,7 @@ later, or Podman 4.7 or later. Couchdog must listen on that address too, not onl
 RELAYARR_COUCHDOG_ADDRESSES=http://host.docker.internal:8797
 ```
 
-and Couchdog's own address, when it pairs, is `http://host.docker.internal:8797`. A pairing refused for it says the
-address to add. A host firewall that drops traffic from the container's bridge to the host (ufw's default, for one)
+and Couchdog's own address, when it pairs, is `http://host.docker.internal:8797`. A pairing refused for it names the address to tell Relayarr about, and points here. A host firewall that drops traffic from the container's bridge to the host (ufw's default, for one)
 stops the events too: allow Couchdog's port from the bridge.
 
 ## Behind a reverse proxy
@@ -396,8 +409,6 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
   children.
 - Updating itself in its container: getting the new version ready, then switching to it when Couchdog asks (`GET` and
   `POST /couchdog/v1/update`), or at night while unpaired (above).
-- Still to come: its page's sign-in, settings and "Your apps", and an installer that finds the apps you already run
-  ([`docs/setup.md`](docs/setup.md)).
 
 ## Building and testing
 

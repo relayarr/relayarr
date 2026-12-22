@@ -45,6 +45,8 @@ class ActionsTest {
         /** How many times its whole library was read. */
         var libraryReads = 0
         val commands = mutableListOf<String>()
+        /** Its download queue: a record is gone once it's removed. */
+        val queue = mutableListOf<JsonObject>()
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
             val parts = path.trim('/').split('/')
@@ -56,7 +58,7 @@ class ActionsTest {
                 path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
                 path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
-                path == "/queue" -> ok(Json.parseToJsonElement("""{"records":[],"totalRecords":0}"""))
+                path == "/queue" -> ok(Json.parseToJsonElement("""{"records":${JsonArray(queue)},"totalRecords":${queue.size}}"""))
                 path == "/episode/monitor" -> {
                     val ids = body!!.jsonObject["episodeIds"].arr().mapNotNull { it.int() }
                     items["/episode"]?.replaceAll { e -> if (e["id"].int() in ids) JsonObject(e + ("monitored" to body.jsonObject["monitored"]!!)) else e }
@@ -94,6 +96,11 @@ class ActionsTest {
                     val list = items.getValue("/" + parts[0])
                     list[list.indexOfFirst { it["id"].int() == parts[1].toInt() }] = body!!.jsonObject
                     ok(body)
+                }
+                request.method == HttpMethod.Delete && parts[0] == "queue" -> {
+                    commands += "DELETE $path?${request.url.encodedQuery}"
+                    queue.removeAll { it["id"].int() == parts[1].toInt() }
+                    ok(JsonObject(emptyMap()))
                 }
                 request.method == HttpMethod.Delete -> {
                     commands += "DELETE $path"
@@ -407,5 +414,37 @@ class ActionsTest {
         actions.control(relayarr.protocol.Control("pause", 77))
         actions.fix(77, relayarr.protocol.Fix("remove"))
         assertEquals(listOf("SABnzbd queue pause SAB_P", "DELETE /api/v3/queue/77?removeFromClient=true&blocklist=true"), sent)
+    }
+
+    private fun queued(id: Int, vararg fields: String) = Json.parseToJsonElement("""{"id":$id,"downloadId":"SAB_$id"${fields.joinToString("") { ",$it" }}}""").jsonObject
+
+    @Test
+    fun `deleting a film first removes its downloads from the queue and the downloader, and leaves other films' alone`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null, owns = true)
+        val id = actions.get(GetRequest(ids = mapOf("tmdb" to "680"))).title
+        app.queue += listOf(queued(31, "\"movieId\":$id"), queued(32, "\"movieId\":${id + 1}"))
+        actions.deleteTitle(id)
+        assertEquals(listOf("DELETE /queue/31?removeFromClient=true&blocklist=false", "DELETE /movie/$id"), app.commands.filter { it.startsWith("DELETE") })
+        assertEquals(listOf(32), app.queue.mapNotNull { it["id"].int() })
+    }
+
+    @Test
+    fun `deleting a show removes every queue item of it before the show goes, a season only that season's`() = runTest {
+        val app = sonarr()
+        val actions = SonarrActions(app.client, null)
+        val id = actions.get(GetRequest(ids = mapOf("tvdb" to "305288"), seasons = AskedSeasons(1, 2))).title
+        fun records() = listOf(
+            queued(41, "\"seriesId\":$id", "\"seasonNumber\":1"),
+            queued(42, "\"seriesId\":$id", "\"episode\":{\"seasonNumber\":2}"),
+            queued(43, "\"seriesId\":${id + 1}", "\"seasonNumber\":1"),
+        )
+        app.queue += records()
+        actions.deleteSeason(id, 2)
+        assertEquals(listOf(41, 43), app.queue.mapNotNull { it["id"].int() }, "only season 2's item is removed")
+        app.commands.clear()
+        actions.deleteTitle(id)
+        assertEquals(listOf("DELETE /queue/41?removeFromClient=true&blocklist=false", "DELETE /series/$id"), app.commands.filter { it.startsWith("DELETE") })
+        assertEquals(listOf(43), app.queue.mapNotNull { it["id"].int() })
     }
 }
