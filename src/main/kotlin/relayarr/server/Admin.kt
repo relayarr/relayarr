@@ -419,7 +419,7 @@ class Admin(
                 val (code, until) = connector.pairings.currentCode()
                 call.respondText(
                     buildJsonObject {
-                        put("code", "${code.take(HALF)} ${code.drop(HALF)}")
+                        put("code", "${relayarr.pairing.PairingCode.show(code)}")
                         put("minutes", minutesLeft(until))
                         put("paired", connector.pairings.pairings.isNotEmpty())
                     }.toString(),
@@ -1081,7 +1081,7 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         return """
 ${if (big) "" else """<p class="line">${Ui.dot("idle")}<span>Not connected</span></p>"""}
 <p class="${if (big) "lead" else "quiet"}">In Couchdog, open <b>This Couchdog › Sources</b>, choose <b>${esc(name)}</b> and enter this code.</p>
-<p class="line"><span class="code${if (big) "" else " small"}" data-code>${code.take(HALF)} ${code.drop(HALF)}</span><span class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</span></p>
+<p class="line"><span class="code${if (big) "" else " small"}" data-code>${relayarr.pairing.PairingCode.show(code)}</span><span class="quiet" data-minutes>${codeLasts(minutesLeft(until))}</span></p>
 <p class="quiet">Relayarr isn't listed? Add it by address: <span class="copy"><code id="address">${esc(address)}</code><button type="button" data-copy="address">Copy</button></span></p>
 ${plain?.let { """<p class="quiet">Couchdog on this same computer can use <code>${esc(it)}</code> instead.</p>""" } ?: ""}
 ${connector.certificateCheck?.let { """<p class="quiet">Connecting over HTTPS, Couchdog shows a certificate check: it must be <b class="mono">${esc(it)}</b>.</p>""" } ?: ""}"""
@@ -1264,7 +1264,6 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
         private val RECHECK_GAP = java.time.Duration.ofSeconds(30)
         private val RECHECK_WAIT = 2.seconds
         private const val CODE_TRIES = 10
-        private const val HALF = 3
         private const val MB = 1024L * 1024
         private const val MAX_CONNECTIONS = 100
 
@@ -1279,8 +1278,8 @@ ${Ui.row("Password", "Signed in as ${esc(s.account?.username)}.", """<a class="b
         /** The first run's downloads step: skipping it, and what that leaves. */
         const val LATER = "I'll do this later"
         const val LATER_SAID = "Relayarr can't download anything until you add one. Its home page will remind you."
-        const val PROVIDERS = "https://www.reddit.com/r/usenet/wiki/providers"
-        const val INDEXERS = "https://www.reddit.com/r/usenet/wiki/indexers"
+        const val PROVIDERS = "https://www.reddit.com/r/usenet/wiki/providerdeals/"
+        const val INDEXERS = "https://www.reddit.com/r/usenet/wiki/indexers/"
         private val COMMON_INDEXERS = listOf("Generic Newznab")
         private val KEY_REFUSED = Regex("(?i)api ?key|credential|unauthori[sz]ed|forbidden")
 

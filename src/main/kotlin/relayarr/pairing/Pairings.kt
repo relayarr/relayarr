@@ -106,7 +106,9 @@ class Pairings(
      * uses the code nor counts against it. The apps are asked for their folders between the code's two checks, never
      * while holding the lock, so a slow app holds up neither the page nor another pairing.
      */
-    suspend fun pair(request: PairRequest, from: String): PairAnswer {
+    suspend fun pair(typed: PairRequest, from: String): PairAnswer {
+        // The code as typed or pasted (081-576, 081 576, 081576) is the six digits.
+        val request = typed.copy(code = PairingCode.read(typed.code))
         check(request)
         val sendTo = addresses.check(request.couchdog.address.trimEnd('/'), from)
         lock.withLock { admit(request)?.let { return it } }
@@ -303,7 +305,7 @@ class Pairings(
         val value = "%06d".format(random.nextInt(MILLION))
         val made = Code(value, clock.instant())
         val check = certificateCheck?.let { ", certificate check $it" } ?: ""
-        log.info("Pairing code: {} {} (for 10 minutes{})", value.take(3), value.drop(3), check)
+        log.info("Pairing code: {} (for 10 minutes{})", PairingCode.show(value), check)
         return made
     }
 
