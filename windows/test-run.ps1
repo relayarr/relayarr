@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Checks run.iss, Setup's way of running a command (exit codes, one that can't start, folder names an account's
-  profile can have, its wizard enabled while it waits), and library.iss, by building test-run.iss with Inno Setup 7
+  profile can have, Setup working under a path with & and brackets, its wizard enabled while it waits), and library.iss, by building test-run.iss with Inno Setup 7
   and running it. Windows only. Exits 0 when every check passes.
 
     windows/test-run.ps1 [-Iscc <ISCC.exe>]
@@ -23,7 +23,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
     $result = Join-Path $out 'result.txt'
     $answers = Join-Path $PSScriptRoot 'test-answers.ps1'
-    Start-Process (Join-Path $out 'test-run.exe') -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', "/RESULT=$result", "/ANSWERS=$answers" -Wait
+    # Setup's own temporary folder ({tmp}, where it works) under a path with & and brackets, as under a profile like
+    # C:\Users\Tom & Jerry (Admin): Setup takes it from TMP.
+    $temp = Join-Path $out 'Tom & Jerry (Admin)'
+    New-Item -ItemType Directory -Force $temp | Out-Null
+    $was = $env:TMP, $env:TEMP
+    $env:TMP = $temp; $env:TEMP = $temp
+    try {
+        Start-Process (Join-Path $out 'test-run.exe') -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', "/RESULT=$result", "/ANSWERS=$answers" -Wait
+    } finally {
+        $env:TMP, $env:TEMP = $was
+    }
     $lines = Get-Content $result
     $lines
     if (-not $lines -or ($lines | Where-Object { $_ -notmatch ': ok$' })) { exit 1 }

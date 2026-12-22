@@ -1,9 +1,12 @@
 # Run by test-run.iss through run.iss's Run, as Setup runs its commands: looks at each window Setup's process
 # (-SetupPid) shows while Setup waits on this command (hidden ones Inno keeps disabled anyway). Exits 0 when every one
 # is enabled and answers within two seconds, 1 when one is disabled (Inno's Exec with ewWaitUntilTerminated disables
-# the wizard while it waits, so it can't be moved), 3 when one doesn't answer, 2 when Setup shows no window.
+# the wizard while it waits, so it can't be moved), 3 when one doesn't answer, 2 when Setup shows no window, 4 when
+# this script couldn't look (Add-Type failed: Windows PowerShell's does with a TEMP whose path has a letter outside the
+# ANSI code page).
 param([int]$SetupPid)
 
+try {
 Add-Type @'
 using System;
 using System.Collections.Generic;
@@ -26,7 +29,11 @@ public static class SetupWindows {
         return SendMessageTimeout(hWnd, 0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out result) != IntPtr.Zero;
     }
 }
-'@
+'@ -ErrorAction Stop
+} catch {
+    Write-Host "Couldn't look at Setup's windows: $_"
+    exit 4
+}
 
 $windows = [SetupWindows]::Of([uint32]$SetupPid)
 if ($windows.Count -eq 0) { exit 2 }

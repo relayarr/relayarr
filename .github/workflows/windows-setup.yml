@@ -9,11 +9,14 @@ on:
     branches: [main]
     paths: [windows/**, .github/workflows/windows-setup.yml]
 
+permissions:
+  contents: read
+
 jobs:
   test-run:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
       - name: Install Inno Setup
         shell: pwsh

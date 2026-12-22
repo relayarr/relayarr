@@ -76,7 +76,7 @@ begin
   Code := Run(Folder + '\icacls.exe', '"' + Folder + '"');
   Check('program in folder 4 runs', Code = 0, 'exit ' + IntToStr(Code));
   // The wizard stays enabled and answering while Setup waits on a command: Inno's own wait disables it, so it can't be
-  // moved (test-answers.ps1: 1 a window disabled, 3 one not answering, 2 none shown).
+  // moved (test-answers.ps1: 1 a window disabled, 3 one not answering, 2 none shown, 4 it couldn't look).
   Code := Run(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{param:answers}') + '" -SetupPid ' +
     IntToStr(GetCurrentProcessId));
