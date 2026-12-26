@@ -177,6 +177,8 @@ class RadarrActions(
         kind = "movie",
         name = m["title"].str()?.takeIf { it.isNotBlank() } ?: return null,
         year = m["year"].int()?.takeIf { it > 0 },
+        // The first day it could be seen anywhere (spec §6.2), where a kept film's date is when it can be had at home.
+        released = listOf("inCinemas", "digitalRelease", "physicalRelease").mapNotNull { date(m[it].str()) }.minOrNull(),
         overview = m["overview"].str()?.takeIf { it.isNotBlank() }?.take(OVERVIEW),
         poster = image(m, "poster"),
         title = m["id"].int()?.takeIf { it > 0 },

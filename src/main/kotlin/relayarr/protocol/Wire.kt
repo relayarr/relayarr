@@ -22,7 +22,7 @@ val ProtocolJson = Json {
 val SPOKEN_MAJORS = listOf(1)
 
 /** The revision of the spec this connector was written to (spec §3). */
-const val REVISION = 7
+const val REVISION = 10
 
 /** `handshake.json`: `GET /couchdog/source`. */
 @Serializable
@@ -335,13 +335,18 @@ data class ChooseEpisodes(val episodes: List<Int>, val wanted: Boolean, val sear
 @Serializable
 data class ChooseSeason(val wanted: Boolean, val search: Boolean = false)
 
-/** `types.json#/$defs/Found`: a title a catalogue knows; [title] the source's own id when it keeps it. */
+/**
+ * `types.json#/$defs/Found`: a title a catalogue knows; [released] (a film) or [firstAired] (a show) when it came out
+ * (revision 10, spec §6.2); [title] the source's own id when it keeps it.
+ */
 @Serializable
 data class Found(
     val ids: Map<String, String>,
     val kind: String,
     val name: String,
     val year: Int? = null,
+    val released: String? = null,
+    val firstAired: String? = null,
     val overview: String? = null,
     val poster: String? = null,
     val title: Int? = null,

@@ -34,8 +34,7 @@ jobs:
   conformance:
     runs-on: ubuntu-latest
     env:
-      # v1.r7 with its clarifications (couchdog-source-protocol#19 and #20), which have no tag of their own.
-      PROTOCOL_REF: 8ac947f9ccc1186cde372fdcb70cf0849cfee485
+      PROTOCOL_REF: v1.r10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

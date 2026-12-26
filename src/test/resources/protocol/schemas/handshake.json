@@ -96,6 +96,9 @@
         "said": {
           "type": "string",
           "minLength": 1
+        },
+        "on_request": {
+          "type": "boolean"
         }
       },
       "required": [

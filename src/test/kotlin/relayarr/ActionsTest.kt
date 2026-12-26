@@ -25,6 +25,7 @@ import relayarr.arr.get
 import relayarr.arr.int
 import relayarr.arr.str
 import relayarr.protocol.AskedSeasons
+import relayarr.protocol.FoundList
 import relayarr.protocol.GetAnswer
 import relayarr.protocol.GetRequest
 import relayarr.protocol.ProtocolJson
@@ -298,6 +299,37 @@ class ActionsTest {
         assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { shows.chooseEpisodes(relayarr.protocol.ChooseEpisodes(listOf(999), wanted = true)) }.status)
         assertEquals(HttpStatusCode.NotFound, assertFailsWith<Refusal> { shows.follow(relayarr.protocol.Follow(ids = mapOf("tmdb" to "1"))) }.status)
         assertTrue(sonarr.commands.isEmpty() && radarr.commands.count { it == "MoviesSearch" } == 0)
+    }
+
+    private fun check(found: FoundList) = Schemas.check("calls.json#/\$defs/FoundList", ProtocolJson.encodeToString(FoundList.serializer(), found))
+
+    @Test
+    fun `a film found by name says the first day it could be seen, in cinemas or at home, and none when Radarr has none`() = runTest {
+        val app = App("Radarr", mapOf("light" to Json.parseToJsonElement(
+            """[{"title":"Cinemas First","tmdbId":1,"year":2026,"inCinemas":"2026-11-20T00:00:00Z","digitalRelease":"2027-02-01T00:00:00Z","physicalRelease":"2027-03-01T00:00:00Z"},
+            |{"title":"Home First","tmdbId":2,"year":2026,"inCinemas":"2026-12-04T00:00:00Z","digitalRelease":"2026-11-27T00:00:00Z"},
+            |{"title":"Only A Year","tmdbId":3,"year":2028,"inCinemas":"0001-01-01T00:00:00Z"}]""".trimMargin(),
+        )))
+        val found = RadarrActions(app.client, null).lookup("light", "movie")
+        check(found)
+        assertEquals(listOf("2026-11-20", "2026-11-27", null), found.titles.map { it.released })
+        assertEquals(listOf(2026, 2026, 2028), found.titles.map { it.year })
+        assertTrue(found.titles.all { it.firstAired == null })
+    }
+
+    @Test
+    fun `a show found by name, or by TheTVDB's id, says when it first aired`() = runTest {
+        val show = """{"title":"Low Tide","tvdbId":300055,"year":2022,"firstAired":"2022-02-18T00:00:00Z"}"""
+        val app = App("Sonarr", mapOf(
+            "tide" to Json.parseToJsonElement("[$show,{\"title\":\"Announced\",\"tvdbId\":300056}]"),
+            "tvdb:300055" to Json.parseToJsonElement("[$show]"),
+        ))
+        val actions = SonarrActions(app.client, null)
+        val found = actions.lookup("tide", "show")
+        check(found)
+        assertEquals(listOf("2022-02-18", null), found.titles.map { it.firstAired })
+        assertTrue(found.titles.all { it.released == null })
+        assertEquals("2022-02-18", actions.lookupTvdb(300055).titles.single().firstAired)
     }
 
     @Test

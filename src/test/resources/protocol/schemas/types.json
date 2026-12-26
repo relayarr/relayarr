@@ -517,6 +517,14 @@
         "year": {
           "type": "integer"
         },
+        "released": {
+          "type": "string",
+          "format": "date"
+        },
+        "firstAired": {
+          "type": "string",
+          "format": "date"
+        },
         "overview": {
           "type": "string"
         },

@@ -474,6 +474,7 @@ class SonarrActions(
         kind = "show",
         name = s["title"].str()?.takeIf { it.isNotBlank() } ?: return null,
         year = s["year"].int()?.takeIf { it > 0 },
+        firstAired = date(s["firstAired"].str()),
         overview = s["overview"].str()?.takeIf { it.isNotBlank() }?.take(OVERVIEW),
         poster = image(s, "poster"),
         title = s["id"].int()?.takeIf { it > 0 },
