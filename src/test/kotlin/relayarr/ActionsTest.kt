@@ -728,6 +728,10 @@ class ActionsTest {
         val (app, actions) = grabbedBy("SAB")
         app.downloaderFails["Other"] = unreachable
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        // One that doesn't say where it went: the downloader that's turned off is no matter.
+        app.history += Json.parseToJsonElement("""{"id":2,"movieId":1,"eventType":"grabbed","downloadId":"d89"}""").jsonObject
+        app.downloaderFails.clear()
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
         app.downloaderFails["SAB"] = setUpWrong
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
         // Set up wrong and given up on for a while: the test doesn't end that, so the queue still leaves it out.
@@ -738,9 +742,12 @@ class ActionsTest {
     @Test
     fun `a downloader that missed the first look and answers the second has its download stopped`() = runTest {
         val (app, actions) = grabbedBy("SAB")
-        app.unreached += downloadOf(88, "movieId")
+        // It's being imported by then: that's waited for too.
+        app.unreached += downloadOf(88, "movieId", "importPending")
+        app.importLooks = 3
+        app.imports = { app.commands += "imported" }
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
-        assertTrue("DELETE /queue/88?removeFromClient=true&blocklist=false" in app.commands)
+        assertEquals(listOf("DELETE /queue/88?removeFromClient=true&blocklist=false", "imported", "DELETE /movie/1"), app.commands.takeLast(3))
     }
 
     @Test

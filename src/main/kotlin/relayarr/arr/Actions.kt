@@ -233,12 +233,12 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     /**
      * Whether the downloaders these [grabs] went to answer, so the app's next look at them is whole: each tried by the
      * app's own test, which also ends its giving up on one that passes. One that isn't in the app any more, or is turned
-     * off there, can't be looked at.
+     * off there, can't be looked at. A grab that doesn't say where it went could be with any that's on.
      */
     private suspend fun answers(grabs: List<JsonElement>): Boolean {
         val named = grabs.map { it["data"]["downloadClientName"].str() }.toSet()
         val all = client.get("/api/v3/downloadclient").arr()
-        val used = if (null in named) all else named.map { name -> all.firstOrNull { it["name"].str() == name } ?: return false }
+        val used = if (null in named) all.filter { it["enable"].bool() != false } else named.map { name -> all.firstOrNull { it["name"].str() == name } ?: return false }
         return used.all { it["enable"].bool() != false && answers(it) }
     }
 
