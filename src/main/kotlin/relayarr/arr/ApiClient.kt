@@ -26,8 +26,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlin.time.Duration
 
-/** One of the apps refused a call: [status] and what it [said]. */
-open class ApiException(val service: String, val status: Int, val said: String) : Exception("$service: HTTP $status $said")
+/** One of the apps refused a call: [status], what it [said], and its whole [answer]. */
+open class ApiException(val service: String, val status: Int, val said: String, val answer: String = "") : Exception("$service: HTTP $status $said")
 
 /**
  * What answered at an app's address isn't its API (a sign-in page in front of it, the wrong address, an app still
@@ -91,7 +91,7 @@ class ApiClient(
             if (form != null) setBody(FormDataContent(form))
         }
         val text = response.bodyAsText()
-        if (!response.status.isSuccess()) throw ApiException(name, response.status.value, said(text))
+        if (!response.status.isSuccess()) throw ApiException(name, response.status.value, said(text), text)
         if (text.isBlank()) return JsonNull
         return try {
             Json.parseToJsonElement(text)
