@@ -75,8 +75,8 @@ class RadarrActions(
         val movie = keptMovie(request.ids) ?: throw Refusal.notFound("Radarr doesn't keep that movie.")
         val id = movie["id"].int()!!
         if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$id", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
-        val stopped = dropQueued { it["movieId"].int() == id }
-        return Said(downloadsSaid("${movie["title"].str()} isn't being got any more; what's on disk stays.", stopped))
+        val dropped = dropQueued(scopeOf(id))
+        return Said(downloadsSaid("${movie["title"].str()} isn't being got any more; what's on disk stays.", dropped))
     }
 
     override suspend fun replace(title: Int, request: Replace): Said {
@@ -96,14 +96,28 @@ class RadarrActions(
 
     override suspend fun recycleBin(): RecycleBin = recycleBinOf()
 
+    private fun scopeOf(id: Int) = Scope(
+        downloads = { it["movieId"].int() == id },
+        searched = { command ->
+            val movies = command["body"]["movieIds"].arr().mapNotNull { it.int() }
+            when {
+                movies == listOf(id) -> Searched.ALONE
+                id in movies || movies.isEmpty() && command["name"].str() != "RefreshMovie" -> Searched.AMONG
+                else -> null
+            }
+        },
+        history = { client.get("/api/v3/history/movie", "movieId" to id).arr() },
+    )
+
     override suspend fun deleteTitle(title: Int): Said {
         val movie = mustHave("/api/v3/movie/$title")
         // Radarr leaves a deleted film's download running in the downloader: no longer wanted first (so nothing grabs
         // it again meanwhile), then its downloads stopped, then deleted, whatever became of the downloads.
         if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$title", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
-        val stopped = dropQueued { it["movieId"].int() == title }
+        val dropped = dropQueued(scopeOf(title))
+        val imported = importsOver(dropped)
         client.delete("/api/v3/movie/$title", null, "deleteFiles" to true, "addImportExclusion" to true)
-        return Said(downloadsSaid("${movie["title"].str()} is deleted.", stopped), buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
+        return Said(downloadsSaid("${movie["title"].str()} is deleted.", dropped, imported), buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
 
     /** A film has no seasons. */
@@ -125,7 +139,7 @@ class RadarrActions(
 
     override suspend fun lookup(query: String, kind: String?): FoundList {
         if (kind != null && kind != "movie") return FoundList(emptyList())
-        return FoundList(client.get("/api/v3/movie/lookup", "term" to query).arr().take(LOOKED_UP).mapNotNull(::found))
+        return FoundList(client.getWithin(LOOKUP_WITHIN, "/api/v3/movie/lookup", "term" to query).arr().take(LOOKED_UP).mapNotNull(::found))
     }
 
     override suspend fun fix(item: Int, request: Fix): Said = fixQueued(item, request.action) { queued, candidates ->
@@ -177,6 +191,8 @@ class RadarrActions(
         kind = "movie",
         name = m["title"].str()?.takeIf { it.isNotBlank() } ?: return null,
         year = m["year"].int()?.takeIf { it > 0 },
+        // The first day it could be seen anywhere (spec §6.2), where a kept film's date is when it can be had at home.
+        released = listOf("inCinemas", "digitalRelease", "physicalRelease").mapNotNull { date(m[it].str()) }.minOrNull(),
         overview = m["overview"].str()?.takeIf { it.isNotBlank() }?.take(OVERVIEW),
         poster = image(m, "poster"),
         title = m["id"].int()?.takeIf { it > 0 },

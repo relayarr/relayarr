@@ -25,6 +25,7 @@ import relayarr.arr.get
 import relayarr.arr.int
 import relayarr.arr.str
 import relayarr.protocol.AskedSeasons
+import relayarr.protocol.FoundList
 import relayarr.protocol.GetAnswer
 import relayarr.protocol.GetRequest
 import relayarr.protocol.ProtocolJson
@@ -53,15 +54,59 @@ class ActionsTest {
         var queueUnreadable = false
         /** What reading the queue throws instead of answering, as a timeout or a refused connection does. */
         var queueThrows: (() -> Throwable)? = null
+        /** What it grabbed moments ago: in its queue only once it has looked at its downloader. */
+        val justGrabbed = mutableListOf<JsonObject>()
+        /** Whether it never finishes looking at its downloader. */
+        var refreshHangs = false
+        private var refreshLooks = 0
+        /** How many looks at its commands an import is still running for, and what it brings in once it's over. */
+        var importLooks = 0
+        var imports: () -> Unit = {}
+        var importCommand = "ProcessMonitoredDownloads"
+        /** The searches for titles it has under way, each over after [searchLooks] looks at its commands, and what they end with. */
+        val searches = mutableListOf<JsonObject>()
+        var searchLooks = 0
+        var searchEnds: () -> Unit = {}
+        /** How a look at its downloader ends. */
+        var refreshEnds = "completed"
+        /** Its history, and whether its downloader answers. */
+        val history = mutableListOf<JsonObject>()
+        var downloaderAnswers = true
+        /** Whether a search never answers. */
+        var searchHangs = false
         val client = ApiClient(HttpClient(MockEngine { request ->
             val path = request.url.encodedPath.removePrefix("/api/v3")
             val parts = path.trim('/').split('/')
             fun ok(json: JsonElement) = respond(json.toString(), HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
             val body = (request.body as? TextContent)?.text?.let { Json.parseToJsonElement(it) }
             when {
+                path.contains("lookup") && searchHangs -> kotlinx.coroutines.awaitCancellation()
                 path.contains("lookup") -> catalogue[request.url.parameters["term"] ?: request.url.parameters["tmdbId"] ?: request.url.parameters["imdbId"] ?: ""]?.let(::ok)
                     ?: if (path.endsWith("/lookup")) ok(JsonArray(emptyList())) else respondError(HttpStatusCode.NotFound)
+                path == "/command" && request.method == HttpMethod.Get -> {
+                    if (searches.isNotEmpty()) {
+                        val list = ok(JsonArray(searches.toList()))
+                        if (--searchLooks == 0) { searches.clear(); searchEnds() }
+                        return@MockEngine list
+                    }
+                    val running = importLooks > 0
+                    if (running && --importLooks == 0) imports()
+                    ok(Json.parseToJsonElement("""[{"id":1,"name":"RssSync","status":"started"},{"id":2,"name":"$importCommand","status":"${if (running) "started" else "completed"}"}]"""))
+                }
+                path == "/command/9" -> {
+                    val done = !refreshHangs && ++refreshLooks % 2 == 0
+                    if (done) { queue += justGrabbed; justGrabbed.clear() }
+                    ok(Json.parseToJsonElement("""{"id":9,"status":"${if (done) refreshEnds else "started"}"}"""))
+                }
+                path == "/command" && body!!.jsonObject["name"].str() == "RefreshMonitoredDownloads" -> ok(Json.parseToJsonElement("""{"id":9,"status":"queued"}"""))
                 path == "/command" -> { commands += body!!.jsonObject["name"].str()!!; ok(JsonObject(emptyMap())) }
+                path.startsWith("/command/") && request.method == HttpMethod.Delete -> {
+                    commands += "DELETE $path"
+                    searches.removeAll { it["id"].int() == parts[1].toInt() }
+                    ok(JsonObject(emptyMap()))
+                }
+                path.startsWith("/history/") && request.method == HttpMethod.Get && path !in items -> ok(JsonArray(history))
+                path == "/downloadclient/testall" -> if (downloaderAnswers) ok(JsonArray(emptyList())) else respondError(HttpStatusCode.BadRequest)
                 path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
                 path == "/queue" && queueThrows != null -> throw queueThrows!!()
@@ -300,6 +345,39 @@ class ActionsTest {
         assertTrue(sonarr.commands.isEmpty() && radarr.commands.count { it == "MoviesSearch" } == 0)
     }
 
+    private fun check(found: FoundList) = Schemas.check("calls.json#/\$defs/FoundList", ProtocolJson.encodeToString(FoundList.serializer(), found))
+
+    @Test
+    // On the real clock: a test's own would run out the search's time while the app answers.
+    fun `a film found by name says the first day it could be seen, in cinemas or at home, and none when Radarr has none`() = kotlinx.coroutines.runBlocking<Unit> {
+        val app = App("Radarr", mapOf("light" to Json.parseToJsonElement(
+            """[{"title":"Cinemas First","tmdbId":1,"year":2026,"inCinemas":"2026-11-20T00:00:00Z","digitalRelease":"2027-02-01T00:00:00Z","physicalRelease":"2027-03-01T00:00:00Z"},
+            |{"title":"Home First","tmdbId":2,"year":2026,"inCinemas":"2026-12-04T00:00:00Z","digitalRelease":"2026-11-27T00:00:00Z"},
+            |{"title":"Only A Year","tmdbId":3,"year":2028,"inCinemas":"0001-01-01T00:00:00Z"}]""".trimMargin(),
+        )))
+        val found = RadarrActions(app.client, null).lookup("light", "movie")
+        check(found)
+        assertEquals(listOf("2026-11-20", "2026-11-27", null), found.titles.map { it.released })
+        assertEquals(listOf(2026, 2026, 2028), found.titles.map { it.year })
+        assertTrue(found.titles.all { it.firstAired == null })
+    }
+
+    @Test
+    // On the real clock: a test's own would run out the search's time while the app answers.
+    fun `a show found by name, or by TheTVDB's id, says when it first aired`() = kotlinx.coroutines.runBlocking<Unit> {
+        val show = """{"title":"Low Tide","tvdbId":300055,"year":2022,"firstAired":"2022-02-18T00:00:00Z"}"""
+        val app = App("Sonarr", mapOf(
+            "tide" to Json.parseToJsonElement("[$show,{\"title\":\"Announced\",\"tvdbId\":300056}]"),
+            "tvdb:300055" to Json.parseToJsonElement("[$show]"),
+        ))
+        val actions = SonarrActions(app.client, null)
+        val found = actions.lookup("tide", "show")
+        check(found)
+        assertEquals(listOf("2022-02-18", null), found.titles.map { it.firstAired })
+        assertTrue(found.titles.all { it.released == null })
+        assertEquals("2022-02-18", actions.lookupTvdb(300055).titles.single().firstAired)
+    }
+
     @Test
     fun `a show followed by another catalogue's id is found through Sonarr's, specials and all`() = runTest {
         val app = App("Sonarr", sonarr().catalogue + ("tmdb:66732" to sonarr().catalogue.getValue("tvdb:305288")))
@@ -499,6 +577,146 @@ class ActionsTest {
         assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool(), "unmonitored before it went")
         assertTrue("downloads couldn't be stopped" in said.said)
         assertFalse("HTTP" in said.said || "500" in said.said)
+    }
+
+    /** A queue record of a download, for [of] ("movieId" or "seriesId" 1), its download in [state]. */
+    private fun downloadOf(id: Int, of: String, state: String = "downloading") =
+        Json.parseToJsonElement("""{"id":$id,"$of":1,"seasonNumber":1,"downloadId":"d$id","trackedDownloadState":"$state"}""").jsonObject
+
+    @Test
+    fun `a delete or a stop stops what was grabbed moments ago, not in the queue yet`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.justGrabbed += downloadOf(81, "movieId")
+        assertEquals("Pulp Fiction isn't being got any more; what's on disk stays.", actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
+        app.justGrabbed += downloadOf(82, "movieId")
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertEquals(
+            listOf("DELETE /queue/81?removeFromClient=true&blocklist=false", "DELETE /queue/82?removeFromClient=true&blocklist=false", "DELETE /movie/1"),
+            app.commands.filter { it.startsWith("DELETE") },
+        )
+    }
+
+    @Test
+    fun `a Radarr that never finishes looking at its downloader still deletes, saying a download may be running`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.refreshHangs = true
+        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        assertEquals("DELETE /movie/1", app.commands.last())
+    }
+
+    @Test
+    fun `a film deleted while it's being imported goes only once the import is over, or says a file may be left`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.queue += downloadOf(83, "movieId", "importing")
+        app.importLooks = 3
+        app.imports = { app.commands += "imported" }
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertEquals(listOf("imported", "DELETE /movie/1"), app.commands.takeLast(2))
+
+        app.queue += downloadOf(84, "movieId", "importing")
+        app.importLooks = Int.MAX_VALUE
+        assertEquals("Pulp Fiction is deleted. A download of it was still being added to the library, so a file of it may be left there.", actions.deleteTitle(1).said)
+        assertEquals("DELETE /movie/1", app.commands.last())
+    }
+
+    @Test
+    fun `a season deleted while it's being imported takes what the import brought in`() = runTest {
+        val app = App("Sonarr", emptyMap())
+        app.items["/series"] = mutableListOf(Json.parseToJsonElement("""{"id":1,"title":"Show","monitored":true,"seasons":[{"seasonNumber":1,"monitored":true}]}""").jsonObject)
+        app.items["/episodefile"] = mutableListOf()
+        app.queue += downloadOf(85, "seriesId", "importPending")
+        app.importLooks = 3
+        app.imports = { app.items.getValue("/episodefile") += Json.parseToJsonElement("""{"id":7,"seriesId":1,"seasonNumber":1,"size":5}""").jsonObject }
+        val said = SonarrActions(app.client, null).deleteSeason(1, 1)
+        assertEquals("Season 1 of Show is deleted.", said.said)
+        assertEquals("DELETE /episodefile/bulk", app.commands.last())
+    }
+
+    /** A command searching for titles, as the app lists it. */
+    private fun search(id: Int, name: String, body: String, status: String = "started") =
+        Json.parseToJsonElement("""{"id":$id,"name":"$name","status":"$status","body":{$body}}""").jsonObject
+
+    @Test
+    fun `a film deleted while it's being searched for has what the search grabs stopped too`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.searches += search(5, "MoviesSearch", """"movieIds":[1]""")
+        app.searchLooks = 3
+        app.searchEnds = { app.justGrabbed += downloadOf(86, "movieId") }
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertEquals(listOf("DELETE /queue/86?removeFromClient=true&blocklist=false", "DELETE /movie/1"), app.commands.filter { it.startsWith("DELETE") })
+
+        // One that goes on and on: deleted, and said. Another film's is no matter.
+        app.searches += search(6, "MoviesSearch", """"movieIds":[1,2]""")
+        app.searchLooks = Int.MAX_VALUE
+        assertEquals("Pulp Fiction is deleted. It was still being searched for, so a download of it may start: stop it in Radarr's queue.", actions.deleteTitle(1).said)
+        app.searches[0] = search(7, "MoviesSearch", """"movieIds":[2]""")
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+    }
+
+    @Test
+    fun `a search of a season that hasn't begun is taken back when the season is stopped, and only that season's`() = runTest {
+        val app = App("Sonarr", emptyMap())
+        app.items["/series"] = mutableListOf(Json.parseToJsonElement("""{"id":1,"title":"Show","tvdbId":9,"monitored":true,"seasons":[{"seasonNumber":1,"monitored":true},{"seasonNumber":2,"monitored":true}]}""").jsonObject)
+        app.items["/episode"] = listOf(1 to 1, 2 to 2).map { (id, s) -> Json.parseToJsonElement("""{"id":$id,"seriesId":1,"seasonNumber":$s,"episodeNumber":1,"monitored":true}""").jsonObject }.toMutableList()
+        app.searches += listOf(
+            search(5, "SeasonSearch", """"seriesId":1,"seasonNumber":1""", "queued"),
+            search(6, "EpisodeSearch", """"episodeIds":[1]""", "queued"),
+            search(7, "SeasonSearch", """"seriesId":1,"seasonNumber":2""", "queued"),
+            search(8, "EpisodeSearch", """"episodeIds":[2]""", "queued"),
+            search(9, "SeasonSearch", """"seriesId":2,"seasonNumber":1""", "queued"),
+        )
+        app.searchLooks = Int.MAX_VALUE
+        assertEquals("Season 1 of Show isn't being got any more; what's on disk stays.", SonarrActions(app.client, null).stop(StopRequest(ids = mapOf("tvdb" to "9"), season = 1)).said)
+        assertEquals(listOf("DELETE /command/5", "DELETE /command/6"), app.commands.filter { it.startsWith("DELETE") })
+    }
+
+    @Test
+    fun `a stuck download being imported by hand is waited for when its film is deleted`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.queue += downloadOf(87, "movieId", "importBlocked")
+        app.importCommand = "ManualImport"
+        app.importLooks = 3
+        app.imports = { app.commands += "imported" }
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertEquals(listOf("imported", "DELETE /movie/1"), app.commands.takeLast(2))
+    }
+
+    @Test
+    fun `a downloader Radarr can't reach, or a look at it that fails, is said when a film is deleted`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.history += Json.parseToJsonElement("""{"id":1,"movieId":1,"eventType":"grabbed","downloadId":"d88"}""").jsonObject
+        // Removed from the queue before, it's still grabbed in the history: nothing to say while the downloader answers.
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        app.downloaderAnswers = false
+        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        app.downloaderAnswers = true
+        app.items["/health"] = mutableListOf(Json.parseToJsonElement("""{"source":"DownloadClientStatusCheck","type":"error"}""").jsonObject)
+        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        app.items.remove("/health")
+        app.refreshEnds = "failed"
+        assertTrue("may still be running" in actions.deleteTitle(1).said)
+    }
+
+    @Test
+    fun `a search by name an app doesn't answer fails as not answering inside Couchdog's 10 seconds`() = runTest {
+        for (search in listOf<suspend (App) -> Unit>({ RadarrActions(it.client, null).lookup("x", null) }, { SonarrActions(it.client, null).lookup("x", null) })) {
+            val app = radarr().apply { searchHangs = true }
+            val from = testScheduler.currentTime
+            assertFailsWith<java.io.IOException> { search(app) }
+            assertTrue(testScheduler.currentTime - from < 10_000)
+        }
     }
 
     @Test
