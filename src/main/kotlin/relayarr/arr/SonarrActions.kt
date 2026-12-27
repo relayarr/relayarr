@@ -317,7 +317,7 @@ class SonarrActions(
                     "RefreshSeries" -> Searched.AMONG.takeIf { id in shows }
                     else -> when { // The whole show's, or every show's.
                         id in shows -> if (season == null && shows.distinct().size == 1) Searched.ALONE else Searched.AMONG
-                        shows.isEmpty() -> Searched.AMONG
+                        shows.isEmpty() -> Searched.EVERYTHING
                         else -> null
                     }
                 }
@@ -336,7 +336,7 @@ class SonarrActions(
         val dropped = dropQueued(scopeOf(title))
         val imported = importsOver(dropped)
         client.delete("/api/v3/series/$title", null, "deleteFiles" to true, "addImportListExclusion" to true)
-        return Said(downloadsSaid("${series["title"].str()} is deleted.", dropped, imported), buildJsonObject { series["statistics"]["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
+        return Said(downloadsSaid("${series["title"].str()} is deleted.", dropped, imported, gone = true), buildJsonObject { series["statistics"]["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
 
     /** One season: unmonitored first (a missing episode still wanted is what searches look for), then its files deleted. */

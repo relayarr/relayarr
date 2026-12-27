@@ -102,7 +102,8 @@ class RadarrActions(
             val movies = command["body"]["movieIds"].arr().mapNotNull { it.int() }
             when {
                 movies == listOf(id) -> Searched.ALONE
-                id in movies || movies.isEmpty() && command["name"].str() != "RefreshMovie" -> Searched.AMONG
+                id in movies -> Searched.AMONG
+                movies.isEmpty() && command["name"].str() != "RefreshMovie" -> Searched.EVERYTHING
                 else -> null
             }
         },
@@ -117,7 +118,7 @@ class RadarrActions(
         val dropped = dropQueued(scopeOf(title))
         val imported = importsOver(dropped)
         client.delete("/api/v3/movie/$title", null, "deleteFiles" to true, "addImportExclusion" to true)
-        return Said(downloadsSaid("${movie["title"].str()} is deleted.", dropped, imported), buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
+        return Said(downloadsSaid("${movie["title"].str()} is deleted.", dropped, imported, gone = true), buildJsonObject { movie["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
     }
 
     /** A film has no seasons. */

@@ -1,6 +1,7 @@
 package relayarr.arr
 
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -158,13 +159,16 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     protected class Scope(
         /** Whether a queue record is its download. */
         val downloads: (JsonElement) -> Boolean,
-        /** Whether a command is about it, and nothing else ([Searched.ALONE]), or others too ([Searched.AMONG]); null when it's not. */
+        /** Whether a command is about it: it alone, others it names too, or everything there is; null when it's not. */
         val searched: suspend (JsonElement) -> Searched?,
         /** Its history in the app. */
         val history: suspend () -> List<JsonElement>,
     )
 
-    protected enum class Searched { ALONE, AMONG }
+    protected enum class Searched { ALONE, AMONG, EVERYTHING }
+
+    /** How a title's searches stand: over, one of it still running, or only one for everything missing. */
+    protected enum class Searches { OVER, RUNNING, EVERYTHING }
 
     /**
      * Removes [scope]'s queue items, and their downloads, without turning the releases down. A season pack is
@@ -173,9 +177,30 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
      * whatever becomes of the title; then the app looks at its downloader ([refreshed]), as its queue leaves out what it
      * grabbed moments ago. A queue that can't be read (it answers an error, times out or can't be reached) or a removal
      * that fails leaves the rest to the caller, which still goes on ([Dropped.all]).
+     *
+     * The app leaves a downloader it can't reach, or has given up on for a while, out of its queue without saying. So
+     * when the history has a download that wasn't there, its downloader is tried ([answers]) and the queue read once
+     * more: still not there, it's gone (one removed from the queue before stays grabbed in the history).
      */
     protected suspend fun dropQueued(scope: Scope, vararg params: Pair<String, Any?>): Dropped {
-        val searched = searchesOver(scope)
+        val searches = searchesOver(scope)
+        val first = dropListed(scope, params)
+        if (!first.all) return Dropped(all = false, first.importing, searches)
+        var second: Listed? = null
+        val all = asked {
+            val history = scope.history()
+            val unseen = pendingJobs(history) - first.jobs
+            if (unseen.isEmpty()) return@asked true
+            if (!answers(history.filter { it["downloadId"].str() in unseen })) return@asked false
+            dropListed(scope, params).also { second = it }.all
+        }
+        return Dropped(all, first.importing || second?.importing == true, searches)
+    }
+
+    /** One look at the queue ([dropQueued]): whether all of the title's in it is gone, whether one was being imported, and its [jobs] there. */
+    private class Listed(val all: Boolean, val importing: Boolean, val jobs: Set<String> = emptySet())
+
+    private suspend fun dropListed(scope: Scope, params: Array<out Pair<String, Any?>>): Listed {
         val fresh = refreshed()
         val picked = mutableListOf<JsonElement>()
         try {
@@ -188,13 +213,12 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
                 page++
             }
         } catch (e: ApiException) {
-            return Dropped(all = false, importing = false, searched)
+            return Listed(all = false, importing = false)
         } catch (e: java.io.IOException) {
-            return Dropped(all = false, importing = false, searched) // a timeout or a refused connection: the client's own are IOExceptions; cancellation is not
+            return Listed(all = false, importing = false) // a timeout or a refused connection: the client's own are IOExceptions; cancellation is not
         }
-        val once = picked.filter { it["id"].int() != null }.distinctBy { it["downloadId"].str() ?: "record ${it["id"].int()}" }
         var all = fresh
-        for (record in once) {
+        for (record in picked.filter { it["id"].int() != null }.distinctBy { it["downloadId"].str() ?: "record ${it["id"].int()}" }) {
             try {
                 client.delete("/api/v3/queue/${record["id"].int()}", null, "removeFromClient" to true, "blocklist" to false)
             } catch (e: ApiException) {
@@ -203,46 +227,58 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
                 all = false
             }
         }
-        if (all && !accountedFor(scope, picked)) all = false
-        return Dropped(all, importing = picked.any { it["trackedDownloadState"].str() in IMPORTING }, searched)
-    }
-
-    /** What [dropQueued] did: whether [all] its downloads are gone, whether one was already being imported, and whether its searches were over ([searched]). */
-    protected class Dropped(val all: Boolean, val importing: Boolean, val searched: Boolean)
-
-    /**
-     * Ends [scope]'s searches: one not begun and for nothing else is taken back, the others are waited for. A search for
-     * everything missing counts only once begun: one yet to begin will find this no longer wanted. False when one is
-     * still running after 30 seconds, or the app can't say.
-     */
-    private suspend fun searchesOver(scope: Scope): Boolean = asked {
-        waited(SEARCH_LOOKS) {
-            val under = client.get("/api/v3/command").arr().filter {
-                val name = it["name"].str()
-                it["status"].str() in RUNNING && (name !in SEARCHES_ALL || it["status"].str() == "started" || it["body"]["seriesId"].int() != null) &&
-                    (name in SEARCHES || name in SEARCHES_ALL || name in ADDS)
-            }.mapNotNull { command -> scope.searched(command)?.let { command to it } }
-            val takenBack = under.filter { (command, whose) ->
-                whose == Searched.ALONE && command["status"].str() == "queued" && command["name"].str() !in ADDS && asked {
-                    client.delete("/api/v3/command/${command["id"].int()}") // Begun meanwhile, it can't be: it's waited for.
-                    true
-                }
-            }
-            under.size == takenBack.size
-        }
+        return Listed(all, picked.any { it["trackedDownloadState"].str() in IMPORTING }, picked.mapNotNull { it["downloadId"].str() }.toSet())
     }
 
     /**
-     * Whether what [scope]'s history says was grabbed, and neither imported nor failed, was all in the queue ([picked]),
-     * or could be passed over: the app's queue leaves out a downloader it can't reach, or has given up on for a while,
-     * without saying. History alone can't tell, as a download removed from the queue stays grabbed in it.
+     * Whether the downloaders these [grabs] went to answer, so the app's next look at them is whole: each tried by the
+     * app's own test, which also ends its giving up on one that passes. One that isn't in the app any more, or is turned
+     * off there, can't be looked at.
      */
-    private suspend fun accountedFor(scope: Scope, picked: List<JsonElement>): Boolean = asked {
-        val unseen = pendingJobs(scope.history()) - picked.mapNotNull { it["downloadId"].str() }.toSet()
-        if (unseen.isEmpty()) return@asked true
-        if (client.get("/api/v3/health").arr().any { it["source"].str() in DOWNLOADER_CHECKS }) return@asked false
-        client.post("/api/v3/downloadclient/testall") // An error when one doesn't answer.
+    private suspend fun answers(grabs: List<JsonElement>): Boolean {
+        val named = grabs.map { it["data"]["downloadClientName"].str() }.toSet()
+        val all = client.get("/api/v3/downloadclient").arr()
+        val used = if (null in named) all else named.map { name -> all.firstOrNull { it["name"].str() == name } ?: return false }
+        return used.all { it["enable"].bool() != false && answers(it) }
+    }
+
+    /**
+     * Whether [downloader] answers. A test that fails only for how it's set up (a category missing, say) did reach it,
+     * but doesn't end the app's giving up on it, which the app's health says.
+     */
+    private suspend fun answers(downloader: JsonElement): Boolean = try {
+        client.post("/api/v3/downloadclient/test", downloader)
         true
+    } catch (e: ApiException) {
+        val failures = runCatching { Json.parseToJsonElement(e.answer) }.getOrNull().arr()
+        failures.isNotEmpty() && failures.all { it["isWarning"].bool() == true || SET_UP.containsMatchIn(it["propertyName"].str().orEmpty()) } &&
+            client.get("/api/v3/health").arr().none { it["source"].str() == "DownloadClientStatusCheck" }
+    }
+
+    /** What [dropQueued] did: whether [all] its downloads are gone, whether one was already being imported, and how its [searches] stood. */
+    protected class Dropped(val all: Boolean, val importing: Boolean, val searches: Searches)
+
+    /**
+     * Ends [scope]'s searches: one not begun and for nothing else is taken back, the others that name it are waited for,
+     * 25 seconds at most. One for everything missing can go on for hours, so it's only said; one yet to begin will find
+     * this no longer wanted. An app that can't say is taken as still searching.
+     */
+    private suspend fun searchesOver(scope: Scope): Searches {
+        var everything = false
+        val over = asked {
+            waited(SEARCH_LOOKS) {
+                val under = client.get("/api/v3/command").arr().filter { it["status"].str() in RUNNING && it["name"].str() in SEARCHES + ADDS }
+                    .mapNotNull { command -> scope.searched(command)?.let { command to it } }
+                everything = under.any { (command, whose) -> whose == Searched.EVERYTHING && command["status"].str() == "started" }
+                under.filter { it.second != Searched.EVERYTHING }.map { (command, whose) ->
+                    whose == Searched.ALONE && command["status"].str() == "queued" && command["name"].str() !in ADDS && asked {
+                        client.delete("/api/v3/command/${command["id"].int()}") // Begun meanwhile, it can't be: it's waited for.
+                        true
+                    }
+                }.all { it }
+            }
+        }
+        return if (!over) Searches.RUNNING else if (everything) Searches.EVERYTHING else Searches.OVER
     }
 
     /** Has the app read its downloader's queue now, as its own page's refresh does; whether it has. */
@@ -259,7 +295,7 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     /**
      * Waits for the app to finish what it's importing, once [dropped] had something being imported, so the delete that
      * follows takes what the import brought in with the rest (spec §6.2, revision 9): the app finishes an import
-     * whatever becomes of its queue item. False when it's still at it after 40 seconds, or can't say.
+     * whatever becomes of its queue item. False when it's still at it after 35 seconds, or can't say.
      */
     protected suspend fun importsOver(dropped: Dropped): Boolean = !dropped.importing || asked {
         waited(IMPORT_LOOKS) { client.get("/api/v3/command").arr().none { it["name"].str() in IMPORTS && it["status"].str() in RUNNING } }
@@ -285,13 +321,23 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         false
     }
 
-    /** What a delete or a stop says, with what couldn't be stopped, or was still [imported] when it was deleted, in plain words. */
-    protected fun downloadsSaid(said: String, dropped: Dropped, imported: Boolean = true) = listOfNotNull(
-        said,
-        "Some of its downloads couldn't be stopped, so they may still be running: stop them in ${client.name}'s queue.".takeIf { !dropped.all },
-        "It was still being searched for, so a download of it may start: stop it in ${client.name}'s queue.".takeIf { !dropped.searched },
-        "A download of it was still being added to the library, so a file of it may be left there.".takeIf { !imported },
-    ).joinToString(" ")
+    /**
+     * What a delete or a stop says, with what couldn't be stopped, or was still [imported] when it was deleted, in plain
+     * words. A title that's [gone] from the app is out of its queue too, so its downloads are in the downloader only.
+     */
+    protected fun downloadsSaid(said: String, dropped: Dropped, imported: Boolean = true, gone: Boolean = false): String {
+        val where = if (gone) "your downloader" else "${client.name}'s queue"
+        return listOfNotNull(
+            said,
+            "Some of its downloads couldn't be stopped, so they may still be running: stop them in $where.".takeIf { !dropped.all },
+            when (dropped.searches) {
+                Searches.OVER -> null
+                Searches.RUNNING -> "It was still being searched for, so a download of it may start: stop it in $where."
+                Searches.EVERYTHING -> "${client.name} is searching for everything that's missing, so a download of it may start: stop it in $where."
+            },
+            "A download of it was still being added to the library, so a file of it may be left there.".takeIf { !imported },
+        ).joinToString(" ")
+    }
 
     /**
      * `import`: a stuck download imported by hand, its files matched to episodes by their SxxEyy numbers (the app's own
@@ -370,20 +416,22 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         private const val RENAMES_SHOWN = 30
         private const val HAND_OFF = 250L
 
-        /** How often a command is looked at, and how many times: 30 seconds for a search, 10 for a refresh and 40 for an import, inside the 2 minutes Couchdog gives an action. */
+        /** How often a command is looked at, and how many times: 25 seconds for a search, 10 for a refresh (two at most) and 35 for an import, inside the 2 minutes Couchdog gives an action. */
         private const val LOOK_AGAIN = 250L
         private const val REFRESH_LOOKS = 40
-        private const val IMPORT_LOOKS = 160
-        private const val SEARCH_LOOKS = 120
+        private const val IMPORT_LOOKS = 140
+        private const val SEARCH_LOOKS = 100
         private val RUNNING = setOf("queued", "started")
 
-        /** The commands that search for titles they name, those that search for all that's missing (or a show's), and those that add a title, which end by searching for it. */
-        private val SEARCHES = setOf("MoviesSearch", "SeriesSearch", "SeasonSearch", "EpisodeSearch")
-        private val SEARCHES_ALL = setOf("MissingMoviesSearch", "CutoffUnmetMoviesSearch", "MissingEpisodeSearch", "CutoffUnmetEpisodeSearch")
+        /** The commands that search, for titles they name or for all that's missing, and those that add a title, which end by searching for it. */
+        private val SEARCHES = setOf(
+            "MoviesSearch", "SeriesSearch", "SeasonSearch", "EpisodeSearch",
+            "MissingMoviesSearch", "CutoffUnmetMoviesSearch", "MissingEpisodeSearch", "CutoffUnmetEpisodeSearch",
+        )
         private val ADDS = setOf("RefreshMovie", "RefreshSeries")
 
-        /** The app's health checks that say its downloader can't be reached. */
-        private val DOWNLOADER_CHECKS = setOf("DownloadClientCheck", "DownloadClientStatusCheck")
+        /** The settings a downloader's test can fail for once it has answered. */
+        private val SET_UP = Regex("Category|Priority|Directory|SeedTime")
 
         /** A queue item being imported, or about to be, or stuck and so perhaps being imported by hand; and the commands that import. */
         private val IMPORTING = setOf("importing", "importPending", "importBlocked")

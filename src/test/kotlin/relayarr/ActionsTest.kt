@@ -69,9 +69,11 @@ class ActionsTest {
         var searchEnds: () -> Unit = {}
         /** How a look at its downloader ends. */
         var refreshEnds = "completed"
-        /** Its history, and whether its downloader answers. */
+        /** Its history, and what its test of a downloader, by name, fails with. */
         val history = mutableListOf<JsonObject>()
-        var downloaderAnswers = true
+        val downloaderFails = mutableMapOf<String, String>()
+        /** What only shows in its queue once a downloader has been tried. */
+        val unreached = mutableListOf<JsonObject>()
         /** Whether a search never answers. */
         var searchHangs = false
         val client = ApiClient(HttpClient(MockEngine { request ->
@@ -106,7 +108,12 @@ class ActionsTest {
                     ok(JsonObject(emptyMap()))
                 }
                 path.startsWith("/history/") && request.method == HttpMethod.Get && path !in items -> ok(JsonArray(history))
-                path == "/downloadclient/testall" -> if (downloaderAnswers) ok(JsonArray(emptyList())) else respondError(HttpStatusCode.BadRequest)
+                path == "/downloadclient" -> ok(Json.parseToJsonElement("""[{"id":1,"name":"SAB","enable":true},{"id":2,"name":"Other","enable":true},{"id":3,"name":"Off","enable":false}]"""))
+                path == "/downloadclient/test" -> {
+                    justGrabbed += unreached
+                    unreached.clear()
+                    downloaderFails[body!!.jsonObject["name"].str()]?.let { respondError(HttpStatusCode.BadRequest, it) } ?: ok(JsonObject(emptyMap()))
+                }
                 path == "/qualityprofile" -> ok(Json.parseToJsonElement(profiles))
                 path == "/rootfolder" -> ok(Json.parseToJsonElement("""[{"id":1,"path":"/data/tv"}]"""))
                 path == "/queue" && queueThrows != null -> throw queueThrows!!()
@@ -656,7 +663,7 @@ class ActionsTest {
         // One that goes on and on: deleted, and said. Another film's is no matter.
         app.searches += search(6, "MoviesSearch", """"movieIds":[1,2]""")
         app.searchLooks = Int.MAX_VALUE
-        assertEquals("Pulp Fiction is deleted. It was still being searched for, so a download of it may start: stop it in Radarr's queue.", actions.deleteTitle(1).said)
+        assertEquals("Pulp Fiction is deleted. It was still being searched for, so a download of it may start: stop it in your downloader.", actions.deleteTitle(1).said)
         app.searches[0] = search(7, "MoviesSearch", """"movieIds":[2]""")
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
     }
@@ -691,22 +698,63 @@ class ActionsTest {
         assertEquals(listOf("imported", "DELETE /movie/1"), app.commands.takeLast(2))
     }
 
-    @Test
-    fun `a downloader Radarr can't reach, or a look at it that fails, is said when a film is deleted`() = runTest {
+    /** A film in Radarr, with a download the history has as grabbed by [downloader] and its queue leaves out. */
+    private suspend fun grabbedBy(downloader: String): Pair<App, RadarrActions> {
         val app = radarr()
         val actions = RadarrActions(app.client, null)
         actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
-        app.history += Json.parseToJsonElement("""{"id":1,"movieId":1,"eventType":"grabbed","downloadId":"d88"}""").jsonObject
-        // Removed from the queue before, it's still grabbed in the history: nothing to say while the downloader answers.
-        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
-        app.downloaderAnswers = false
-        assertTrue("may still be running" in actions.deleteTitle(1).said)
-        app.downloaderAnswers = true
-        app.items["/health"] = mutableListOf(Json.parseToJsonElement("""{"source":"DownloadClientStatusCheck","type":"error"}""").jsonObject)
-        assertTrue("may still be running" in actions.deleteTitle(1).said)
-        app.items.remove("/health")
+        app.history += Json.parseToJsonElement("""{"id":1,"movieId":1,"eventType":"grabbed","downloadId":"d88","data":{"downloadClientName":"$downloader"}}""").jsonObject
+        return app to actions
+    }
+
+    private val unreachable = """[{"propertyName":"Host","errorMessage":"Unable to connect"}]"""
+    private val setUpWrong = """[{"propertyName":"MovieCategory","errorMessage":"Category is missing"},{"propertyName":"","errorMessage":"Careful","isWarning":true}]"""
+
+    @Test
+    fun `a download its downloader doesn't answer for is said when its film is deleted, where it can still be stopped`() = runTest {
+        val (app, actions) = grabbedBy("SAB")
+        app.downloaderFails["SAB"] = unreachable
+        assertEquals("Pulp Fiction is deleted. Some of its downloads couldn't be stopped, so they may still be running: stop them in your downloader.", actions.deleteTitle(1).said)
+        assertTrue("stop them in Radarr's queue" in actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
+        app.downloaderFails.clear()
         app.refreshEnds = "failed"
         assertTrue("may still be running" in actions.deleteTitle(1).said)
+        val (_, off) = grabbedBy("Off")
+        assertTrue("may still be running" in off.deleteTitle(1).said)
+    }
+
+    @Test
+    fun `an old download nothing is said of when its own downloader answers, whatever another does or its settings lack`() = runTest {
+        val (app, actions) = grabbedBy("SAB")
+        app.downloaderFails["Other"] = unreachable
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        app.downloaderFails["SAB"] = setUpWrong
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        // Set up wrong and given up on for a while: the test doesn't end that, so the queue still leaves it out.
+        app.items["/health"] = mutableListOf(Json.parseToJsonElement("""{"source":"DownloadClientStatusCheck","type":"error"}""").jsonObject)
+        assertTrue("may still be running" in actions.deleteTitle(1).said)
+    }
+
+    @Test
+    fun `a downloader that missed the first look and answers the second has its download stopped`() = runTest {
+        val (app, actions) = grabbedBy("SAB")
+        app.unreached += downloadOf(88, "movieId")
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertTrue("DELETE /queue/88?removeFromClient=true&blocklist=false" in app.commands)
+    }
+
+    @Test
+    fun `a search for everything missing isn't waited for, only said, and one yet to begin is no matter`() = runTest {
+        val app = radarr()
+        val actions = RadarrActions(app.client, null)
+        actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
+        app.searches += search(5, "MissingMoviesSearch", "\"monitored\":true")
+        app.searchLooks = 100
+        assertEquals("Pulp Fiction is deleted. Radarr is searching for everything that's missing, so a download of it may start: stop it in your downloader.", actions.deleteTitle(1).said)
+        assertEquals(99, app.searchLooks, "looked at once")
+        app.searches[0] = search(6, "MissingMoviesSearch", "\"monitored\":true", "queued")
+        assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
+        assertFalse(app.commands.any { it.startsWith("DELETE /command") })
     }
 
     @Test
