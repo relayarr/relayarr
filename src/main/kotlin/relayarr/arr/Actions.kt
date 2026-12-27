@@ -29,6 +29,8 @@ import relayarr.protocol.Search
 import relayarr.protocol.SetQuality
 import relayarr.protocol.StopRequest
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * What a source does when asked (spec §6.1's `get` and `stop`, and the pieces' actions, §6.2). Each throws
@@ -154,10 +156,12 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     /**
      * Removes the queue items [which] picks, and their downloads, without turning the releases down. A season pack is
      * one download with a record per episode, so each download is removed once; an app that no longer knows a record
-     * (404) has already dropped it. Answers whether every download is gone: a queue that can't be read (it answers an error, times out or can't be reached) or a removal
-     * that fails leaves the rest to the caller, which still goes on.
+     * (404) has already dropped it. The app looks at its downloader first ([refreshed]), as its queue leaves out what it
+     * grabbed moments ago. A queue that can't be read (it answers an error, times out or can't be reached) or a removal
+     * that fails leaves the rest to the caller, which still goes on ([Dropped.all]).
      */
-    protected suspend fun dropQueued(vararg params: Pair<String, Any?>, which: (JsonElement) -> Boolean): Boolean {
+    protected suspend fun dropQueued(vararg params: Pair<String, Any?>, which: (JsonElement) -> Boolean): Dropped {
+        val fresh = refreshed()
         val picked = mutableListOf<JsonElement>()
         try {
             var page = 1
@@ -169,12 +173,12 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
                 page++
             }
         } catch (e: ApiException) {
-            return false
+            return Dropped(all = false, importing = false)
         } catch (e: java.io.IOException) {
-            return false // a timeout or a refused connection: the client's own are IOExceptions; cancellation is not
+            return Dropped(all = false, importing = false) // a timeout or a refused connection: the client's own are IOExceptions; cancellation is not
         }
         val once = picked.filter { it["id"].int() != null }.distinctBy { it["downloadId"].str() ?: "record ${it["id"].int()}" }
-        var all = true
+        var all = fresh
         for (record in once) {
             try {
                 client.delete("/api/v3/queue/${record["id"].int()}", null, "removeFromClient" to true, "blocklist" to false)
@@ -184,12 +188,54 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
                 all = false
             }
         }
-        return all
+        return Dropped(all, importing = picked.any { it["trackedDownloadState"].str() in IMPORTING })
     }
 
-    /** What a delete or a stop says, with the downloads that couldn't be stopped said in plain words. */
-    protected fun downloadsSaid(said: String, stopped: Boolean) =
-        if (stopped) said else "$said Some of its downloads couldn't be stopped, so they may still be running: stop them in ${client.name}'s queue."
+    /** What [dropQueued] did: whether [all] its downloads are gone, and whether one was already being imported. */
+    protected class Dropped(val all: Boolean, val importing: Boolean)
+
+    /** Has the app read its downloader's queue now, as its own page's refresh does; whether it has. */
+    private suspend fun refreshed(): Boolean = asked {
+        // An answer without an id has nothing to wait for.
+        val id = client.post("/api/v3/command", buildJsonObject { put("name", "RefreshMonitoredDownloads") })["id"].int() ?: return@asked true
+        waited(REFRESH_LOOKS) { client.get("/api/v3/command/$id")["status"].str() !in RUNNING }
+    }
+
+    /**
+     * Waits for the app to finish what it's importing, once [dropped] had something being imported, so the delete that
+     * follows takes what the import brought in with the rest (spec §6.2, revision 9): the app finishes an import
+     * whatever becomes of its queue item. False when it's still at it after 45 seconds, or can't say.
+     */
+    protected suspend fun importsOver(dropped: Dropped): Boolean = !dropped.importing || asked {
+        waited(IMPORT_LOOKS) { client.get("/api/v3/command").arr().none { it["name"].str() in IMPORTS && it["status"].str() in RUNNING } }
+    }
+
+    /** Whether [done] came true within [looks] looks, [LOOK_AGAIN] ms apart, or the time they'd take when the app answers slowly. */
+    private suspend fun waited(looks: Int, done: suspend () -> Boolean): Boolean {
+        val until = TimeSource.Monotonic.markNow() + (LOOK_AGAIN * looks).milliseconds
+        repeat(looks) {
+            if (done()) return true
+            if (until.hasPassedNow()) return false
+            delay(LOOK_AGAIN.milliseconds)
+        }
+        return false
+    }
+
+    /** What [ask] answers, or false when the app fails or doesn't answer. */
+    private suspend fun asked(ask: suspend () -> Boolean): Boolean = try {
+        ask()
+    } catch (e: ApiException) {
+        false
+    } catch (e: java.io.IOException) {
+        false
+    }
+
+    /** What a delete or a stop says, with what couldn't be stopped, or was still [imported] when it was deleted, in plain words. */
+    protected fun downloadsSaid(said: String, dropped: Dropped, imported: Boolean = true) = listOfNotNull(
+        said,
+        "Some of its downloads couldn't be stopped, so they may still be running: stop them in ${client.name}'s queue.".takeIf { !dropped.all },
+        "A download of it was still being added to the library, so a file of it may be left there.".takeIf { !imported },
+    ).joinToString(" ")
 
     /**
      * `import`: a stuck download imported by hand, its files matched to episodes by their SxxEyy numbers (the app's own
@@ -267,6 +313,19 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         private const val NOT_FOUND = 404
         private const val RENAMES_SHOWN = 30
         private const val HAND_OFF = 250L
+
+        /** How often a command is looked at, and how many times: 10 seconds for a refresh and 45 for an import, inside the 2 minutes Couchdog gives an action. */
+        private const val LOOK_AGAIN = 250L
+        private const val REFRESH_LOOKS = 40
+        private const val IMPORT_LOOKS = 180
+        private val RUNNING = setOf("queued", "started")
+
+        /** A queue item being imported, or about to be; and the commands that import. */
+        private val IMPORTING = setOf("importing", "importPending")
+        private val IMPORTS = setOf("ProcessMonitoredDownloads", "ManualImport")
+
+        /** A search by name's time, with room for the answer to travel: Couchdog waits 10 s for it (spec §6.5). */
+        val LOOKUP_WITHIN = 9.seconds
         private val VIDEO_EXTENSIONS = setOf("mkv", "mp4", "avi", "m4v", "ts", "mov")
         val EPISODE_NUMBER = Regex("""[Ss](\d{1,2})[Ee](\d{1,3})""")
     }

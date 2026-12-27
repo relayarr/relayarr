@@ -55,14 +55,15 @@ object KitTarget {
 
 /**
  * A source kept in memory as the kit meets it: its files under its own root folder, what's coming inside the window
- * asked, and `get` and `stop` answering, as Relayarr's own sources do, `not_found` for a title it can't find (the kit
+ * asked, and `get`, `follow` and `stop` answering, as Relayarr's own sources do, `not_found` for a title it can't find (the kit
  * acts on nothing unless told to). [downloading] gives it the `downloads` and `fixes_stuck` pieces over a Sonarr and a
- * SABnzbd kept in memory ([KitSonarr]), so the kit reads its downloads' queue items.
+ * SABnzbd kept in memory ([KitSonarr]), so the kit reads its downloads' queue items. Whatever is searched for is found,
+ * with the day it came out (`finds_titles`, and for shows `follows_tvdb`).
  */
 private class KitSource(private val fake: FakeSource, downloading: Boolean = false) : relayarr.source.Source by fake {
     private val sonarr = if (downloading) KitSonarr(fake) else null
 
-    override val pieces: List<String> = if (downloading) listOf("downloads", "fixes_stuck") else emptyList()
+    override val pieces: List<String> = if (downloading) listOf("downloads", "fixes_stuck", "finds_titles", "follows_tvdb") else listOf("finds_titles")
 
     override val downloads: relayarr.downloads.Downloads? = sonarr?.let { relayarr.downloads.SonarrDownloads(it.client, it.sab) }
 
@@ -76,9 +77,22 @@ private class KitSource(private val fake: FakeSource, downloading: Boolean = fal
         private val fixing = sonarr?.let { relayarr.arr.SonarrActions(it.client, null) }
         override val pieces: List<String> = this@KitSource.pieces - "downloads"
         override suspend fun get(request: relayarr.protocol.GetRequest): relayarr.protocol.GetAnswer = throw relayarr.protocol.Refusal.notFound()
+        override suspend fun follow(request: relayarr.protocol.Follow): relayarr.protocol.GetAnswer = throw relayarr.protocol.Refusal.notFound()
         override suspend fun stop(request: relayarr.protocol.StopRequest): relayarr.protocol.Said = throw relayarr.protocol.Refusal.notFound()
         override suspend fun fix(item: Int, request: relayarr.protocol.Fix): relayarr.protocol.Said =
             fixing?.fix(item, request) ?: throw relayarr.protocol.Refusal.unsupported()
+
+        override suspend fun lookup(query: String, kind: String?) = relayarr.protocol.FoundList(
+            listOf(
+                if (fake.kind == "movie") relayarr.protocol.Found(mapOf("tmdb" to "2001"), "movie", query, 1999, released = "1999-03-31")
+                else show(1001, query),
+            ).filter { kind == null || it.kind == kind },
+        )
+
+        override suspend fun lookupTvdb(tvdb: Int) = relayarr.protocol.FoundList(listOf(show(tvdb, "Title $tvdb")))
+
+        private fun show(tvdb: Int, name: String) =
+            relayarr.protocol.Found(mapOf("tvdb" to "$tvdb"), "show", name, 2026, firstAired = "2026-01-01")
     }
 }
 
