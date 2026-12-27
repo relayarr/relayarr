@@ -235,7 +235,7 @@ class SonarrActions(
         if (season != null) {
             if (series["seasons"].arr().none { it["seasonNumber"].int() == season }) throw Refusal.notFound("Sonarr has no season $season of ${series["title"].str()}.")
             client.monitorSeason(id, season, monitored = false)
-            val dropped = dropQueued("includeEpisode" to true) { it["seriesId"].int() == id && (it["seasonNumber"].int() ?: it["episode"]["seasonNumber"].int()) == season }
+            val dropped = dropQueued(scopeOf(id, season), "includeEpisode" to true)
             return Said(downloadsSaid("Season $season of ${series["title"].str()} isn't being got any more; what's on disk stays.", dropped))
         }
         // The whole show: every season it wanted, the episodes wanted alone, and the show itself no longer wanted.
@@ -249,7 +249,7 @@ class SonarrActions(
         })
         // And the seasons to come no longer followed (spec §6.1: a stop without a season ends future).
         client.put("/api/v3/series/$id", JsonObject(mustHave("/api/v3/series/$id") + ("monitored" to JsonPrimitive(false)) + ("monitorNewItems" to JsonPrimitive(NONE))))
-        val dropped = dropQueued { it["seriesId"].int() == id }
+        val dropped = dropQueued(scopeOf(id))
         return Said(downloadsSaid("${series["title"].str()} isn't being got any more; what's on disk stays.", dropped))
     }
 
@@ -293,6 +293,39 @@ class SonarrActions(
 
     override suspend fun recycleBin(): RecycleBin = recycleBinOf()
 
+    /** The show [id], or only its [season]. */
+    private fun scopeOf(id: Int, season: Int? = null): Scope {
+        var episodes: Set<Int>? = null
+        suspend fun itsEpisodes() = episodes ?: client.get("/api/v3/episode", "seriesId" to id).arr()
+            .filter { season == null || it["seasonNumber"].int() == season }.mapNotNull { it["id"].int() }.toSet().also { episodes = it }
+        return Scope(
+            downloads = { it["seriesId"].int() == id && (season == null || (it["seasonNumber"].int() ?: it["episode"]["seasonNumber"].int()) == season) },
+            searched = { command ->
+                val body = command["body"]
+                val shows = listOfNotNull(body["seriesId"].int()) + body["seriesIds"].arr().mapNotNull { it.int() }
+                val searchedSeason = body["seasonNumber"].int()
+                when (command["name"].str()) {
+                    "EpisodeSearch" -> {
+                        val searched = body["episodeIds"].arr().mapNotNull { it.int() }
+                        when {
+                            searched.none { it in itsEpisodes() } -> null
+                            searched.all { it in itsEpisodes() } -> Searched.ALONE
+                            else -> Searched.AMONG
+                        }
+                    }
+                    "SeasonSearch" -> Searched.ALONE.takeIf { id in shows && (season == null || searchedSeason == season) }
+                    "RefreshSeries" -> Searched.AMONG.takeIf { id in shows }
+                    else -> when { // The whole show's, or every show's.
+                        id in shows -> if (season == null && shows.distinct().size == 1) Searched.ALONE else Searched.AMONG
+                        shows.isEmpty() -> Searched.AMONG
+                        else -> null
+                    }
+                }
+            },
+            history = { client.get("/api/v3/history/series", "seriesId" to id, "seasonNumber" to season).arr() },
+        )
+    }
+
     override suspend fun deleteTitle(title: Int): Said {
         val series = mustHave("/api/v3/series/$title")
         // Sonarr leaves a deleted show's downloads running in the downloader: no longer wanted first (so nothing grabs
@@ -300,7 +333,7 @@ class SonarrActions(
         if (series["monitored"].bool() == true || series["monitorNewItems"].str() != NONE) {
             client.put("/api/v3/series/$title", JsonObject(series.jsonObject + ("monitored" to JsonPrimitive(false)) + ("monitorNewItems" to JsonPrimitive(NONE))))
         }
-        val dropped = dropQueued { it["seriesId"].int() == title }
+        val dropped = dropQueued(scopeOf(title))
         val imported = importsOver(dropped)
         client.delete("/api/v3/series/$title", null, "deleteFiles" to true, "addImportListExclusion" to true)
         return Said(downloadsSaid("${series["title"].str()} is deleted.", dropped, imported), buildJsonObject { series["statistics"]["sizeOnDisk"].long()?.let { put("freedBytes", it) } })
@@ -312,7 +345,7 @@ class SonarrActions(
         if (series["seasons"].arr().none { it["seasonNumber"].int() == season }) throw Refusal.notFound("Sonarr has no season $season of ${series["title"].str()}.")
         client.monitorSeason(title, season, monitored = false)
         // A pack spanning several seasons is one download: deleting one season stops all of it, and the others can be got again.
-        val dropped = dropQueued("includeEpisode" to true) { it["seriesId"].int() == title && (it["seasonNumber"].int() ?: it["episode"]["seasonNumber"].int()) == season }
+        val dropped = dropQueued(scopeOf(title, season), "includeEpisode" to true)
         val imported = importsOver(dropped)
         val files = client.get("/api/v3/episodefile", "seriesId" to title).arr().filter { it["seasonNumber"].int() == season }
         if (files.isNotEmpty()) client.delete("/api/v3/episodefile/bulk", buildJsonObject {

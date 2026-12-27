@@ -217,12 +217,6 @@ abstract class ArrDownloads(
         .mapNotNull { r -> r["date"].str()?.let { runCatching { Instant.parse(it) }.getOrNull() } }
         .maxOrNull()
 
-    /** Job ids of its grabs that haven't been imported or failed yet, from history records in scope. */
-    protected fun pendingJobs(history: List<JsonElement>): Set<String> {
-        fun ids(vararg events: String) = history.filter { it["eventType"].str() in events }.mapNotNull { it["downloadId"].str() }.toSet()
-        return ids("grabbed") - ids("downloadFolderImported", "downloadFailed", "downloadIgnored")
-    }
-
     protected fun shares(ref: DownloadRef, shares: Shares?) {
         if (shares == null) sharesOf.remove(ref.card) else sharesOf[ref.card] = shares
     }
@@ -502,4 +496,10 @@ class RadarrDownloads(radarr: ApiClient, sab: Sabnzbd?, clock: Clock = Clock.sys
             failedAt = lastFailure(records),
         ).searched(listOfNotNull(movie["lastSearchTime"].str()))
     }
+}
+
+/** Job ids of a title's grabs that haven't been imported or failed yet, from its [history] in the app. */
+internal fun pendingJobs(history: List<JsonElement>): Set<String> {
+    fun ids(vararg events: String) = history.filter { it["eventType"].str() in events }.mapNotNull { it["downloadId"].str() }.toSet()
+    return ids("grabbed") - ids("downloadFolderImported", "downloadFailed", "downloadIgnored")
 }
