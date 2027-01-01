@@ -610,6 +610,8 @@ sealed class Mover
         }
         if (there)
         {
+            // Cut off before it had its rule, or undone since.
+            Try(() => Firewall.Allow(its));
             Try(() => Tasks.Start(its));
             // One that was cut off hasn't shown whether it can. One that was tried to the end still may, later (LookAgain).
             if (journal["Tried"] == null) Runner.WaitUntil(() => NewIsIt(its), its.StartWithin);

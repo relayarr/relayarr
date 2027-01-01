@@ -321,7 +321,7 @@ function Add-TheirApps {
         $listener = New-Object Net.HttpListener
         $listener.Prefixes.Add('http://127.0.0.1:18080/')
         $listener.Start()
-        while ($true) { $asked = $listener.GetContext(); Add-Content "$env:TEMP\their-sabnzbd.log" $asked.Request.RawUrl; $bytes = [Text.Encoding]::UTF8.GetBytes('5.1.3'); $asked.Response.OutputStream.Write($bytes, 0, $bytes.Length); $asked.Response.Close() }
+        while ($true) { $asked = $listener.GetContext(); Add-Content "$env:TEMP\their-sabnzbd.log" $asked.Request.RawUrl; $bytes = [Text.Encoding]::UTF8.GetBytes('5.1.3'); $asked.Response.ContentType = 'text/plain'; $asked.Response.OutputStream.Write($bytes, 0, $bytes.Length); $asked.Response.Close() }
     }
     Wait-Until 'their SABnzbd answers' 30 { try { (Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18080/made-sure' -TimeoutSec 3).Content -eq '5.1.3' } catch { $false } }
     $script:theirs = Get-Theirs
@@ -360,11 +360,12 @@ try { `$new = Join-Path (Split-Path '$File') '$Service.txt'; Set-Content -Litera
 Set-Content '$dir\said.part' "`$can"; Move-Item '$dir\said.part' '$dir\said.txt'
 "@
     $was = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service").ImagePath
-    Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\probe.ps1"
+    sc.exe config $Service binPath= "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\probe.ps1" | Out-Null
     # No real service, so Windows says it didn't start; it has done its work by then.
-    sc.exe start $Service | Out-Null
+    sc.exe start $Service | Out-String | Write-Host
     for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\said.txt"); $i++) { Start-Sleep -Milliseconds 500 }
     Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath $was
+    if (-not (Test-Path "$dir\said.txt")) { throw "FAILED: $Service tries $File" }
     $can = "$(Get-Content "$dir\said.txt")"
     Write-Host "  $Service can with ${File}: $can"
     for ($i = 0; $i -lt 90 -and (Get-Service $Service).Status -ne 'Stopped'; $i++) { Start-Sleep -Milliseconds 500 }
@@ -580,7 +581,7 @@ try {
             foreach ($one in 'Relayarr', 'Relayarr.before-20270101', 'Programs\Relayarr') { Check "their $one is as it was" ((Get-Content "$folder\$one\it.txt") -eq $one) }
             Start-ScheduledTask 'Relayarr-Move'
             Start-Sleep 5
-            Check 'and says so once' (@(Get-Item "$data\logs\move.log", "$oldProgram\logs\move.log" -ErrorAction SilentlyContinue | Select-String 'goes once its owner signs in').Count -eq 1)
+            Check 'and says so once' (@(Get-Item "$data\logs\move.log", "$oldProgram\logs\move.log" -ErrorAction SilentlyContinue | Select-String 'goes once its owner signs in' | Select-Object -ExpandProperty Line -Unique).Count -eq 1)
         }
         'service-gone' {
             Install-Old

@@ -782,7 +782,10 @@ begin
       Kept[N] := Found[I];
       N := N + 1;
     end;
-  SaveStringsToFile(EnvFile, Kept, False);
+  { Nobody has run Relayarr yet on a new install, so nobody has made its folder. }
+  ForceDirectories(DataDir);
+  if not SaveStringsToFile(EnvFile, Kept, False) then
+    SuppressibleMsgBox('Setup couldn''t save the library folder in ' + EnvFile + '. Run Setup again.', mbError, MB_OK, IDOK);
 end;
 
 { An update stops Relayarr first, so its files can be replaced; one that won't stop stops the update before anything
