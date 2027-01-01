@@ -213,9 +213,11 @@ class AppsTest {
         }
         val setup = relayarr.setup.Setup(listOf(slow, quick))
         val loop = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        repeat(3) {
-            setup.start(loop)
-            kotlinx.coroutines.withTimeout(5_000) { while (fast < it + 1) kotlinx.coroutines.delay(5) }
+        repeat(3) { round ->
+            val started = setup.start(loop)
+            assertEquals(if (round == 0) setOf("Sonarr", "Radarr") else setOf("Radarr"), started.keys)
+            // Its whole run, not only its check: the next round leaves out an app whose last run hasn't ended.
+            kotlinx.coroutines.withTimeout(30_000) { started.getValue("Radarr").join() }
         }
         assertEquals(3, fast, "Radarr checked each time while Sonarr's first check still waits")
         gate.complete(Unit)
