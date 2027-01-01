@@ -177,7 +177,22 @@ case $host in
 esac
 at=${host:-127.0.0.1}
 port=$(setting RELAYARR_PORT 8789)
-answers() { ask "http://$at:$port/health" | grep '"app":"relayarr"' > /dev/null; }
+# Whether who answers at its address is the Relayarr launchd runs here, never another on the same port (one in Docker, say).
+ours() {
+    runs=$(launchctl print "$session/$label" 2> /dev/null | sed -n 's/^[[:space:]]*pid = //p' | head -n 1)
+    [ -n "$runs" ] || return 1
+    # Each program listening on the port, as "its process, where". One at the very address answers before one at every address.
+    listening=$(lsof -nP -F pn -iTCP:"$port" -sTCP:LISTEN 2> /dev/null | awk '/^p/ {process = substr($0, 2)} /^n/ {print process, substr($0, 2)}')
+    there=$(printf '%s\n' "$listening" | awk -v at="$at:$port" '$2 == at {print $1}')
+    for process in ${there:-$(printf '%s\n' "$listening" | awk '{print $1}')}; do
+        while [ "${process:-0}" -gt 1 ]; do
+            [ "$process" != "$runs" ] || return 0
+            process=$(ps -o ppid= -p "$process" | tr -d ' ')
+        done
+    done
+    return 1
+}
+answers() { ask "http://$at:$port/health" | grep '"app":"relayarr"' > /dev/null && ours; }
 # Whether it answers within $1 seconds, by the clock: one that takes a connection and says nothing holds up each try.
 answers_within() {
     give_up=$(($(date +%s) + $1))
@@ -197,6 +212,30 @@ stop() {
         [ $waited -lt 60 ] || return 1
         sleep 1
         waited=$((waited + 1))
+    done
+}
+# Fails where another program has a port it needs. Relayarr itself is stopped then.
+ports_free() {
+    case $(ask "http://$at:$port/health") in
+        # In Docker, or someone else's who is signed in to this Mac too.
+        *'"app":"relayarr"'*) fail "Couldn't install Relayarr. Another Relayarr is already running on this Mac. Stop that one, then install again." ;;
+    esac
+    # Its page's port, Couchdog's over HTTPS, and each app's own page's, over both: it can't start without any of them.
+    four() { case $1 in '' | 0 | *[!0-9]*) ;; *) echo "$1 $(($1 + 1)) $(($1 + 2)) $(($1 + 3))" ;; esac; }
+    ports="$port $(four "$(setting RELAYARR_APPS_PORT 8791)")"
+    case $(setting RELAYARR_HTTPS on | tr '[:upper:]' '[:lower:]') in
+        off | false | no | none | 0) ;;
+        *)
+            https=$(setting RELAYARR_HTTPS_PORT 8790)
+            case $https in 0 | *[!0-9]*) ;; *) ports="$ports $https $(four "$(setting RELAYARR_APPS_HTTPS_PORT 8795)")" ;; esac
+            ;;
+    esac
+    bare=${at#\[}
+    for one in $ports; do
+        case $one in *[!0-9]*) continue ;; esac
+        if nc -z -G 2 "${bare%\]}" "$one" 2> /dev/null; then
+            fail "Couldn't start Relayarr. Another program on this Mac is using port $one. Quit that program, then install again."
+        fi
     done
 }
 # Whatever ends this early, the Relayarr that was there is back in its place, and running. It's there as program.old until the
@@ -221,7 +260,15 @@ if [ -e "$program.old" ]; then
     works=''
     if [ -e "$program" ] && [ -f "$plist" ]; then
         echo "Checking the Relayarr that's here"
-        loaded || launchctl bootstrap "$session" "$plist" 2> /dev/null || true
+        if ! answers; then
+            # While another program has its port it can't start, so which of the two works can't be told: both stay as they are.
+            trap 'loaded || launchctl bootstrap "$session" "$plist" 2> /dev/null || true' EXIT
+            trap 'exit 1' HUP INT TERM
+            stop || fail "Couldn't stop Relayarr. Restart this Mac, then install again."
+            ports_free
+            launchctl bootstrap "$session" "$plist" 2> /dev/null || true
+            trap - EXIT HUP INT TERM
+        fi
         ! answers_within $wait || works=1
     fi
     if [ -n "$works" ]; then
@@ -246,27 +293,7 @@ sed "s|@DATA@|$folder|g" "$from/$label.plist" > "$program.new/$label.plist"
 # Stopped while what it runs is replaced: asked to, so its apps save what they hold.
 stop || fail "Couldn't stop Relayarr. Restart this Mac, then install again."
 
-case $(ask "http://$at:$port/health") in
-    # In Docker, or someone else's who is signed in to this Mac too.
-    *'"app":"relayarr"'*) fail "Couldn't install Relayarr. Another Relayarr is already running on this Mac. Stop that one, then install again." ;;
-esac
-# Its page's port, Couchdog's over HTTPS, and each app's own page's, over both: it can't start without any of them.
-four() { case $1 in '' | 0 | *[!0-9]*) ;; *) echo "$1 $(($1 + 1)) $(($1 + 2)) $(($1 + 3))" ;; esac; }
-ports="$port $(four "$(setting RELAYARR_APPS_PORT 8791)")"
-case $(setting RELAYARR_HTTPS on | tr '[:upper:]' '[:lower:]') in
-    off | false | no | none | 0) ;;
-    *)
-        https=$(setting RELAYARR_HTTPS_PORT 8790)
-        case $https in 0 | *[!0-9]*) ;; *) ports="$ports $https $(four "$(setting RELAYARR_APPS_HTTPS_PORT 8795)")" ;; esac
-        ;;
-esac
-bare=${at#\[}
-for one in $ports; do
-    case $one in *[!0-9]*) continue ;; esac
-    if nc -z -G 2 "${bare%\]}" "$one" 2> /dev/null; then
-        fail "Couldn't start Relayarr. Another program on this Mac is using port $one. Quit that program, then install again."
-    fi
-done
+ports_free
 
 # -- The apps already running, on a first install -----------------------------------------------------------------------
 # Only one that answers as itself: a settings file alone may be one removed long ago. Its key is read from its own settings, of

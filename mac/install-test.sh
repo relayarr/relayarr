@@ -258,7 +258,18 @@ has "$said" "Couldn't start Relayarr." || fail "it doesn't say it can't start: $
 until_so 60 healthy > /dev/null || fail "the one there isn't running after one that couldn't start"
 [ ! -e "$program.old" ] && [ ! -e "$program.new" ] && [ ! -e "$program/$label.plist" ] || fail "one that couldn't start left something"
 
-step "One that starts and never answers puts the one there back, running"
+# Another Relayarr on the port, as one in Docker would be.
+cat > "$work/another.py" <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Another(BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"app":"relayarr","versionCode":1}')
+HTTPServer(("127.0.0.1", 8789), Another).serve_forever()
+PY
+step "One that starts and never answers puts the one there back, running, whoever else answers on its port"
 cp "$work/made/relayarr/$label.plist" "$work/broken/relayarr/"
 echo 'not Relayarr' > "$work/broken/relayarr/app/relayarr.jar"
 # Given up on sooner than it is for everyone.
@@ -270,6 +281,13 @@ as_whoever > "$work/never.log" 2>&1 &
 other=$!
 swapped() { [ -e "$program.old" ] && grep -q 'not Relayarr' "$program/app/relayarr.jar"; }
 until_so 60 swapped || fail "the one there isn't kept while the new one starts: $(cat "$work/never.log")"
+python3 "$work/another.py" &
+another=$!
+until_so 10 healthy > /dev/null || fail "nothing stands in for another Relayarr"
+going_back() { grep -q 'Going back' "$work/never.log"; }
+until_so 60 going_back || fail "another Relayarr on the port is taken for the new one: $(cat "$work/never.log")"
+kill "$another"
+wait "$another" 2> /dev/null || true
 if wait "$other"; then fail "installed one that never answers"; fi
 other=''
 said=$(cat "$work/never.log")
@@ -290,7 +308,6 @@ taken.bind(("127.0.0.1", 8789))
 taken.listen(200)
 time.sleep(300)' &
 silent=$!
-going_back() { grep -q 'Going back' "$work/never.log"; }
 until_so 120 going_back || fail "it's never given up on: $(cat "$work/never.log")"
 took=$((SECONDS - began))
 kill "$silent"
@@ -338,10 +355,24 @@ if as_whoever > /dev/null 2>&1; then fail "installed a package with a file missi
 until_so 60 healthy > /dev/null || fail "the one known to work isn't running"
 [ ! -e "$program.old" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one known to work isn't back"
 
-step "One whose install was cut short, and that has worked since, stays: the one before goes"
+step "One whose install was cut short, while another Relayarr answers on its port: both versions stay"
 cp -R "$program" "$program.old"
 cp "$plist" "$program.old/"
 echo 'an older Relayarr' > "$program.old/app/relayarr.jar"
+launchctl bootout "$service"
+unloaded() { ! launchctl print "$service" > /dev/null 2>&1; }
+until_so 60 unloaded || fail "Relayarr doesn't stop"
+python3 "$work/another.py" &
+another=$!
+until_so 10 healthy > /dev/null || fail "nothing stands in for another Relayarr"
+if said=$(as_whoever 2>&1); then fail "installed beside another Relayarr on its port"; fi
+kill "$another"
+wait "$another" 2> /dev/null || true
+has "$said" "Another Relayarr is already running on this Mac." || fail "it doesn't say another is running: $said"
+has "$(cat "$program.old/app/relayarr.jar" 2>&1)" 'an older Relayarr' && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "one of the two versions is gone: $(ls "$data")"
+launchctl print "$service" > /dev/null || fail "its launch agent isn't back"
+
+step "One whose install was cut short, and that has worked since, stays: the one before goes"
 if as_whoever > /dev/null 2>&1; then fail "installed a package with a file missing"; fi
 [ ! -e "$program.old" ] && [ ! -e "$program.done" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one that works was swapped for the one before"
 until_so 60 healthy > /dev/null || fail "the one that works isn't running"
