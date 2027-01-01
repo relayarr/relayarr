@@ -6,16 +6,18 @@ name: release
 # release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
 # and its .sha256, and the same file as Relayarr-Setup.exe, whose address never changes), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
 # installs Relayarr on a Mac: its package (relayarr-mac-arm64-<version>.tar.gz), signed with the same key and named in
-# relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of.
-# The same bundle updates the image, Windows' and Macs' installs, each against its own runtime (minRuntime,
-# minWindowsRuntime, minMacRuntime), and Setup and the Mac package carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
+# relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of; and
+# the same for Linux (relayarr-linux-<version>.tar.gz, in `linuxInstall`, and install-linux.sh). The same bundle updates the
+# image, Windows' and Macs' installs, each against its own runtime (minRuntime, minWindowsRuntime, minMacRuntime), and Setup, the
+# Mac package and the Linux one carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
 # `release` environment alone, which only main may use; its public half is launcher/update-key.pem, in all of them.
 #
-# The jobs that build can only read; the one that can write checks out only launcher/ and builds nothing: it signs what
-# they made and publishes it. Run on any other branch, only the build, Setup, the Mac package and their tests run, to
-# try them: nothing is signed or published. An artifact can be replaced by any later job of the run, and those that try the
-# installers run other people's programs, so each job that builds gives its files' sha256 as its own output, which no other
-# job can change, and whatever takes a file checks it against that first: to sign it, above all. Actions are pinned by commit, the tag beside each.
+# The jobs that build can only read; the one that can write checks out only launcher/ and the install scripts and builds
+# nothing: it signs what they made and publishes it. Run on any other branch, only the build, Setup, the two packages and
+# their tests run, to try them: nothing is signed or published. An artifact can be replaced by any later job of the run, and
+# those that try the installers run other people's programs, so each job that builds gives its files' sha256 as its own
+# output, which no other job can change, and whatever takes a file checks it against that first: to sign it, above all.
+# Actions are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 
@@ -306,8 +308,73 @@ jobs:
           VERSION: ${{ needs.build.outputs.name }}
         run: mac/install-test.sh "out/relayarr-mac-arm64-$VERSION.tar.gz" "$VERSION"
 
+  # What installs Relayarr on Linux with Docker or Podman, from the build job's jar and bundle.info (build-package.sh): what
+  # its image is built from, on their computer.
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: built
+      - name: They are what the build job made
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: cd built && printf '%s\n' "$SUMS" | sha256sum -c -
+      - name: Build the package
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: linux/build-package.sh --version "$VERSION" --built built --out out
+      - name: Its sha256
+        id: sums
+        run: cd out && { echo 'sums<<END'; sha256sum -- relayarr-linux-*.tar.gz; echo END; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/relayarr-linux-${{ needs.build.outputs.name }}.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  # That package installed, paired, updated and uninstalled (install-test.sh), after it's kept, as mac-test does.
+  linux-test:
+    needs: [build, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, with: docker }
+          - { os: ubuntu-24.04-arm, with: docker }
+          - { os: ubuntu-latest, with: podman }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: out
+      - name: They are what the linux job made
+        env:
+          SUMS: ${{ needs.linux.outputs.sums }}
+        run: cd out && printf '%s\n' "$SUMS" | sha256sum -c -
+      - if: matrix.with == 'podman'
+        run: sudo apt-get update -q && sudo apt-get install -yq podman podman-compose
+      - name: Install it, pair it, update it and uninstall it
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: linux/install-test.sh ${{ matrix.with }} "out/relayarr-linux-$VERSION.tar.gz" "$VERSION"
+
   release:
-    needs: [build, windows, windows-install, mac, mac-test]
+    needs: [build, windows, windows-install, mac, mac-test, linux, linux-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -315,12 +382,13 @@ jobs:
     permissions:
       contents: write # create the release
     steps:
-      # Only the key the installs trust, to check the signatures against, and the Mac's install script.
+      # Only the key the installs trust, to check the signatures against, and the Mac's and Linux's install scripts.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
             launcher
+            linux
             mac
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -334,19 +402,24 @@ jobs:
         with:
           name: mac
           path: package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: package
       # Before the key is anywhere near them.
       - name: They are what the jobs that built them made
         env:
           BUILD: ${{ needs.build.outputs.sums }}
           SETUP: ${{ needs.windows.outputs.sums }}
-          PACKAGE: ${{ needs.mac.outputs.sums }}
+          MAC: ${{ needs.mac.outputs.sums }}
+          LINUX: ${{ needs.linux.outputs.sums }}
         run: |
           set -eu
-          [ -n "$BUILD" ] && [ -n "$SETUP" ] && [ -n "$PACKAGE" ]
+          [ -n "$BUILD" ] && [ -n "$SETUP" ] && [ -n "$MAC" ] && [ -n "$LINUX" ]
           (cd build && printf '%s\n' "$BUILD" | sha256sum -c -)
           (cd windows && printf '%s\n' "$SETUP" | sha256sum -c -)
-          (cd package && printf '%s\n' "$PACKAGE" | sha256sum -c -)
-      - name: Sign the bundle and the Mac package, and write their list
+          (cd package && printf '%s\n' "$MAC" "$LINUX" | sha256sum -c -)
+      - name: Sign the bundle, Setup and the Mac and Linux packages, and write their list
         env:
           UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}
           CODE: ${{ needs.build.outputs.code }}
@@ -355,6 +428,7 @@ jobs:
           set -eu
           bundle="build/relayarr-$VERSION.tar.gz"
           package="package/relayarr-mac-arm64-$VERSION.tar.gz"
+          linux="package/relayarr-linux-$VERSION.tar.gz"
           (cd windows && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256")
           umask 077
           key=$(mktemp)
@@ -362,13 +436,16 @@ jobs:
           printf '%s\n' "$UPDATE_KEY" > "$key"
           openssl dgst -sha256 -sign "$key" -out bundle.sig.bin "$bundle"
           openssl dgst -sha256 -sign "$key" -out package.sig.bin "$package"
+          openssl dgst -sha256 -sign "$key" -out linux.sig.bin "$linux"
           setup="windows/Relayarr-Setup-$VERSION.exe"
           openssl dgst -sha256 -sign "$key" -out setup.sig.bin "$setup"
           openssl dgst -sha256 -verify launcher/update-key.pem -signature setup.sig.bin "$setup"
-          # Signed with the key the installs trust, install-mac.sh among them, or not released at all.
+          # Signed with the key the installs trust, install-mac.sh and install-linux.sh among them, or not released at all.
           openssl dgst -sha256 -verify launcher/update-key.pem -signature bundle.sig.bin "$bundle"
           sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' mac/install-mac.sh > mac-key.pem
           openssl dgst -sha256 -verify mac-key.pem -signature package.sig.bin "$package"
+          sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' linux/install-linux.sh > linux-key.pem
+          openssl dgst -sha256 -verify linux-key.pem -signature linux.sig.bin "$linux"
           signature=$(base64 -w0 bundle.sig.bin)
           size=$(stat -c %s "$bundle")
           sha=$(sha256sum "$bundle" | cut -d' ' -f1)
@@ -376,11 +453,14 @@ jobs:
           windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle.info)
           mac=$(sed -n 's/^minMacRuntime=//p' build/bundle.info)
           at="/${GITHUB_REPOSITORY}/releases/download/v$VERSION"
-          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s,"minMacRuntime":%s},"mac":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"},"windows":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"}}\n' \
+          # `linux` is the bundle every install updates itself from. install-linux.sh reads `linuxInstall` with sed: flat, its
+          # names and text as here.
+          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s,"minMacRuntime":%s},"mac":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"},"linuxInstall":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"},"windows":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"}}\n' \
             "$CODE" "$VERSION" "$at/relayarr-$VERSION.tar.gz" "$size" "$sha" "$signature" "$min" "$windows" "$mac" \
             "$at/relayarr-mac-arm64-$VERSION.tar.gz" "$(stat -c %s "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" "$(base64 -w0 package.sig.bin)" \
+            "$at/relayarr-linux-$VERSION.tar.gz" "$(stat -c %s "$linux")" "$(sha256sum "$linux" | cut -d' ' -f1)" "$(base64 -w0 linux.sig.bin)" \
             "$at/Relayarr-Setup-$VERSION.exe" "$(stat -c %s "$setup")" "$(sha256sum "$setup" | cut -d' ' -f1)" "$(base64 -w0 setup.sig.bin)" > relayarr.json
-          jq -e '.linux.signature and .mac.signature and .windows.signature' relayarr.json > /dev/null
+          jq -e '.linux.signature and .mac.signature and .linuxInstall.signature and .windows.signature' relayarr.json > /dev/null
           cat relayarr.json
       - name: Publish it
         env:
@@ -392,4 +472,5 @@ jobs:
           gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" relayarr.json \
             "windows/Relayarr-Setup-$VERSION.exe" "windows/Relayarr-Setup-$VERSION.exe.sha256" windows/Relayarr-Setup.exe \
             "package/relayarr-mac-arm64-$VERSION.tar.gz" mac/install-mac.sh \
+            "package/relayarr-linux-$VERSION.tar.gz" linux/install-linux.sh \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes

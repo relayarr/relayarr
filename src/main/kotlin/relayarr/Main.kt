@@ -213,7 +213,8 @@ fun main(args: Array<String>) {
     }
     val admin = Admin(
         settings, connector, own, env, http, runtime = { runtime.core },
-        platform = if (config.windows) Admin.Platform.WINDOWS else if (config.mac) Admin.Platform.MAC else Admin.Platform.CONTAINER,
+        platform = if (config.windows) Admin.Platform.WINDOWS else if (config.mac) Admin.Platform.MAC
+        else if (relayarr.update.installedByCommand()) Admin.Platform.LINUX_COMMAND else Admin.Platform.CONTAINER,
         setupCode = setupCode,
         retry = runtime::retry,
         recheck = runtime::recheck,

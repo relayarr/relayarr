@@ -31,6 +31,7 @@ import relayarr.settings.IndexerSettings
 import relayarr.settings.Settings
 import relayarr.settings.SettingsStore
 import relayarr.settings.UsenetSettings
+import relayarr.update.linuxCommand
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.boolean
@@ -359,6 +360,14 @@ class AdminTest {
             assertTrue("docker compose exec relayarr relayarr reset-password" in page)
             assertTrue("Start menu" !in page)
             assertTrue("Copy" in page)
+        }
+        withPage(platform = Admin.Platform.LINUX_COMMAND) {
+            val asked = get("/welcome").bodyAsText()
+            assertTrue(linuxCommand("link") in asked && "docker compose" !in asked, asked)
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            cookie = null
+            val page = get("/sign-in").bodyAsText()
+            assertTrue(linuxCommand("reset-password") in page && "docker compose" !in page, page)
         }
         withPage(platform = Admin.Platform.WINDOWS) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
