@@ -6,6 +6,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.jmdns.ServiceInfo
 import javax.jmdns.impl.DNSOutgoing
 import javax.jmdns.impl.JmDNSImpl
@@ -35,8 +36,11 @@ class Advertise(
         /** The network has taken it: until then, or [lost], it isn't known. */
         val taken: Boolean
 
-        /** The network refused it, and nothing more is sent. */
+        /** The network refused it, or it ended by itself, and nothing more is sent. */
         val lost: Boolean
+
+        /** It ended by itself, which says nothing of the network. */
+        val ended: Boolean get() = false
     }
 
     private val announced = mutableMapOf<InetAddress, Announced>()
@@ -85,7 +89,7 @@ class Advertise(
         }
         for (network in now) {
             if (network.any { it in kept }) continue
-            for (address in network) if (address in lost) saying[address] = refused(address, "the network refuses it")
+            for (address in network) if (address in lost && !before.getValue(address).ended) saying[address] = refused(address, "the network refuses it")
             // The next one of its addresses there, when the last was refused.
             val last = network.indexOfFirst { it in lost }
             for (address in network.drop(last + 1) + network.take(last + 1)) {
@@ -140,8 +144,9 @@ class Advertise(
                 throw e
             }
             return object : Announced {
-                override val taken get() = !dns.lost && dns.isAnnounced
-                override val lost get() = dns.lost
+                override val taken get() = !lost && dns.isAnnounced
+                override val lost get() = dns.lost || dns.ended
+                override val ended get() = dns.ended
                 override fun close() = dns.close()
             }
         }
@@ -154,6 +159,9 @@ class Advertise(
  * JmDNS on [address], which never tries to recover: one whose own recovery fails can't be closed, and leaves its threads
  * behind for good. The first thing the network refuses makes it [lost] instead. It sends nothing more, and takes
  * that for sent, so closing it ends it as it would any other, in a few seconds; [Advertise.look] then makes another.
+ *
+ * It also closes itself, over a question from some device that it can't answer, and tells nobody: then it has [ended]. It's
+ * closed once, whoever does it, so it has ended only when that's done.
  *
  * Under a host name of its own: the machine's own may be announced already, by the system.
  */
@@ -176,5 +184,21 @@ internal open class Mdns(address: InetAddress) : JmDNSImpl(address, "relayarr-" 
 
     override fun recover() {
         lost = true
+    }
+
+    private val closing = AtomicBoolean()
+
+    /** Closed, whoever did it, and done with that: another one meanwhile would take it for a machine with its name. */
+    @Volatile
+    var ended = false
+        private set
+
+    override fun close() {
+        if (!closing.compareAndSet(false, true)) return
+        try {
+            super.close()
+        } finally {
+            ended = true
+        }
     }
 }
