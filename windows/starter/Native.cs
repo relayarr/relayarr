@@ -265,6 +265,112 @@ static class Native
         return new System.IO.FileStream(file, System.IO.FileAccess.Read, 1 << 16);
     }
 
+    // Access lists, by handle: whatever a path leads to by then, what's read and what's written are the same thing's ----
+
+    [StructLayout(LayoutKind.Sequential)] struct AttributeTag { public uint Attributes, Tag; }
+    [StructLayout(LayoutKind.Sequential)] struct NtString { public ushort Length, Most; public IntPtr Text; }
+    [StructLayout(LayoutKind.Sequential)] struct NtObject { public int Length; public IntPtr Root, Name; public uint Attributes; public IntPtr Security, Quality; }
+    [StructLayout(LayoutKind.Sequential)] struct NtStatus { public IntPtr Status, Information; }
+    [DllImport("ntdll.dll")] static extern int NtOpenFile(out SafeFileHandle file, uint access, ref NtObject what, out NtStatus status, uint share, uint options);
+    [DllImport("ntdll.dll")] static extern int RtlNtStatusToDosError(int status);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int what, IntPtr into, int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandleEx(SafeFileHandle file, int what, out AttributeTag into, int size);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetKernelObjectSecurity(SafeFileHandle file, uint what, byte[] into, int size, out int needed);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetKernelObjectSecurity(SafeFileHandle file, uint what, byte[] security);
+
+    const uint ToReadAndSetAccess = 0x160081; // look inside, its attributes, READ_CONTROL, WRITE_DAC, SYNCHRONIZE
+
+    // What PATH names, and never what it points at.
+    public static SafeFileHandle OpenItself(string path)
+    {
+        SafeFileHandle file = CreateFileW(@"\\?\" + path, ToReadAndSetAccess, 7, IntPtr.Zero, 3, 0x2000000 | 0x200000, IntPtr.Zero);
+        if (file.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return file;
+    }
+
+    // NAME in the very folder that's open, wherever that is by now.
+    public static SafeFileHandle OpenIn(SafeFileHandle folder, string name)
+    {
+        IntPtr text = Marshal.StringToHGlobalUni(name), named = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NtString)));
+        bool held = false;
+        try
+        {
+            folder.DangerousAddRef(ref held);
+            Marshal.StructureToPtr(new NtString { Length = (ushort)(name.Length * 2), Most = (ushort)(name.Length * 2), Text = text }, named, false);
+            NtObject what = new NtObject { Length = Marshal.SizeOf(typeof(NtObject)), Root = folder.DangerousGetHandle(), Name = named };
+            SafeFileHandle file;
+            NtStatus status;
+            int code = NtOpenFile(out file, ToReadAndSetAccess, ref what, out status, 7, 0x20 | 0x4000 | 0x200000); // synchronous, for backup, a link itself
+            if (code < 0) throw new Win32Exception(RtlNtStatusToDosError(code));
+            return file;
+        }
+        finally
+        {
+            if (held) folder.DangerousRelease();
+            Marshal.FreeHGlobal(named);
+            Marshal.FreeHGlobal(text);
+        }
+    }
+
+    public static bool IsLink(SafeFileHandle file, out bool folder)
+    {
+        AttributeTag said;
+        if (!GetFileInformationByHandleEx(file, 9, out said, Marshal.SizeOf(typeof(AttributeTag)))) throw new Win32Exception();
+        folder = (said.Attributes & 0x10) != 0;
+        return (said.Attributes & 0x400) != 0 && (said.Tag & 0x20000000) != 0;
+    }
+
+    public static System.Collections.Generic.List<string> Names(SafeFileHandle folder)
+    {
+        var all = new System.Collections.Generic.List<string>();
+        const int size = 1 << 16;
+        IntPtr into = Marshal.AllocHGlobal(size);
+        try
+        {
+            for (int what = 15; GetFileInformationByHandleEx(folder, what, into, size); what = 14) // from the start, then on
+                for (int at = 0, next = -1; next != 0; at += next)
+                {
+                    next = Marshal.ReadInt32(into, at);
+                    string name = Marshal.PtrToStringUni(IntPtr.Add(into, at + 68), Marshal.ReadInt32(into, at + 60) / 2);
+                    if (name != "." && name != "..") all.Add(name);
+                }
+            if (Marshal.GetLastWin32Error() != 18) throw new Win32Exception(); // no more files
+        }
+        finally { Marshal.FreeHGlobal(into); }
+        return all;
+    }
+
+    public static System.Security.AccessControl.RawSecurityDescriptor Access(SafeFileHandle file)
+    {
+        int needed;
+        GetKernelObjectSecurity(file, 4, null, 0, out needed);
+        byte[] said = new byte[needed];
+        if (!GetKernelObjectSecurity(file, 4, said, needed, out needed)) throw new Win32Exception();
+        return new System.Security.AccessControl.RawSecurityDescriptor(said, 0);
+    }
+
+    // For this one alone: nothing inside is changed with it. What it takes from the folder above stays marked as that.
+    public static void SetAccess(SafeFileHandle file, System.Security.AccessControl.RawSecurityDescriptor access)
+    {
+        if ((access.ControlFlags & System.Security.AccessControl.ControlFlags.DiscretionaryAclAutoInherited) != 0)
+            access.SetFlags(access.ControlFlags | System.Security.AccessControl.ControlFlags.DiscretionaryAclAutoInheritRequired);
+        byte[] said = new byte[access.BinaryLength];
+        access.GetBinaryForm(said, 0);
+        if (!SetKernelObjectSecurity(file, 4, said)) throw new Win32Exception();
+    }
+
+    // NT SERVICE\NAME's, which Windows works out from the name, so it's known with the service gone too.
+    public static SecurityIdentifier ServiceSid(string name)
+    {
+        using (var sha1 = System.Security.Cryptography.SHA1.Create())
+        {
+            byte[] hash = sha1.ComputeHash(Encoding.Unicode.GetBytes(name.ToUpperInvariant()));
+            string sid = "S-1-5-80";
+            for (int i = 0; i < 20; i += 4) sid += "-" + BitConverter.ToUInt32(hash, i);
+            return new SecurityIdentifier(sid);
+        }
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool FlushFileBuffers(SafeFileHandle file);
 
     // Everything written to PATH's drive so far, on the disk: once for all of a copy, as each file's own would take a slow
@@ -279,6 +385,8 @@ static class Native
     // Who listens ------------------------------------------------------------------------------------------------------
 
     [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int what, uint reserved);
+
+    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
 
     // The programs listening on PORT, by their process's number, on any of the PC's addresses.
     public static System.Collections.Generic.List<int> Listening(int port) { return Listeners().FindAll(l => l.Key == port).ConvertAll(l => l.Value); }

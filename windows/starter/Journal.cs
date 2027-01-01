@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Threading;
+using System.IO;
 using Microsoft.Win32;
 
 // Where a move from the service is (Mover.cs), kept in the registry where only administrators can write and everyone can
@@ -93,6 +94,25 @@ sealed class Journal
         if (empty) Registry.LocalMachine.DeleteSubKey(above, false);
     }
 
+    // Which data was copied, and as it was then: what outlasts every move, as that folder stays. Any other data there is
+    // what a service kept as it was uninstalled, its only copy.
+    static string MovedKey(Settings settings) { return @"SOFTWARE\" + settings.Id + "-Moved"; }
+    static string LastChanged(Settings settings) { return Directory.GetLastWriteTimeUtc(settings.OldData).ToFileTimeUtc().ToString(); }
+    public static bool WasCopied(Settings settings)
+    {
+        using (RegistryKey key = Registry.LocalMachine.OpenSubKey(MovedKey(settings)))
+            return key != null && settings.OldData.Equals(key.GetValue("Data") as string, StringComparison.OrdinalIgnoreCase) && LastChanged(settings).Equals(key.GetValue("LastChanged"));
+    }
+    public static void SetCopied(Settings settings)
+    {
+        using (RegistryKey key = Registry.LocalMachine.CreateSubKey(MovedKey(settings)))
+        {
+            key.SetValue("Data", settings.OldData);
+            key.SetValue("LastChanged", LastChanged(settings));
+            key.Flush();
+        }
+    }
+
     static void Flush() { using (RegistryKey software = Registry.LocalMachine.OpenSubKey("SOFTWARE")) software.Flush(); }
 
     // Whether the program must not run for this person yet: it's still a service here, whose people and port it would be
@@ -103,7 +123,9 @@ sealed class Journal
         Journal journal = new Journal(settings);
         if (journal.Left(settings.Sid).Exists) return true;
         bool mine = journal["Sid"] == settings.Sid && journal.Phase != null;
-        return (mine || Mover.HasOld(settings)) && !(mine && (journal.Phase == Moved || journal.MayRun || journal.Phase == Stuck && journal["InPlace"] != null));
+        // Or a Setup of theirs is about to bring over the data an uninstalled one kept.
+        bool coming = Mover.HasKept(settings) && Mover.SettingUp(settings) && !settings.SetUp;
+        return (mine || coming || Mover.HasOld(settings)) && !(mine && (journal.Phase == Moved || journal.MayRun || journal.Phase == Stuck && journal["InPlace"] != null));
     }
 }
 

@@ -170,7 +170,8 @@ only one person's Relayarr runs on a PC.
 
 Setup asks Windows for an administrator's permission once, to let other devices reach Relayarr through Windows Firewall. The
 rule is for Relayarr's own Java alone, on every kind of network: Windows calls a home network Public unless someone changes
-that, and other devices couldn't find Relayarr there otherwise. Everything Relayarr answers needs a sign-in or a pairing.
+that, and other devices couldn't find Relayarr there otherwise. Other devices can see
+that Relayarr is here and its version. Anything else needs a sign-in or a pairing.
 Without the permission it works on that PC alone.
 
 Its pages:
@@ -204,6 +205,8 @@ runs on until the new one answers, and if that can't be done, it stays as it was
 
 - The old data stays in `C:\ProgramData\Relayarr`, for administrators alone to open. When everything looks right, you can
   delete that folder. Setup and Relayarr's page say so too.
+- If you've uninstalled the service already, its data is still there, and Setup brings it over too. If it can't, its last page
+  says where the data is and what to do. Do that before you create an account in the new Relayarr.
 - Relayarr and its apps then run only while you're signed in. Downloads wait until you are.
 - A service goes on updating itself, but can't make this move by itself, as Windows needs an administrator's permission for
   it. Its page and Couchdog say to run Setup.

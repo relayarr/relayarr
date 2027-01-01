@@ -208,8 +208,9 @@ How each part works, and what isn't done yet:
   and one that's starting hands over to the one it finds there and ends: Relayarr's is started by
   `src/main/resources/sabnzbd/run-windows.py`, which has it do neither, and it shows no icon by the clock and sends no
   notifications.
-  Sonarr, Radarr and Prowlarr let everyone on the PC change their data folder at each start, keys included. Relayarr takes
-  that away again within about a second (`PrivateData.kt`).
+  Sonarr, Radarr and Prowlarr let everyone on the PC change their data folder at each start, keys included. So
+  before one starts, Relayarr gives its data folder to Relayarr's account to change and no more, by `OWNER RIGHTS` even as its
+  owner, and refuses that account the right to say who may have it, should it be an administrator with UAC off. That leaves the app unable to open it to anyone (`PrivateData.kt`).
 
   Start menu: Open, Restart, Show log and Reset password (`relayarr reset-password --window`, a small window that sets a new
   password, which the running Relayarr takes at once; by the jar Setup installed, which keeps what a newer version has in
@@ -228,7 +229,8 @@ How each part works, and what isn't done yet:
   `HKLM\SOFTWARE\Relayarr\Move` first, so that one cut off anywhere, by a power cut too, is undone or finished:
   1. It checks that the move can be made: enough space, no links in the data, and that the person can use the library folder as
      the service can. A library folder Setup made names the service as the one that may change it, so the person is added there
-     first, and Couchdog's service where there is one (`Library.cs`). Otherwise nothing has changed yet.
+     first, and Couchdog's service where there is one (`Library.cs`): each folder and file is opened once, never through a
+     link, and changed by that alone. Otherwise nothing has changed yet.
   2. The service is stopped, and its data copied to the person's profile, written as them. What was there before is set aside.
   3. The new Relayarr is started on the copy. It has moved once that answers, and has taken the file `moved-to-sign-in` from its
      data.
@@ -237,6 +239,12 @@ How each part works, and what isn't done yet:
   If the new one doesn't answer, the service is started again, and what Setup put in place goes once the service answers. If
   neither does, both stay, and Setup says to restart the PC. Run as Windows' own account (a PC managed from elsewhere), Setup
   moves it for the person who installed it, if they're signed in, and otherwise leaves it as it is.
+
+  Uninstalling the service by hand keeps its data in `C:\ProgramData\Relayarr`. A new Setup that finds it there, with no service
+  and no Relayarr of the person's that's set up, brings it over the same way. If it can't, because Windows' question was
+  answered No or for any reason above, Relayarr is installed new and Setup's last page says where that data is. A move that was
+  made writes down which folder it copied (`HKLM\SOFTWARE\Relayarr-Moved`, and `moved-from` in the new data), so that one isn't
+  brought over again, and only that one is called an old copy on Relayarr's page.
 
   The service itself updates in place still, as its runtime is the same number (1), but can't make this move: it runs as an
   account that can't change what's installed. So its page, and its sources' health in Couchdog, say to run Setup

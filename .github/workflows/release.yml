@@ -13,7 +13,9 @@ name: release
 #
 # The jobs that build can only read; the one that can write checks out only launcher/ and builds nothing: it signs what
 # they made and publishes it. Run on any other branch, only the build, Setup, the Mac package and their tests run, to
-# try them: nothing is signed or published. Actions are pinned by commit, the tag beside each.
+# try them: nothing is signed or published. An artifact can be replaced by any later job of the run, and those that try the
+# installers run other people's programs, so each job that builds gives its files' sha256 as its own output, which no other
+# job can change, and whatever takes a file checks it against that first: to sign it, above all. Actions are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 
@@ -32,6 +34,7 @@ jobs:
     outputs:
       code: ${{ steps.version.outputs.code }}
       name: ${{ steps.version.outputs.name }}
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +68,9 @@ jobs:
           tar -xzOf "$bundle" bundle.info | cmp - build/bundle-info/bundle.info
           mkdir out
           cp "$bundle" build/libs/relayarr.jar build/bundle-info/bundle.info build/relaunch/relaunch.jar out/
+      - name: Their sha256
+        id: sums
+        run: cd out && { echo 'sums<<END'; sha256sum -- *; echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
@@ -78,6 +84,9 @@ jobs:
     needs: build
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+      tests: ${{ steps.tests.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +95,11 @@ jobs:
         with:
           name: build
           path: built
+      - name: They are what the build job made
+        shell: bash
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: cd built && printf '%s\n' "$SUMS" | sha256sum -c -
       - name: The runtime's Java
         id: runtime
         shell: bash
@@ -121,6 +135,10 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.name }}
         run: cd out && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256"
+      - name: Their sha256
+        id: sums
+        shell: bash
+        run: cd out && { echo 'sums<<END'; sha256sum -- Relayarr-Setup-*; echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -135,6 +153,10 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.name }}
         run: windows/build-test-installers.ps1 -Version $env:VERSION -Stage out/stage -OutDir made -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - name: The tests' sha256
+        id: tests
+        shell: bash
+        run: cd made && { echo 'sums<<END'; sha256sum -- *; echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-tests
@@ -163,8 +185,10 @@ jobs:
           - orphaned
           - someone-elses
           - service-gone
+          - uninstalled
           - service-broken
           - service-dead
+          - stuck-again
           - not-moved
           - not-moved-by-itself
           - cut-again
@@ -185,6 +209,13 @@ jobs:
           pattern: "{build,windows*}"
           path: setups
           merge-multiple: true
+      - name: They are what those jobs made
+        shell: bash
+        env:
+          BUILD: ${{ needs.build.outputs.sums }}
+          SETUP: ${{ needs.windows.outputs.sums }}
+          TESTS: ${{ needs.windows.outputs.tests }}
+        run: cd setups && printf '%s\n' "$BUILD" "$SETUP" "$TESTS" | sha256sum -c -
       # Pinned by its sha256: the last release that ran as a service.
       - name: The last Setup that installed a service
         shell: powershell
@@ -206,6 +237,8 @@ jobs:
     needs: build
     runs-on: macos-15
     timeout-minutes: 40
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,6 +247,11 @@ jobs:
         with:
           name: build
           path: built
+      - name: They are what the build job made
+        shell: bash
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: cd built && printf '%s\n' "$SUMS" | shasum -a 256 -c -
       - name: The runtime's Java
         id: runtime
         run: |
@@ -228,6 +266,9 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.name }}
         run: mac/build-package.sh --version "$VERSION" --built built --out out
+      - name: Its sha256
+        id: sums
+        run: cd out && { echo 'sums<<END'; shasum -a 256 -- relayarr-mac-arm64-*.tar.gz; echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac
@@ -255,6 +296,11 @@ jobs:
         with:
           name: mac
           path: out
+      - name: They are what the mac job made
+        shell: bash
+        env:
+          SUMS: ${{ needs.mac.outputs.sums }}
+        run: cd out && printf '%s\n' "$SUMS" | shasum -a 256 -c -
       - name: Install it, set it up, update it and uninstall it
         env:
           VERSION: ${{ needs.build.outputs.name }}
@@ -288,6 +334,18 @@ jobs:
         with:
           name: mac
           path: package
+      # Before the key is anywhere near them.
+      - name: They are what the jobs that built them made
+        env:
+          BUILD: ${{ needs.build.outputs.sums }}
+          SETUP: ${{ needs.windows.outputs.sums }}
+          PACKAGE: ${{ needs.mac.outputs.sums }}
+        run: |
+          set -eu
+          [ -n "$BUILD" ] && [ -n "$SETUP" ] && [ -n "$PACKAGE" ]
+          (cd build && printf '%s\n' "$BUILD" | sha256sum -c -)
+          (cd windows && printf '%s\n' "$SETUP" | sha256sum -c -)
+          (cd package && printf '%s\n' "$PACKAGE" | sha256sum -c -)
       - name: Sign the bundle and the Mac package, and write their list
         env:
           UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}

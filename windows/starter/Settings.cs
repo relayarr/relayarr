@@ -135,6 +135,7 @@ sealed class Settings
     public string Saving { get { return Text("saving"); } }
     // What someone can do who finds another person's on the port, beside having them uninstall it.
     public string ForTheirs { get { return root.Element("fortheirs") == null ? "" : Text("fortheirs") + " "; } }
+    public bool KeepsAwake { get { return root.Element("keepawake") != null; } }
     // There while Setup puts files in place (relayarr.iss), so there after it only when it was cut off.
     public string Installing { get { return Path.Combine(Base, "installing"); } }
 
@@ -157,7 +158,13 @@ sealed class Settings
     public string[] OldFolders { get { return Old("folders").Split(';'); } }
     // Left in the data by a move, and taken by the server as it starts on it: how it's known to be running on that data.
     public string Marker { get { return Old("marker"); } }
+    // Left there for good, with where that data was copied from; none where the xml names none.
+    public string MovedFrom { get { XAttribute a = root.Element("movedfrom").Attribute("movedfrom"); return a == null ? null : a.Value; } }
     public string OldSettingsFile { get { return Path.Combine(OldData, Old("settingsfile")); } }
+    // Whether the person has set theirs up: SETTINGS is there, and NOTSETUP, which is only there until they do, isn't.
+    public bool SetUp { get { return File.Exists(Path.Combine(Data, Old("settings"))) && !File.Exists(Path.Combine(Data, Old("notsetup"))); } }
+    // The data of a service that was uninstalled is taken too, where the xml says how to tell that theirs isn't set up yet.
+    public bool TakesKeptData { get { return WasService && root.Element("movedfrom").Attribute("notsetup") != null; } }
 
     string Old(string name) { return Environment.ExpandEnvironmentVariables(root.Element("movedfrom").Attribute(name).Value); }
 

@@ -212,6 +212,32 @@ class WindowsTest {
     }
 
     @Test
+    fun `an app's data is kept to Relayarr's account before the app starts, and nothing run as it can open it again`() {
+        if (!Manifest.windows) return
+        val folder = Files.createTempDirectory("relayarr-own").resolve("sonarr")
+        Files.createDirectory(folder)
+        val file = Files.writeString(folder.resolve("config.xml"), "<ApiKey>x</ApiKey>")
+        fun icacls(vararg arguments: String): Int = ProcessBuilder("icacls", *arguments).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor()
+        // As one from before was: open to everyone here.
+        assertEquals(0, icacls(folder.toString(), "/grant", "*S-1-1-0:(OI)(CI)M"))
+        PrivateData.own(folder)
+        for (one in listOf(folder, file)) {
+            val access = PrivateData.access(one)
+            assertEquals(5, access.count { it == '(' }, access)
+            assertTrue(";;;WD)" !in access && ";;;BU)" !in access && ";;;OW)" in access, access)
+        }
+        val before = PrivateData.access(folder)
+        PrivateData.own(folder)
+        assertEquals(before, PrivateData.access(folder), "again, it's left as it is")
+        Files.writeString(file, "changed")
+        // What the app does as it starts.
+        assertTrue(icacls(folder.toString(), "/grant", "*S-1-1-0:(OI)(CI)M") != 0)
+        assertEquals(before, PrivateData.access(folder))
+        folder.toFile().deleteRecursively()
+        assertFalse(Files.exists(folder))
+    }
+
+    @Test
     fun `the reset window says plainly why a password wasn't changed`() {
         val denied = ResetWindow.failureWords(java.nio.file.AccessDeniedException("C:\\Relayarr\\settings.json"))
         assertTrue("Windows didn't let" in denied && "Relayarr › Reset password" in denied, denied)
@@ -234,20 +260,24 @@ class WindowsTest {
         val mark = data.resolve(WindowsInstall.MARKER)
         val setup = Files.readString(Path.of("windows/relayarr.xml"))
         assertTrue("marker=\"${WindowsInstall.MARKER}\"" in setup && "<env name=\"RELAYARR_AT_SIGN_IN\" value=\"true\"/>" in setup)
-        val person = WindowsInstall(mapOf("RELAYARR_AT_SIGN_IN" to "true", "LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime", "ProgramData" to programData.toString()))
+        val person = WindowsInstall(mapOf("RELAYARR_AT_SIGN_IN" to "true", "LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime"), data)
         Files.writeString(mark, "seen")
-        person.arrived(data)
+        person.arrived()
         assertFalse(Files.exists(mark))
         assertEquals(null, person.said())
         assertEquals(null, person.oldCopy())
-        Files.createDirectory(programData.resolve("Relayarr"))
+        // The service's folder alone says nothing: it may be all there is of an uninstalled one's data. The move's record does.
+        val kept = Files.createDirectory(programData.resolve("Relayarr"))
+        assertEquals(null, person.onPage())
+        assertTrue("movedfrom=\"${WindowsInstall.MOVED_FROM}\"" in setup)
+        Files.writeString(data.resolve(WindowsInstall.MOVED_FROM), kept.toString())
         assertTrue(programData.resolve("Relayarr").toString() in person.oldCopy()!!)
         assertEquals(relayarr.server.Ui.esc(person.oldCopy()), person.onPage())
 
         // The service from before, on a version it updated itself to: told what to do, and nothing else of it is touched.
-        val service = WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime", "ProgramData" to programData.toString()))
+        val service = WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime"), data)
         Files.writeString(mark, "seen")
-        service.arrived(data)
+        service.arrived()
         assertTrue(Files.exists(mark))
         val address = "https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe"
         assertEquals("Relayarr needs one update by hand. On its PC, download the newest Setup ($address), then open it. Your settings, apps and history are kept.", service.said())
@@ -255,8 +285,8 @@ class WindowsTest {
         assertTrue(" windows/Relayarr-Setup.exe " in Files.readString(Path.of(".github/workflows/release.yml")), "each release has it at that address")
         assertEquals(null, service.oldCopy())
         // Anywhere else, nothing.
-        assertEquals(null, WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minMacRuntime")).said())
-        assertEquals(null, WindowsInstall(emptyMap()).said())
+        assertEquals(null, WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minMacRuntime"), data).said())
+        assertEquals(null, WindowsInstall(emptyMap(), data).said())
     }
 }
 

@@ -20,6 +20,9 @@ using Microsoft.Win32;
 // One lock for the whole PC is held throughout (MoveLock), and no install is taken away without asking, right then and
 // with it held, for another that has answered (OldAnswers, NewWorks once Moved, OtherWorks).
 //
+// An install that was uninstalled by hand left its data behind, with no service: that's moved the same way (HasKept), for
+// whoever runs Setup, and if it can't be, it stays where it is and the new one starts without it.
+//
 // Everything written in the person's folders is written as them (impersonating their token), so a link they or a
 // program of theirs put there leads nowhere they couldn't write themselves.
 sealed class Mover
@@ -66,6 +69,16 @@ sealed class Mover
         // One marked to be deleted is gone as soon as whatever has it open (Services, say) lets go, and can't be started.
         using (RegistryKey key = Service(settings, false)) return key != null && !1.Equals(key.GetValue("DeleteFlag"));
     }
+
+    // No service, and its data: what it kept as it was uninstalled, which no move has copied. Moved all the same, with
+    // nothing to stop and nothing to go back to.
+    public static bool HasKept(Settings settings)
+    {
+        return settings.TakesKeptData && !HasOld(settings) && Directory.Exists(settings.OldData) && !Journal.WasCopied(settings) &&
+            new Journal(settings).Phase != Journal.Moved;
+    }
+
+    static bool HasAny(Settings settings) { return HasOld(settings) || HasKept(settings); }
 
     static RegistryKey Service(Settings settings, bool write)
     {
@@ -169,7 +182,8 @@ sealed class Mover
     // then run as them first). Waits until it's known how it ended.
     public static int Begin(Settings settings, string setup, int pid)
     {
-        if (!HasOld(settings)) return Done;
+        // Kept data is for whoever runs Setup to say it's theirs, never for a Setup that SYSTEM runs to give to someone.
+        if (pid == 0 ? !HasOld(settings) : !HasAny(settings)) return Done;
         // Whose profile it's in, known before anything is written down.
         string sid = null, folder = null;
         if (pid != 0)
@@ -179,6 +193,9 @@ sealed class Mover
             using (RegistryKey folders = Registry.Users.OpenSubKey(sid + @"\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders")) folder = (string)folders.GetValue("Local AppData");
         }
 
+        // One that's set up already is never put aside for what an uninstalled one kept.
+        if (pid != 0 && !HasOld(settings) && settings.Of(sid, folder).SetUp) return Done;
+
         Journal journal = new Journal(settings);
         bool asked = false;
         for (int tries = 0; ; tries++)
@@ -186,7 +203,7 @@ sealed class Mover
             using (MoveLock held = MoveLock.Take(settings, 3600)) // another person's, going now, takes what it takes
             {
                 if (held == null) return Failed;
-                if (!HasOld(settings)) return Done;
+                if (!HasAny(settings)) return Done;
                 // Where only administrators can change it, and in a folder of its own, as one from before may just be going.
                 string exe = Path.Combine(settings.OldProgram, "move-" + DateTime.UtcNow.Ticks.ToString("x"), settings.Id + ".exe");
                 Directory.CreateDirectory(Path.GetDirectoryName(exe));
@@ -233,12 +250,18 @@ sealed class Mover
         for (int idle = 0, runs = 0; ; )
         {
             System.Threading.Thread.Sleep(500);
-            if (journal.Result != null) return int.Parse(journal.Result);
+            if (journal.Result != null)
+            {
+                int ended = int.Parse(journal.Result);
+                // With no service to go back to, the new one stays, and is the person's once what this left is settled.
+                if (ended != Done && sid != null && HasKept(settings)) Runner.WaitUntil(() => !journal.Left(sid).Exists, 900);
+                return ended;
+            }
             if (!MoveLock.Free(settings)) { idle = 0; continue; }
             if (++idle < 20) continue;
             // It was ended part way: settled now, not in five minutes.
             idle = 0;
-            if (journal.Phase == null || ++runs == 5) return !HasOld(settings) || journal.Phase == Journal.Moved ? Done : Failed;
+            if (journal.Phase == null || ++runs == 5) return !HasAny(settings) || journal.Phase == Journal.Moved ? Done : Failed;
             Tasks.RunMove(settings);
         }
     }
@@ -315,7 +338,7 @@ sealed class Mover
     {
         if (!Directory.Exists(old.OldData)) return;
         string owner = Directory.GetAccessControl(old.OldData).GetOwner(typeof(SecurityIdentifier)).Value;
-        string service = new NTAccount("NT SERVICE", old.OldService).Translate(typeof(SecurityIdentifier)).Value;
+        string service = Native.ServiceSid(old.OldService).Value;
         // As the old Setup held it: one someone else made could have been put there to be taken for its own.
         if (owner != "S-1-5-18" && owner != "S-1-5-32-544" && owner != service)
             throw new Refused(Failed, old.OldData, old.OldData + " belongs to another account (" + owner + "), so it isn't taken.");
@@ -355,7 +378,7 @@ sealed class Mover
         {
             string at = folder;
             if (!asService(() => Directory.Exists(at))) continue;
-            bool can = As(person, () => CanList(at)) && (service == null || !As(service, () => CanChange(at)) || As(person, () => CanChange(at)));
+            bool can = As(person, () => CanList(at)) && (service == null ? HasOld(old) || As(person, () => CanChange(at)) : !As(service, () => CanChange(at)) || As(person, () => CanChange(at)));
             if (!can) throw new Refused(CantUseFolder, at, person.Name + " can't use " + at + " as the service can.");
         }
     }
@@ -446,12 +469,10 @@ sealed class Mover
         journal["Before"] = As(person, () => Directory.Exists(data)) ? data + ".before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") : "";
 
         bool before = Firewall.LetsIn(Path.Combine(old.OldProgram, @"runtime\bin\java.exe"));
-        using (ServiceController service = new ServiceController(old.OldService))
-        {
-            journal.Phase = Journal.Copying;
-            Cut("stopping");
-            StopService(service);
-        }
+        bool stop = HasOld(old);
+        journal.Phase = Journal.Copying;
+        Cut("stopping");
+        if (stop) using (ServiceController service = new ServiceController(old.OldService)) StopService(service);
         // A launcher or a server the service left behind would still write the data, and have the port.
         Runner.EndLeftovers(old.OldProgram);
         // By the old settings: the person's are theirs from before, or none, until the copy is in place.
@@ -467,6 +488,8 @@ sealed class Mover
         int files = Copy(person, old.OldData, copying, "");
         // The server takes this as it starts on this data: how it's known to have. It tells them, where nobody saw this.
         As(person, () => File.WriteAllText(Path.Combine(copying, old.Marker), unseen ? "unseen" : "seen"));
+        // And this it leaves: where the data it has came from, so that folder, and no other, is an old copy to delete.
+        if (old.MovedFrom != null) As(person, () => File.WriteAllText(Path.Combine(copying, old.MovedFrom), old.OldData));
         Native.FlushDrive(copying);
         Cut("copied");
         As(person, () => Directory.Move(copying, data));
@@ -575,7 +598,7 @@ sealed class Mover
                 int tries = int.Parse(journal["Tries"] ?? "0") + 1;
                 journal["Tries"] = tries.ToString();
                 if (tries < 3) throw;
-                why = e.Message;
+                why = (e.InnerException ?? e).Message; // Windows' own reason
             }
             if (why != null) { GiveUpUndoing(its, why); return; }
             if (stopped) Try(() => Firewall.Remove(its));
@@ -589,6 +612,8 @@ sealed class Mover
     void LeaveBehind()
     {
         Journal left = journal.Left(journal["Sid"]);
+        // An earlier one's that couldn't be put right as this began is what there is to take away still.
+        if (journal.Phase == Journal.Asked && left["Copied"] != null) return;
         left["LocalAppData"] = journal["LocalAppData"];
         left["Installed"] = journal["Installed"];
         left["Before"] = journal["Before"];
@@ -600,7 +625,7 @@ sealed class Mover
     void GiveUpUndoing(Settings its, string why)
     {
         Say("The service doesn't start: " + why + " Nothing is taken away, as neither is known to run. Restart this PC, then run Setup again.");
-        bool there = journal.Phase == Journal.Trying;
+        bool there = journal.Phase == Journal.Trying || journal.Phase == Journal.Stuck && journal["InPlace"] != null;
         if (journal.Phase == Journal.Asked) { LeaveBehind(); journal.End(); } // nothing was changed but the program
         else
         {
@@ -610,8 +635,7 @@ sealed class Mover
         }
         if (there)
         {
-            // Cut off before it had its rule, or undone since.
-            Try(() => Firewall.Allow(its));
+            Try(() => Firewall.Allow(its)); // cut off before, it has no rule yet
             Try(() => Tasks.Start(its));
             // One that was cut off hasn't shown whether it can. One that was tried to the end still may, later (LookAgain).
             if (journal["Tried"] == null) Runner.WaitUntil(() => NewIsIt(its), its.StartWithin);
@@ -684,7 +708,7 @@ sealed class Mover
         }
         // The service, there and not answering: looked at again in five minutes, and nothing goes until it does.
         if (!OtherWorks(sid) && !OldAnswersSoon(old) && HasOld(old)) return;
-        bool stays = false;
+        bool stays = false, copied = left["Copied"] != null && left["InPlace"] != null;
         try
         {
             if (left["Copied"] != null)
@@ -715,9 +739,12 @@ sealed class Mover
             if (tries < 3) { SayOnce(e.ToString()); return; }
             Say("What's in " + its.Base + " can't be taken away, so it's left: " + e.Message);
         }
+        // It stays, on the copy: the data it's of isn't one nobody has taken.
+        if (stays && copied && Directory.Exists(old.OldData)) Journal.SetCopied(old);
+        // All that was said too, as what it was said in goes with the old program.
+        string said = (stays && File.Exists(Log) ? File.ReadAllText(Log) : "") + DateTime.Now.ToString("s") + " The service is gone, so this one stays." + Environment.NewLine;
         left.Delete();
         if (!stays) return;
-        string said = DateTime.Now.ToString("s") + " The service is gone, so this one stays." + Environment.NewLine;
         Try(() => As(person, () => { Directory.CreateDirectory(its.Logs); File.AppendAllText(Path.Combine(its.Logs, "move.log"), said); }));
         Try(() => Firewall.Allow(its));
         Tasks.Start(its);
@@ -727,7 +754,7 @@ sealed class Mover
         journal["MovedTo"] = sid;
     }
 
-    static bool SettingUp(Settings its)
+    public static bool SettingUp(Settings its)
     {
         System.Threading.Mutex setup;
         try { if (!System.Threading.Mutex.TryOpenExisting(its.SetupLock, out setup)) return false; }
@@ -736,17 +763,25 @@ sealed class Mover
         return true;
     }
 
-    // Theirs from before is where it was, and the copy gone.
-    static void PutBack(Native.Person person, Settings its, string before)
+    // Theirs from before is where it was, and the copy gone: deleted only while it has the move's mark, which the server takes
+    // before anything else. Without it one was started on the copy, and may have been used, so it's set aside.
+    void PutBack(Native.Person person, Settings its, string before)
     {
+        string aside = its.Data + ".tried-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        bool kept = false;
         As(person, () =>
         {
             if (Directory.Exists(Copying(its))) Directory.Delete(Copying(its), true);
             // With theirs still where it was, it's theirs that's there.
             if (before != "" && !Directory.Exists(before)) return;
-            if (Directory.Exists(its.Data)) Directory.Delete(its.Data, true);
+            if (Directory.Exists(its.Data))
+            {
+                kept = !File.Exists(Path.Combine(its.Data, old.Marker));
+                if (kept) Directory.Move(its.Data, aside); else Directory.Delete(its.Data, true);
+            }
             if (before != "") Directory.Move(before, its.Data);
         });
+        if (kept) Say("The copy it had started on is kept, in " + aside + ".");
     }
 
     // Made ---------------------------------------------------------------------------------------------------------------
@@ -789,6 +824,7 @@ sealed class Mover
         Cut("uninstalled");
         if (Directory.Exists(old.OldData)) Try(ForAdministrators);
         Native.Person person = SignedIn(its.Sid);
+        if (Directory.Exists(old.OldData)) Journal.SetCopied(old);
         if (person != null)
             Try(() => As(person, () => File.AppendAllText(Path.Combine(its.Logs, "move.log"), log + string.Join("", said.Select(l => l + Environment.NewLine)))));
         // For what an undone one left another person, whose can then go.

@@ -105,8 +105,8 @@ fun main(args: Array<String>) {
         }
         kotlin.system.exitProcess(ResetPassword(store).run(System.console(), System.out))
     }
-    val windowsInstall = WindowsInstall(env)
-    windowsInstall.arrived(Config(env).data)
+    val windowsInstall = WindowsInstall(env, Config(env).data)
+    windowsInstall.arrived()
     writable(Config(env).data)
     val http = HttpClient(OkHttp) {
         install(HttpTimeout) {

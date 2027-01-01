@@ -379,6 +379,8 @@ class OwnApps(
     private suspend fun launchFor(app: OwnApp): Launch {
         val build = startingBuild(app)
         if (app == OwnApp.SABNZBD) unrar?.let { checked(it) }
+        // Before it's started, so nobody else here has a moment at it: these three open their data to everyone as they start.
+        if (Manifest.windows && app != OwnApp.SABNZBD) PrivateData.own(data.resolve(app.key).toAbsolutePath().normalize())
         val launch = launch(app, build).let { apart?.of(it, it.workDir) ?: it }
         started(app)
         return launch

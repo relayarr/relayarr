@@ -18,7 +18,8 @@
 ;      update.ps1, which only puts right an update that was cut off.
 ;   5. Lets other devices reach it through Windows Firewall, for Relayarr's java.exe only, on every network profile:
 ;      Windows calls a network Public unless someone says otherwise, and a rule for Private networks only leaves other
-;      devices unable to find it there. Everything on it needs a sign-in. The one thing Windows asks an administrator for,
+;      devices unable to find it there. Other devices can see that Relayarr is here and its version. Anything else needs a
+;      sign-in or a pairing. The one thing Windows asks an administrator for,
 ;      and only while there's no rule.
 ;   6. Starts it, waits until it answers, and offers to open its page, with the setup code Relayarr made in the link.
 ;   7. Says how to have Windows sign them in automatically, and what that means. It never turns it on.
@@ -33,6 +34,8 @@
 ; SYSTEM (a PC managed from elsewhere), Setup has it moved for whoever is signed in, or leaves it as it is. Where no move
 ; was made, what it installed goes again, if the service answers (Relayarr.exe give-up). Setup and the uninstaller take the
 ; move's lock, so neither changes anything in the middle of one.
+; What a service kept in C:\ProgramData\Relayarr as it was uninstalled is brought over the same way, until the person has set
+; up a new one. If it can't be, Relayarr is installed new, and the last page says where that data is.
 ;
 ; Updates run the next version's installer over this one, silently: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART.
 ; /MOVING (the move's own, run as them): puts the program and the tasks in place, and starts nothing.
@@ -163,8 +166,10 @@ const
 var
   { Installed for them already, so this is an update. }
   Update: Boolean;
-  { Relayarr is still the Windows service it was, to move. }
+  { Relayarr is still the Windows service it was, to move, or KeptData. }
   ToMove: Boolean;
+  { That service was uninstalled, and the data it kept is brought over. }
+  KeptData: Boolean;
   { Stopped by this Setup for an update, and so started again however Setup ends. }
   Stopped: Boolean;
   Installed: Boolean;
@@ -178,6 +183,8 @@ var
   RefusedTask: String;
   LetIn: Boolean;
   Address: String;
+  { Its page, for a browser on this PC. }
+  PageHere: String;
   SignInPage: TOutputMsgWizardPage;
   { Relayarr's one-time setup code, while there's no account. }
   SetupCode: String;
@@ -301,7 +308,7 @@ end;
 function TakeMoveLock: Boolean;
 begin
   Result := True;
-  if not RegKeyExists(HKLM, ServiceKey) and not RegKeyExists(HKLM, MoveKey) then
+  if not KeptData and not RegKeyExists(HKLM, ServiceKey) and not RegKeyExists(HKLM, MoveKey) then
     Exit;
   MoveLock := OpenExistingMutex($100001, False, 'Global\Relayarr-Move');
   if MoveLock = 0 then
@@ -314,6 +321,17 @@ begin
   if MoveLock <> 0 then
     CloseHandle(MoveLock);
   MoveLock := 0;
+end;
+
+{ The same, as what was unpacked here says it: what a service kept as it was uninstalled is still to be brought over. }
+function HasKeptData: Boolean;
+begin
+  Result := DirExists(ExpandConstant('{commonappdata}\Relayarr'));
+  if not Result then
+    Exit;
+  ExtractTemporaryFile('Relayarr.exe');
+  ExtractTemporaryFile('Relayarr.xml');
+  Result := Run(ExpandConstant('{tmp}\Relayarr.exe'), 'kept') = 1;
 end;
 
 const
@@ -338,6 +356,11 @@ begin
   begin
     SuppressibleMsgBox('Open Setup without "Run as administrator". Relayarr installs for the person who opens it.', mbError, MB_OK, IDOK);
     Result := False;
+  end
+  else if not ToMove and not Moving then
+  begin
+    KeptData := HasKeptData;
+    ToMove := KeptData;
   end;
 end;
 
@@ -482,7 +505,12 @@ end;
 { What Setup will do, on the last page before it does. Said as it opens, when Inno puts its own words there. }
 procedure SayWhatItWillDo;
 begin
-  if ToMove then
+  if KeptData then
+    WizardForm.ReadyLabel.Caption :=
+      'Relayarr was on this PC before. Its settings, apps and download history will be brought back.' + #13#10#13#10 +
+      'Relayarr and its apps will run only while you''re signed in to this PC. Downloads wait until you are.' + #13#10#13#10 +
+      'When Windows asks for permission, choose Yes. Click Install to continue.'
+  else if ToMove then
     WizardForm.ReadyLabel.Caption :=
       'Relayarr will be updated. Your settings, apps and download history are kept.' + #13#10#13#10 +
       'Relayarr and its apps will now run only while you''re signed in to this PC. Downloads wait until you are.' + #13#10#13#10 +
@@ -715,9 +743,10 @@ begin
     and (CompareText(Name, GetUserNameString) = 0);
 end;
 
+{ And worth opening: not where that would have them make a new account, with what they had still to be brought over. }
 function IsStarted: Boolean;
 begin
-  Result := Started;
+  Result := Started and (MoveResult = 0);
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -753,7 +782,7 @@ end;
 { The link to open: the page, with the one-time setup code while the account isn't made yet. }
 function SetupLink(Param: String): String;
 begin
-  Result := 'http://localhost:' + Port + '/';
+  Result := PageHere;
   if SetupCode <> '' then
     Result := Result + 'welcome?code=' + SetupCode;
 end;
@@ -884,8 +913,18 @@ begin
   Started := Starter('wait "' + AddressFile + '"') = 0;
   if Started then
     ReadSetupCode;
-  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 1) then
+  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 2) then
+  begin
+    PageHere := Trim(Lines[2]);
     Address := 'http://' + Trim(Lines[0]) + ':' + Trim(Lines[1]);
+  end;
+end;
+
+{ What a new install has of its own: its settings, with the apps found here, and its library folder. }
+procedure MakeItsOwn;
+begin
+  WriteEnv;
+  MakeLibraryFolder(MediaDir, GetSidOfMe);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -914,7 +953,7 @@ begin
   if RefusedTask <> '' then
   begin
     LetItRun;
-    if ToMove then
+    if ToMove and not KeptData then
       MoveResult := TaskRefused;
     Exit;
   end;
@@ -925,24 +964,28 @@ begin
     Exit;
   StepDone(0);
   if not ToMove then
-  begin
-    WriteEnv;
-    MakeLibraryFolder(MediaDir, GetSidOfMe);
-  end;
+    MakeItsOwn;
   WizardForm.ProgressGauge.Style := npbstMarquee;
   Window := IntToStr(WizardForm.Handle);
   if ToMove then
   begin
     WizardForm.StatusLabel.Caption := 'Moving your settings and apps. This can take a few minutes...';
     MoveResult := Starter('move-me "' + SetupToAskFor + '" ' + IntToStr(GetCurrentProcessId) + ' ' + Window);
-    CloseHandle(SetupLock);
     { What it waited for may have been ended once the new one had answered. }
-    if HasMoved then
+    if (KeptData and not HasKeptData) or (not KeptData and HasMoved) then
       MoveResult := 0;
     if MoveResult <> 0 then
-      RegQueryStringValue(HKLM, MoveNowKey, 'Why', MoveWhy)
-    else
-      LetIn := Starter('lets-in') = 0;
+      RegQueryStringValue(HKLM, MoveNowKey, 'Why', MoveWhy);
+    if (MoveResult <> 0) and KeptData then
+    begin
+      { There's no service to go back to, so it's installed new, before anything may start it. }
+      Log('What is in ' + ExpandConstant('{commonappdata}') + '\Relayarr was not brought over: it stays there.');
+      StartFindingApps;
+      FinishFindingApps;
+      MakeItsOwn;
+    end;
+    CloseHandle(SetupLock);
+    LetIn := Starter('lets-in') = 0;
   end
   else if WizardSilent then
     { An update nobody is there to see: never a question from Windows. }
@@ -952,9 +995,9 @@ begin
     WizardForm.StatusLabel.Caption := 'Letting your other devices connect...';
     LetIn := Starter('allow ' + Window) = 0;
   end;
-  if MoveResult = 0 then
+  if (MoveResult = 0) or KeptData then
   begin
-    if LetIn then
+    if LetIn and (MoveResult = 0) then
       StepDone(1);
     StartIt;
     if Started then
@@ -971,7 +1014,7 @@ begin
   LetItRun;
   if Stopped and not Installed then
     Starter('start')
-  else if MoveResult <> 0 then
+  else if (MoveResult <> 0) and not KeptData then
   begin
     { It looks again at what's there, as a move may have been made since (Mover.cs). From here, as what it takes away
       can't be what runs it. }
@@ -993,6 +1036,26 @@ begin
     ', ask an administrator to delete it. Then run Setup again.';
 end;
 
+{ What stood in a move's way, and what to do about it. }
+function AboutTheMove: String;
+begin
+  case MoveResult of
+    LinkedFolder: Result := MoveWhy + ' is a link to another folder. Replace it with the folder itself, then run Setup again.';
+    NoSpace: Result := 'There isn''t enough space. Free up ' + MoveWhy + ', then run Setup again.';
+    CantUseFolder: Result := 'Your Windows account can''t change ' + MoveWhy + '. Give it permission to, then run Setup again.';
+    TaskRefused: Result := AboutTheTask;
+  else
+    Result := 'To see why, open move.log in ' + ExpandConstant('{commonpf}\Relayarr\logs') + '.';
+  end;
+end;
+
+{ What a service kept, where it wasn't brought over: nobody else has it, so it's never called an old copy. }
+function AboutKeptData: String;
+begin
+  Result := 'Your settings, apps and download history from before weren''t brought over. They''re in ' +
+    ExpandConstant('{commonappdata}') + '\Relayarr. Don''t delete that folder.';
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 var
   Words: String;
@@ -1011,29 +1074,36 @@ begin
     Exit;
   if MoveResult = NothingRuns then
     WizardForm.FinishedHeadingLabel.Caption := 'Relayarr isn''t running'
+  else if (MoveResult <> 0) and KeptData then
+    WizardForm.FinishedHeadingLabel.Caption := 'Your settings weren''t moved'
   else if MoveResult <> 0 then
     WizardForm.FinishedHeadingLabel.Caption := 'Relayarr wasn''t updated'
   else if not Started then
     WizardForm.FinishedHeadingLabel.Caption := 'Relayarr hasn''t started';
-  if MoveResult = TurnedDown then
+  if (MoveResult <> 0) and KeptData then
+  begin
+    Words := AboutKeptData + #13#10#13#10;
+    case MoveResult of
+      TurnedDown: Words := Words + 'To bring them over, run Setup again. When Windows asks for permission, choose Yes.';
+      LinkedFolder, NoSpace, CantUseFolder: Words := Words + AboutTheMove;
+    else
+      Words := Words + 'To see why, open move.log in ' + DataDir + '\logs. To try again, run Setup again.';
+    end;
+    Words := Words + ' Don''t create an account in Relayarr until then.';
+  end
+  else if MoveResult = TurnedDown then
     Words := 'Relayarr wasn''t updated. It still runs as it did before.' + #13#10#13#10 +
       'To update it, run Setup again. When Windows asks for permission, choose Yes.'
   else if MoveResult = NothingRuns then
     Words := 'Couldn''t update Relayarr, and it isn''t running. Nothing is lost.' + #13#10#13#10 + 'Restart this PC, then run Setup again.'
   else if MoveResult <> 0 then
-  begin
-    Words := 'Couldn''t update Relayarr. It still runs as it did before, and nothing is lost.' + #13#10#13#10;
-    case MoveResult of
-      LinkedFolder: Words := Words + MoveWhy + ' is a link to another folder. Replace it with the folder itself, then run Setup again.';
-      NoSpace: Words := Words + 'There isn''t enough space. Free up ' + MoveWhy + ', then run Setup again.';
-      CantUseFolder: Words := Words + 'Your Windows account can''t change ' + MoveWhy + '. Give it permission to, then run Setup again.';
-      TaskRefused: Words := Words + AboutTheTask;
-    else
-      Words := Words + 'To see why, open move.log in ' + ExpandConstant('{commonpf}\Relayarr\logs') + '.';
-    end;
-  end
+    Words := 'Couldn''t update Relayarr. It still runs as it did before, and nothing is lost.' + #13#10#13#10 + AboutTheMove
   else if RefusedTask <> '' then
-    Words := 'Relayarr is installed, but it can''t start.' + #13#10#13#10 + AboutTheTask
+  begin
+    Words := 'Relayarr is installed, but it can''t start.' + #13#10#13#10 + AboutTheTask;
+    if KeptData then
+      Words := Words + #13#10#13#10 + AboutKeptData;
+  end
   else if PortTaken = 2 then
     Words := 'Relayarr is already running on this PC for someone else, so yours can''t start.' + #13#10#13#10 +
       'To use yours, have them uninstall theirs first.'
@@ -1043,14 +1113,20 @@ begin
   else if not Started then
     Words := 'Relayarr is installed, but it hasn''t started yet.' + #13#10#13#10 + 'To see why, choose Relayarr › Show log in the Start menu.'
   else if ToMove then
-    Words := 'Relayarr is updated and running again. On your other devices it''s at ' + Address + '.' + #13#10#13#10 +
-      'The old copy of its data is in ' + ExpandConstant('{commonappdata}') + '\Relayarr. When everything looks right, you can delete that folder.'
+  begin
+    if KeptData then
+      Words := 'Relayarr is running, with your settings, apps and download history from before.'
+    else
+      Words := 'Relayarr is updated and running again.';
+    Words := Words + ' On your other devices it''s at ' + Address + '.' + #13#10#13#10 +
+      'The old copy of its data is in ' + ExpandConstant('{commonappdata}') + '\Relayarr. When everything looks right, you can delete that folder.';
+  end
   else if SetupCode = '' then
     Words := 'Relayarr is running. On your other devices it''s at ' + Address + '.'
   else
     Words := 'Next, create your account in the browser, then connect Relayarr to Couchdog.' + #13#10#13#10 +
       'You can do it here, or on another device on your network:' + #13#10 + Address + '/welcome?code=' + SetupCode;
-  if Started and not LetIn then
+  if Started and not LetIn and (MoveResult = 0) then
     Words := Words + #13#10#13#10 + 'Your other devices can''t connect yet. To let them, run Setup again. When Windows asks for permission, choose Yes.';
   WizardForm.FinishedLabel.Caption := Words;
   { Inno made room for its own words: the box goes below these, however long. }

@@ -45,7 +45,7 @@ static class Firewall
 
     static string Allow(Settings settings, bool blocked)
     {
-        // Every network, Public too, which Windows calls one unless someone says otherwise. Everything on it needs a sign-in.
+        // Every network, Public too, which Windows calls one unless someone says otherwise.
         return blocked
             ? "advfirewall firewall set rule name=all dir=in program=\"" + settings.Executable + "\" new action=allow"
             : "advfirewall firewall add rule name=\"" + settings.FirewallRule + "\" dir=in action=allow profile=any enable=yes program=\"" +

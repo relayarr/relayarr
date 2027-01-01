@@ -29,7 +29,7 @@ static class Runner
                 stop.Reset();
                 // Before the programs Windows ends with no warning (the launcher and the server have no window to be told through).
                 Native.SetProcessShutdownParameters(0x3F0, 0);
-                Thread window = new Thread(() => { using (new SignOutWindow(stop, settings.Saving)) Application.Run(); });
+                Thread window = new Thread(() => { using (new HiddenWindow(stop, settings.Saving, settings.KeepsAwake)) Application.Run(); });
                 window.SetApartmentState(ApartmentState.STA);
                 window.IsBackground = true;
                 window.Start();
@@ -235,7 +235,8 @@ static class Runner
     }
 
     // This PC's address on its network, for other devices: where a packet to the outside would leave from (none is sent).
-    public static string Address()
+    public static string Address(Settings settings) { return settings.Host == "127.0.0.1" ? Address() : settings.Host; }
+    static string Address()
     {
         try
         {
@@ -249,12 +250,21 @@ static class Runner
     }
 
     // Never shown: Windows tells a program of a sign-out or a shutdown through its windows, and waits for the answer. Only 5
-    // seconds for one with nothing on screen, then it's ended, unless it has said why it needs longer.
-    sealed class SignOutWindow : NativeWindow, IDisposable
+    // seconds for one with nothing on screen, then it's ended, unless it has said why it needs longer. It hears of the power
+    // the same way.
+    sealed class HiddenWindow : NativeWindow, IDisposable
     {
         readonly EventWaitHandle stop;
         readonly string why;
-        public SignOutWindow(EventWaitHandle stop, string why) { this.stop = stop; this.why = why; CreateHandle(new CreateParams()); }
+        readonly bool keepsAwake;
+        public HiddenWindow(EventWaitHandle stop, string why, bool keepsAwake)
+        {
+            this.stop = stop;
+            this.why = why;
+            this.keepsAwake = keepsAwake;
+            CreateHandle(new CreateParams());
+            if (keepsAwake) KeepAwake.Look();
+        }
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == 0x11) // WM_QUERYENDSESSION: go ahead
@@ -267,7 +277,11 @@ static class Runner
                 if (m.WParam != IntPtr.Zero) { stop.Set(); ended.WaitOne(StopWithin); }
                 Native.ShutdownBlockReasonDestroy(Handle);
             }
-            else base.WndProc(ref m);
+            else
+            {
+                if (m.Msg == 0x218 && keepsAwake) KeepAwake.Look(); // WM_POWERBROADCAST: plugged in, unplugged, awake again
+                base.WndProc(ref m);
+            }
         }
         public void Dispose() { DestroyHandle(); }
     }

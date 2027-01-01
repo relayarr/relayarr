@@ -180,7 +180,19 @@ static class Tasks
     // Ends the starter, whoever's: what it runs stops once it's gone.
     public static void End(Settings settings)
     {
-        try { Root().GetTask(settings.Task).Stop(0); } catch (FileNotFoundException) { }
+        var ending = new System.Collections.Generic.List<int>();
+        try
+        {
+            dynamic task = Root().GetTask(settings.Task);
+            try { foreach (dynamic running in task.GetInstances(0)) ending.Add((int)running.EnginePID); }
+            catch (COMException) { } // one that ended just then
+            task.Stop(0);
+        }
+        catch (FileNotFoundException) { }
+        // Gone, not only told to go: until then it has its log open, and so the data's folder, which is moved next.
+        foreach (int pid in ending)
+            try { using (var process = System.Diagnostics.Process.GetProcessById(pid)) process.WaitForExit(10000); }
+            catch (System.ArgumentException) { }
         for (int i = 0; i < 20 && System.Linq.Enumerable.Any(Native.Listening(settings.Port), pid => Runner.IsFrom(settings.Base, pid)); i++) System.Threading.Thread.Sleep(500);
         Runner.EndLeftovers(settings);
     }

@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 
 // The starter's own parts, checked without installing anything (starter-test.ps1).
@@ -23,6 +25,9 @@ static class Test
             return false;
         }
     }
+
+    // The same rules, in whatever order.
+    static bool Same(string one, string other) { Func<string, string> sorted = s => string.Concat(s.Split('(').OrderBy(r => r)); return sorted(one) == sorted(other); }
 
     static int Main(string[] args)
     {
@@ -101,6 +106,56 @@ static class Test
         File.WriteAllText(settingsFile, "#PORT=8820\nport=8820\n");
         Check("and the usual one where none is set", here.Port == 1);
         Check("a folder is read the same", Settings.Named(new[] { " RELAYARR_MEDIA = \"C:\\a = b\" " }, "RELAYARR_MEDIA") == "C:\\a = b");
+
+        // The library: whoever it's opened to is beside the service, all the way in, and nothing a link leads to is touched.
+        SecurityIdentifier service = Native.ServiceSid("Relayarr"), person = new SecurityIdentifier("S-1-5-80-1-2-3-4-5");
+        Check("a service's account is known by its name alone", Native.ServiceSid("TrustedInstaller").Value == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+        string library = Path.Combine(args[0], "library"), elsewhere2 = Path.Combine(args[0], "elsewhere");
+        foreach (string one in new[] { library, elsewhere2 })
+        {
+            Directory.CreateDirectory(one);
+            DirectorySecurity by = Directory.GetAccessControl(one);
+            by.AddAccessRule(new FileSystemAccessRule(service, FileSystemRights.Modify, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            Directory.SetAccessControl(one, by);
+            Directory.CreateDirectory(Path.Combine(one, "tv", "A Show"));
+            File.WriteAllText(Path.Combine(one, "tv", "A Show", "1.mkv"), "x");
+        }
+        for (int i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(library, "tv", "a long enough name to need more than one answer " + i), "");
+        string apart = Path.Combine(library, "apart"), link = Path.Combine(library, "link");
+        File.WriteAllText(apart, "x");
+        FileSecurity its = File.GetAccessControl(apart);
+        its.SetAccessRuleProtection(true, false);
+        its.AddAccessRule(new FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User, FileSystemRights.FullControl, AccessControlType.Allow));
+        File.SetAccessControl(apart, its);
+        using (Process junction = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c mklink /j \"" + link + "\" \"" + elsewhere2 + "\" >nul") { UseShellExecute = false })) junction.WaitForExit();
+        Func<string, string> sddl = at => Directory.Exists(at) ? Directory.GetAccessControl(at).GetSecurityDescriptorSddlForm(AccessControlSections.Access) : File.GetAccessControl(at).GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+        string apartBefore = sddl(apart), elsewhereBefore = sddl(elsewhere2);
+        var said = new System.Collections.Generic.List<string>();
+        var who = new System.Collections.Generic.List<SecurityIdentifier> { person };
+        Library.Open(library, service, who, said.Add);
+        Check("the library is opened, and says so", said.Count == 1 && said[0].Contains("can now be changed by " + person));
+        string episode = Path.Combine(library, "tv", "A Show", "1.mkv");
+        Check("all the way in", new[] { library, Path.Combine(library, "tv"), Path.Combine(library, "tv", "A Show"), episode, Path.Combine(library, "tv", "a long enough name to need more than one answer 999") }.All(at => sddl(at).Contains(person.Value)));
+        Check("nor is a file kept apart touched", sddl(apart) == apartBefore);
+        string byHand = sddl(episode), folderByHand = sddl(Path.Combine(library, "tv"));
+        // Windows' own way of passing a folder's list on makes the same of them.
+        using (Process icacls = Process.Start(new ProcessStartInfo("icacls.exe", "\"" + library + "\\*\" /reset /t /q") { UseShellExecute = false, CreateNoWindow = true })) icacls.WaitForExit();
+        Check("as Windows itself would pass it on", Same(byHand, sddl(episode)) && Same(folderByHand, sddl(Path.Combine(library, "tv"))));
+        File.WriteAllText(Path.Combine(library, "tv", "new.txt"), "x");
+        Check("and what's made there later has it", sddl(Path.Combine(library, "tv", "new.txt")).Contains(person.Value));
+        Check("nothing a link in it leads to", sddl(elsewhere2) == elsewhereBefore && !sddl(Path.Combine(elsewhere2, "tv")).Contains(person.Value));
+        said.Clear();
+        Library.Open(library, service, who, said.Add);
+        Check("and again changes nothing", said.Count == 0);
+        Library.Open(link, service, who, said.Add);
+        Check("a library that's a link is left", said.Count == 1 && sddl(elsewhere2) == elsewhereBefore);
+        said.Clear();
+        string plain = Path.Combine(args[0], "plain");
+        Directory.CreateDirectory(plain);
+        string plainBefore = sddl(plain);
+        Library.Open(plain, service, who, said.Add);
+        Check("and one that never named the service", said.Count == 1 && sddl(plain) == plainBefore);
+        Directory.Delete(link);
 
         string env = Path.Combine(args[0], "b.env");
         File.WriteAllLines(env, new[] { "# A_PORT=1", "PORT=2", "A_PORT = \"8123\" ", "A_HOST=192.0.2.7" }, new System.Text.UTF8Encoding(true));

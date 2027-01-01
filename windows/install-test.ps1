@@ -22,12 +22,15 @@
     orphaned         what Setup waits for is ended, and the move is made all the same: Setup takes nothing away
     someone-elses    another person's, cut off, isn't forgotten as one is made for whoever runs Setup now
     service-gone     cut off, and the old one then uninstalled by hand: the new one, all that's left, stays and runs
+    uninstalled      the service uninstalled by hand, its data kept: a new install can't bring that over, says so and runs, and
+                     one that can does, once, and only then calls it an old copy
     service-broken   cut off, and the service then can't start: the new one is let run, and once it answers it has moved
     service-dead     the service can't be started again, nor the new one (-Setup is one whose server is broken): both stay,
                      and once the service can, it's the one that does
+    stuck-again      the same, and Setup, one that works, run again: the new one is tried on the very data that was moved
     not-moved        the new one doesn't start (-Setup is one whose server is broken): the service runs on as it was
     not-moved-by-itself   the same by a Setup run as SYSTEM
-    cut-again        cut off, and Setup run again at once: it's moved
+    cut-again        cut off, and Setup run again at once: it's moved, unless what was cut off can't be put right yet
     cut-before, cut-trying, cut-undo, cut-after, cut-leaving   the move is cut off at each of its steps, as by a power cut, and by its own program
                      being ended: undone before the new one has answered, finished after (-Setup is one that can be cut
                      off: build-starter.ps1 -Cut; for cut-undo, its server broken too)
@@ -40,14 +43,14 @@ param(
     [Parameter(Mandatory = $true)][string]$Setups,
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$OldSetup,
-    [ValidateSet('fresh', 'moved', 'by-itself', 'not-theirs', 'linked', 'port', 'service-held', 'orphaned', 'someone-elses', 'service-gone', 'service-broken', 'service-dead', 'cut-again', 'not-moved', 'not-moved-by-itself', 'cut-before', 'cut-trying', 'cut-undo', 'cut-after', 'cut-leaving', 'apps', 'apps-moved', 'library')][string]$Scenario = 'fresh'
+    [ValidateSet('fresh', 'moved', 'by-itself', 'not-theirs', 'linked', 'port', 'service-held', 'orphaned', 'someone-elses', 'service-gone', 'uninstalled', 'service-broken', 'service-dead', 'stuck-again', 'cut-again', 'not-moved', 'not-moved-by-itself', 'cut-before', 'cut-trying', 'cut-undo', 'cut-after', 'cut-leaving', 'apps', 'apps-moved', 'library')][string]$Scenario = 'fresh'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 
 # The one each scenario needs.
-$name = if ($Scenario -match '^not-moved|^cut-undo$|^service-dead$') { 'Relayarr-broken' } elseif ($Scenario -match '^cut-|^orphaned$|^service-gone$|^service-broken$') { 'Relayarr-cut' } else { "Relayarr-Setup-$Version" }
+$name = if ($Scenario -match '^not-moved|^cut-undo$|^service-dead$|^stuck-again$') { 'Relayarr-broken' } elseif ($Scenario -match '^cut-|^orphaned$|^service-gone$|^service-broken$') { 'Relayarr-cut' } else { "Relayarr-Setup-$Version" }
 $Setup = (Resolve-Path -LiteralPath (Join-Path $Setups "$name.exe")).Path
 if ($OldSetup) { $OldSetup = (Resolve-Path -LiteralPath $OldSetup).Path }
 $program = "$env:LOCALAPPDATA\Programs\Relayarr"
@@ -90,7 +93,7 @@ function Add-Alex {
     (New-Object Security.Principal.NTAccount 'alex').Translate([Security.Principal.SecurityIdentifier]).Value
 }
 function Invoke-AsAlex([string]$Exe, [string]$Arguments, [int]$Seconds = 60) {
-    $ran = Start-Process $Exe -ArgumentList $Arguments -Credential $alex -WorkingDirectory $env:SystemDrive\ -WindowStyle Hidden -PassThru
+    $ran = Start-Process $Exe -ArgumentList $Arguments -Credential $alex -LoadUserProfile -WorkingDirectory $env:SystemDrive\ -WindowStyle Hidden -PassThru
     $null = $ran.Handle # or it has no exit code
     if (-not $ran.WaitForExit($Seconds * 1000)) { $ran.Kill(); throw "FAILED: $Exe $Arguments didn't end" }
     $ran.ExitCode
@@ -331,11 +334,82 @@ function Assert-AppsRunAsMe {
         $script:open = foreach ($one in 'sonarr', 'radarr', 'prowlarr', 'sabnzbd' | ForEach-Object { Get-Item "$data\$_"; Get-ChildItem -Recurse -Force "$data\$_" -ErrorAction SilentlyContinue }) {
             # One may have gone meanwhile: a database's journal.
             try { $may = (Get-Acl -LiteralPath $one.FullName -ErrorAction Stop).Access } catch { continue }
-            if ($may | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' }) { $one.FullName }
+            if ($may | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-3-4', 'S-1-5-18', 'S-1-5-32-544' }) { $one.FullName }
         }
         -not $script:open
     }
     Check 'nobody else here can reach its data' (-not ((Get-Acl $data).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' }))
+}
+
+# Someone else of this PC, who tries to get at the three's keys all through what WHILE does: every few milliseconds, the
+# files they're in and the folders themselves. They must be refused each time, and never because there was nothing there.
+function Watch-Keys([string]$Data, [scriptblock]$While) {
+    $dir = 'C:\watch'; New-Item -ItemType Directory -Force $dir | Out-Null
+    icacls $dir /grant 'alex:(OI)(CI)M' | Out-Null
+    Remove-Item "$dir\*.txt"
+    Set-Content "$dir\open.xml" '<ApiKey>for anyone</ApiKey>'
+    if (-not (Test-Path "$dir\watch.exe")) {
+        Add-Type -OutputAssembly "$dir\watch.exe" -OutputType ConsoleApplication -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+class Watch
+{
+    static void Main(string[] args)
+    {
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        var all = new List<string> { Path.Combine(dir, "open.xml") };
+        foreach (string app in new[] { "sonarr", "radarr", "prowlarr" })
+            foreach (string one in new[] { "", "config.xml", app + ".db", app + ".db-wal", "logs\\" + app + ".txt", "relayarr-run.log" }) all.Add(one == "" ? Path.Combine(args[0], app) + "\\" : Path.Combine(args[0], app, one));
+        var got = all.ToDictionary(a => a, a => 0); var refused = all.ToDictionary(a => a, a => 0);
+        long rounds = 0;
+        File.WriteAllText(Path.Combine(dir, "watching.txt"), "");
+        while (!File.Exists(Path.Combine(dir, "done.txt")))
+        {
+            foreach (string one in all)
+                try
+                {
+                    if (one.EndsWith("\\")) Directory.EnumerateFileSystemEntries(one).Any();
+                    else using (var file = new FileStream(one, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) file.ReadByte();
+                    got[one]++;
+                }
+                catch (UnauthorizedAccessException) { refused[one]++; }
+                catch (IOException) { }
+            rounds++;
+            System.Threading.Thread.Sleep(2);
+        }
+        File.WriteAllLines(Path.Combine(dir, "said.txt"), all.Select(a => got[a] + "|" + refused[a] + "|" + a).Concat(new[] { "rounds|" + rounds }));
+    }
+}
+'@
+    }
+    $watching = Start-Process "$dir\watch.exe" -ArgumentList $Data -Credential $alex -WorkingDirectory C:\ -WindowStyle Hidden -PassThru
+    try { Wait-Until 'someone else watches' 30 { Test-Path "$dir\watching.txt" }; & $While } finally { Set-Content "$dir\done.txt" ''; $watching.WaitForExit(30000) | Out-Null }
+    $said = Get-Content "$dir\said.txt"
+    $said | ForEach-Object { Write-Host "  $_" }
+    Check 'they could read what is anyone''s' ([int]($said[0] -split '\|')[0] -gt 0)
+    Check 'and nothing of the apps'', at any moment' (-not ($said | Select-Object -Skip 1 | Where-Object { $_ -match '^[1-9]\d*\|\d+\|' }))
+    foreach ($app in 'sonarr', 'radarr', 'prowlarr') {
+        Check "though $app's key was there, and refused" ($said | Where-Object { $_ -match "^0\|[1-9]\d*\|.*\\$app\\config\.xml$" })
+    }
+}
+# Its three, started and long past the moment they'd open their data.
+function Wait-Started([string]$Data) {
+    Wait-Apps 300
+    $script:keys = Get-Keys $Data
+    foreach ($app in 'sonarr', 'radarr', 'prowlarr') { Wait-Until "$app answers with its key" 120 { try { Invoke-App $app 'system/status' } catch { $false } } }
+    Start-Sleep 10
+}
+# Each of them tried to open its folder, was refused, and runs all the same.
+function Assert-NoneRefused([string]$Data) {
+    foreach ($app in 'sonarr', 'radarr', 'prowlarr') {
+        Write-Host "  ${app}: $((Get-Acl "$Data\$app").Sddl)"
+        Select-String -Path "$Data\$app\logs\*.txt", "$Data\$app\relayarr-run.log" -Pattern 'denied|unauthorized|permission' -ErrorAction SilentlyContinue | Select-Object -Last 4 | ForEach-Object { Write-Host "  $($_.Filename): $($_.Line)" }
+        Check "$app was refused, and says so itself" (Select-String -Path "$Data\$app\logs\$app*.txt" -Pattern "Couldn't set app folder permission|Couldn't set permission" -Quiet)
+        $may = (Get-Acl "$Data\$app").Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique
+        Check "$app's data is mine, as no more than that, and the PC's own" ("$may" -eq "$(@($sid, 'S-1-3-4', 'S-1-5-18', 'S-1-5-32-544') | Sort-Object)")
+    }
 }
 
 # Apps of their own, by their settings: where each keeps them on Windows, and the address the SABnzbd that's running writes in
@@ -419,8 +493,9 @@ class Probe : System.ServiceProcess.ServiceBase
     sc.exe config $Service binPath= "$dir\probe.exe" | Out-Null
     sc.exe start $Service | Out-String | Write-Host
     for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\said.txt"); $i++) { Start-Sleep -Milliseconds 500 }
-    # It may say it's starting a moment longer, and can't be stopped until then.
-    Wait-Until "the service that tried it has stopped" 60 { Stop-Service $Service -ErrorAction SilentlyContinue; (Get-Service $Service).Status -eq 'Stopped' }
+    # It may say it's starting for long after, and can't be stopped until then: what it was for is done.
+    Get-Process probe -ErrorAction SilentlyContinue | Stop-Process -Force
+    Wait-Until "the service that tried it has stopped" 60 { (Get-Service $Service).Status -eq 'Stopped' }
     Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath $was
     Get-Content "$dir\why.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
     if (-not (Test-Path "$dir\said.txt")) { sc.exe qc $Service | Write-Host; Get-WinEvent -LogName System -MaxEvents 8 | Format-List TimeCreated, Message | Out-String | Write-Host; throw "FAILED: $Service tries $File" }
@@ -492,6 +567,10 @@ try {
             Check 'and told which' ((Get-Content "$copy\task.txt") -eq "Relayarr-$alexs")
             # Setup, as them: says so, and takes itself away again without the task it may not touch.
             Copy-Item $Setup "$copy\Setup.exe"
+            # With a library folder of their own, as the first one's is that person's to change.
+            $theirData = "$env:SystemDrive\Users\alex\AppData\Local\Relayarr"
+            New-Item -ItemType Directory "$copy\Media", $theirData | Out-Null
+            Set-Content "$theirData\relayarr.env" "RELAYARR_MEDIA=$copy\Media"
             Check 'their Setup fails' ((Invoke-AsAlex "$copy\Setup.exe" "$($silent -join ' ') /LOG=$copy\setup.log" 300) -eq 1)
             Check 'for that task' ((Get-Content "$copy\setup.log" -Raw) -match "Windows refused the task Relayarr-$alexs")
             $theirProgram = "$env:SystemDrive\Users\alex\AppData\Local\Programs\Relayarr"
@@ -708,6 +787,47 @@ try {
             Check 'on the data that was moved' ((Get-Content "$data\kept\deeper\it.json") -eq 'kept')
             Check 'it says why' ((Get-Content "$data\logs\move.log" -Raw) -match 'so this one stays')
         }
+        'uninstalled' {
+            Install-Old
+            $library = Get-Library $oldData
+            Check 'the service is uninstalled by hand' ((Invoke-Exe "$oldProgram\unins000.exe" $silent) -eq 0)
+            Wait-Until 'and gone' 60 { -not (Get-Service Relayarr -ErrorAction SilentlyContinue) -and -not (Test-Path $oldProgram) }
+            Check 'but its data stays' (Test-Path "$oldData\kept-to-itself.json")
+
+            Write-Host '--- it can''t be brought over'
+            New-Item -ItemType Directory 'C:\elsewhere' | Out-Null
+            New-Item -ItemType Junction "$oldData\backups-elsewhere" -Target 'C:\elsewhere' | Out-Null
+            $log = "$env:TEMP\kept-setup.log"
+            Check "Setup says it didn't" ((Invoke-Exe $Setup ($silent + "/LOG=$log")) -ne 0)
+            Check 'and where it is' ((Get-Content $log -Raw) -match ([regex]::Escape("What is in $oldData was not brought over: it stays there.")))
+            Wait-Until 'nothing is left of the move' 180 { -not (Test-Task 'Relayarr-Move') -and -not (Test-Path $moveKey) -and -not (Test-Path $oldProgram) }
+            Assert-RunsAsMe
+            Assert-StartMenu
+            Check 'it has nothing of theirs' (-not (Test-Path "$data\kept") -and -not (Test-Path "$data\moved-from"))
+            Check 'it says why' ((Get-Content "$data\logs\move.log" -Raw) -match 'is a link to somewhere else')
+            Check 'what was kept is as it was' ((Get-Content "$oldData\kept\deeper\it.json") -eq 'kept')
+            [IO.Directory]::Delete("$oldData\backups-elsewhere")
+
+            Write-Host '--- nor by a Setup run as SYSTEM, which has nobody to ask'
+            Check 'which changes nothing' ((Invoke-SetupAsSystem) -eq 0 -and -not (Test-Path "$data\kept") -and (Test-Path "$oldData\kept"))
+
+            Write-Host '--- it can'
+            Check 'Setup brings it over' ((Invoke-Exe $Setup $silent) -eq 0)
+            Assert-Moved
+            Check 'and it says where from' ((Get-Content "$data\moved-from") -eq $oldData)
+            Check 'I can change its library' (Test-Rights $library $sid)
+            Set-Content "$data\since.txt" 'since'
+            Check 'Setup run again' ((Invoke-Exe $Setup $silent) -eq 0)
+            Assert-RunsAsMe
+            Check 'goes on with that data' ((Test-Path "$data\since.txt") -and @(Get-Item "$data.before-*").Count -eq 1)
+            # Theirs taken away, its data too: what was copied is an old copy from then on, not something to bring over again.
+            Invoke-Exe "$program\unins000.exe" $silent | Out-Null
+            Wait-Until 'it uninstalls' 90 { -not (Test-Path $program) -and -not (Test-Answers) }
+            Remove-Item -Recurse -Force $data
+            Check 'Setup installs a new one' ((Invoke-Exe $Setup $silent) -eq 0)
+            Assert-RunsAsMe
+            Check 'which starts with nothing of the old one''s' (-not (Test-Path "$data\kept") -and -not (Test-Path "$data\moved-from"))
+        }
         'service-broken' {
             Install-Old
             Invoke-CutOff 'in-place' -Then { Set-Service Relayarr -StartupType Disabled }
@@ -729,15 +849,41 @@ try {
             Wait-Until 'it is looked at again' 60 { (Get-ScheduledTask 'Relayarr-Move').State -eq 'Ready' }
             Check 'which takes nothing away either' ((Test-Path "$program\unins000.exe") -and (Get-Service Relayarr))
             Check 'it says so once' (@(Select-String "The service doesn't start" "$oldProgram\logs\move.log").Count -eq 1)
+            # Used since, with nobody watching (a server takes the mark as it starts), then tried again and not starting.
+            Remove-Item "$data\moved-to-sign-in"
+            Set-Content "$data\since.txt" 'since'
+            Check "Setup says it didn't, again" ((Invoke-Exe $Setup $silent) -ne 0)
+            Check 'on the same copy' (Test-Path "$data\since.txt")
             & sc.exe config Relayarr obj= 'NT SERVICE\Relayarr' | Write-Host
             Start-Service Relayarr
             Wait-Until 'the service answers again' 180 { Test-Answers }
             Start-ScheduledTask 'Relayarr-Move'
             Assert-StillTheService
+            Check 'the copy that was used is set aside' ((Get-Content "$data.tried-*\since.txt") -eq 'since')
+        }
+        'stuck-again' {
+            Install-Old
+            New-LocalUser sam -NoPassword | Out-Null
+            & sc.exe config Relayarr obj= '.\sam' password= 'not-it' | Write-Host
+            Check "Setup says it didn't" ((Invoke-Exe $Setup $silent) -ne 0)
+            Check 'neither runs, and both stay' ((Get-ItemProperty "$moveKey\Move").Phase -eq 'stuck' -and (Test-Path "$oldProgram\unins000.exe"))
+            Set-Content "$data\since.txt" 'since'
+            $works = (Resolve-Path -LiteralPath (Join-Path $Setups "Relayarr-Setup-$Version.exe")).Path
+            Check 'Setup again moves it' ((Invoke-Exe $works $silent) -eq 0)
+            Assert-Moved
+            Check 'on the data that was moved, not a new copy' (Test-Path "$data\since.txt")
+            Check 'and sets none aside' (-not (Test-Path "$data.*"))
         }
         'cut-again' {
             Install-Old
             Add-Theirs
+            # Something has a file of the copy open, so a new move can't put the last one right first: theirs still comes back.
+            Invoke-CutOff 'copied' -Then {
+                $open = [IO.File]::Open("$data.moving\kept\deeper\it.json", 'Open', 'Read', 'None')
+                Check "Setup says it didn't" ((Invoke-Exe $Setup $silent) -ne 0)
+                $open.Close()
+            }
+            Assert-StillTheService
             Invoke-CutOff 'copied' -Then { Check 'Setup moves it all the same' ((Invoke-Exe $Setup $silent) -eq 0) }
             Assert-Moved
             Check 'theirs from before is set aside' ((Get-Content "$data.before-*\theirs.txt") -eq 'theirs')
@@ -747,6 +893,7 @@ try {
             Add-Theirs
             Check "Setup says it didn't" ((Invoke-Exe $Setup $silent) -ne 0)
             Assert-StillTheService
+            Check 'a copy no server started on is not kept' (-not (Test-Path "$data.tried-*"))
         }
         'not-moved-by-itself' {
             Install-Old
@@ -759,6 +906,11 @@ try {
             foreach ($step in $(if ($Scenario -eq 'cut-before') { 'asked', 'stopping', 'stopped', 'set-aside', 'copying' } else { 'copied', 'in-place', 'started', 'answered' })) {
                 Invoke-CutOff $step
                 Assert-StillTheService
+            }
+            if ($Scenario -eq 'cut-trying') {
+                $kept = @(Get-Item "$data.tried-*")
+                Check 'the copy it answered on is set aside' ($kept -and (Get-Content "$($kept[-1])\kept\deeper\it.json") -eq 'kept')
+                Check 'and it says where' ((Get-Content "$oldProgram\logs\move.log" -Raw).Contains($kept[-1].FullName))
             }
             if ($Scenario -eq 'cut-trying') { Invoke-CutOff 'copied' -Alone; Assert-StillTheService }
             Remove-Item -Recurse $cutKey
@@ -791,7 +943,9 @@ try {
             Check 'Setup installs' ((Invoke-Exe $Setup $silent) -eq 0)
             Assert-RunsAsMe
             Check 'it found theirs, to offer' ((Get-Content "$data\relayarr.env") -match '^SABNZBD_API_KEY=madeup')
-            Set-Up $data
+            Add-Alex | Out-Null
+            Watch-Keys $data { Set-Up $data }
+            Assert-NoneRefused $data
             Assert-AppsRunAsMe
             Assert-TheirsUntouched
             # What SABnzbd needs to keep working once it restarts itself, as its settings page has it do.
@@ -802,9 +956,11 @@ try {
             Check 'it stops' ((Invoke-Exe $starter 'stop') -eq 0)
             Wait-Until 'and its apps with it' 30 { -not (Get-Apps $data) }
             Assert-TheirsUntouched
-            Start-ScheduledTask "Relayarr-$sid"
-            Wait-Until 'it starts again' 120 { Test-Answers }
-            Wait-Apps 180
+            Watch-Keys $data {
+                Start-ScheduledTask "Relayarr-$sid"
+                Wait-Until 'it starts again' 120 { Test-Answers }
+                Wait-Started $data
+            }
             Get-Starter | Stop-Process -Force
             Wait-Until 'and its apps end with the starter, however that ends' 60 { -not (Get-Apps $data) }
             Start-ScheduledTask "Relayarr-$sid"
@@ -868,9 +1024,11 @@ try {
             Assert-TheirsUntouched
 
             $before = @{}; Get-ChildItem "$oldData\apps" -Directory | ForEach-Object { $before[$_.Name] = $true }
-            Check 'Setup moves it' ((Invoke-Exe $Setup $silent) -eq 0)
-            Assert-Moved
             $sidKeys = $keys | ConvertTo-Json
+            Add-Alex | Out-Null
+            Watch-Keys $data { Check 'Setup moves it' ((Invoke-Exe $Setup $silent) -eq 0); Wait-Started $data }
+            Assert-NoneRefused $data
+            Assert-Moved
             Check 'its apps'' keys are the same' ((Get-Keys $data | ConvertTo-Json) -eq $sidKeys)
             Wait-Apps 300
             Assert-AppsRunAsMe
@@ -948,7 +1106,7 @@ try {
 } catch {
     # What a failure is read from: nothing of anyone's, on a PC nobody uses.
     if (Test-Path "$moveKey\Move") { Get-ItemProperty "$moveKey\Move" | Out-String | Write-Host }
-    foreach ($log in "$data\logs\*.log", "$oldData\logs\*.log", "$data\sabnzbd\relayarr-run.log", "$oldProgram\logs\*.log", "$env:TEMP\Setup Log*.txt") {
+    foreach ($log in "$data\logs\*.log", "$oldData\logs\*.log", "$data\sabnzbd\relayarr-run.log", "$oldProgram\logs\*.log", "$env:TEMP\Setup Log*.txt", "$env:TEMP\kept-setup.log", "$env:SystemDrive\alexs\setup.log", $systemLog) {
         Get-Item $log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $_"; Get-Content $_ -Tail 60 }
     }
     Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='Relayarr.exe'" | Format-List ProcessId, CommandLine | Out-String | Write-Host

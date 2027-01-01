@@ -17,8 +17,9 @@ using System.Windows.Forms;
 //   run         runs it until they sign out; what its task starts
 //   start, stop, restart, open     restart and open show it in the browser, for the Start menu
 //   register FILE, unregister      the person's own tasks; 1 where Windows refuses one, its name in FILE
-//   wait FILE   waits until it answers, and writes this PC's address on its network in FILE, then its port
+//   wait FILE   waits until it answers, and writes in FILE its address for other devices, its port, and its page for a browser here
 //   port FILE   0 when its port is free or its own, 1 when another program has it, 2 when it's someone else's here; FILE: the port
+//   kept        1 when an uninstalled service left data here that nobody has taken, and the person hasn't set theirs up
 //   allow, disallow [WINDOW]       Windows Firewall, asking for an administrator in front of WINDOW
 //   lets-in     0 when Windows Firewall lets other devices in
 // An install that ran as a service (Mover.cs):
@@ -46,13 +47,14 @@ static class Program
                 File.WriteAllText(args[1], settings.Port.ToString());
                 return Runner.PortTaken(settings);
             case "wait":
-                File.WriteAllText(args[1], Runner.Address() + Environment.NewLine + settings.Port);
+                File.WriteAllLines(args[1], new[] { Runner.Address(settings), settings.Port.ToString(), settings.Page });
                 return Runner.WaitUntil(() => Runner.Answers(settings), settings.StartWithin) ? 0 : 1;
             case "allow": return Firewall.Ask(settings, Window(args, 1));
             case "disallow": Firewall.AskToRemove(settings, Window(args, 1)); return 0;
             case "lets-in": return Firewall.LetsIn(settings) ? 0 : 1;
             case "move-me":
                 return Native.RunElevated(args[1], "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MOVE=" + int.Parse(args[2]), Window(args, 3));
+            case "kept": return Mover.HasKept(settings) && !settings.Installed().SetUp ? 1 : 0;
             case "begin": return Mover.Begin(settings, args[1], args.Length > 2 ? int.Parse(args[2]) : 0);
             case "give-up": return Mover.GiveUp(settings);
             case "carry-on": return Mover.CarryOn(settings);
