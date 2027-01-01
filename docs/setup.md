@@ -214,7 +214,7 @@ How each part works, and what isn't done yet:
     `RELAYARR_PUBLISH_HTTPS` there: podman-compose can't read a default inside a default.
   - It names each address a Couchdog on the same computer may give for itself, on port 8787, in
     `RELAYARR_COUCHDOG_ADDRESSES`, and gives Docker's container the name `host.docker.internal`. Each run writes the
-    addresses the computer has then, unless they were set by hand.
+    addresses the computer has then, unless `.env` has a line of someone's own for it, which is the one that counts.
   - A Relayarr that's there from a copy of the repository is left alone. A first install stops if a port it needs is
     taken.
   - An update gets its files ready and builds the new image in `.new`, then puts them in place: if it can't be built,

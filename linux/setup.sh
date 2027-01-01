@@ -84,7 +84,7 @@ find_engine() {
             sudo docker info > /dev/null 2>&1 || fail "Couldn't use Docker. Check that it's running, then run this again as someone who can use sudo."
             use_docker "sudo "
             # Building can take longer than sudo remembers a password.
-            (while sleep 50; do sudo -n -v || exit; done) < /dev/null > /dev/null 2>&1 &
+            (while sleep 50 && kill -0 $$; do sudo -n -v || exit; done) < /dev/null > /dev/null 2>&1 &
             awake=$!
             return
             ;;
@@ -177,6 +177,8 @@ for container in $($engine ps -a -q --filter label=com.docker.compose.project=re
     at=$($engine inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$container" 2> /dev/null || true)
     [ -n "$at" ] || continue
     if [ -e "$mark" ] && same "$at" "$folder"; then continue; fi
+    [ -d "$at" ] || fail "There's a Relayarr on this computer whose folder, $at, is gone. Nothing was changed. To remove it, run this, then run this installer again. Its data stays.
+  $engine rm -f $container"
     echo "Relayarr is already installed on this computer, in $at. Nothing was changed."
     echo "It updates itself. To install it again, run ./install.sh in that folder."
     exit 0
@@ -294,6 +296,10 @@ fi
 files="compose.yaml app bin launcher linux src windows install.sh .env.example entrypoint.sh .dockerignore Dockerfile LICENSE"
 new=$folder/.new
 if [ -n "$first" ]; then couldnt="Couldn't install Relayarr."; else couldnt="Couldn't update Relayarr. The one you have is as it was."; fi
+running=$(cat "$new/pid" 2> /dev/null || true)
+if [ -n "$running" ] && tr '\0' ' ' < "/proc/$running/cmdline" 2> /dev/null | grep -q 'setup\.sh'; then
+    fail "Relayarr is already being installed or updated on this computer. Wait until that's done."
+fi
 undo() {
     rm -rf "$new"
     # Nothing of a first install is left.
@@ -306,6 +312,7 @@ mkdir -p "$folder" 2> /dev/null && [ -w "$folder" ] || fail "$couldnt Can't writ
 echo "Installed by install-linux.sh, which updates it." > "$mark"
 rm -rf "$new"
 mkdir "$new"
+echo $$ > "$new/pid"
 for file in $files; do cp -R "$from/$file" "$new/$file" || fail "$couldnt Check that this computer has enough free space, then try again."; done
 if [ -n "$first" ]; then
     # Looks for the apps already running, and writes .env. Starting it is below.
@@ -324,29 +331,35 @@ if [ -n "$first" ]; then
 fi
 # Compose takes these from whoever runs this before .env: only a first install's count, and they're in .env now.
 unset MEDIA_DIR PUID PGID
-# A Couchdog on this computer, by each address it may give for itself: it pairs only at one Relayarr has been told, as
-# what comes from this computer looks the same whoever sent it. Written again each time, for the addresses it has now,
-# unless they've been set by hand (with no line of this above).
 ours="# Written by Relayarr's installer (delete this line to keep the next one as it is):"
-if [ -z "$(setting RELAYARR_COUCHDOG_ADDRESSES)" ] || grep -qxF "$ours" "$env"; then
+# What .env has whatever it was: run again on the one there just before it's replaced.
+complete_env() {
+    # A Couchdog on this computer, by each address it may give for itself: it pairs only at one Relayarr has been told, as
+    # what comes from this computer looks the same whoever sent it. Written again each time, for the addresses it has now,
+    # unless there's a line of theirs (one that isn't under this one's own).
     told=http://host.docker.internal:8787
     for address in $(hostname -I 2> /dev/null || ip -4 -o addr show scope global 2> /dev/null | awk '{sub("/.*", "", $4); print $4}'); do
         case $address in *:*) ;; *) told=$told,http://$address:8787 ;; esac
     done
-    if [ "$(setting RELAYARR_COUCHDOG_ADDRESSES)" != "$told" ]; then
-        { grep -vxF "$ours" "$env" | grep -v '^RELAYARR_COUCHDOG_ADDRESSES='; echo "$ours"; echo "RELAYARR_COUCHDOG_ADDRESSES=$told"; } | write_env
+    awk -v name=RELAYARR_COUCHDOG_ADDRESSES= -v ours="$ours" -v told="$told" '
+        $0 == ours { marked = 1; next }
+        marked && index($0, name) == 1 { marked = 0; next }
+        { marked = 0; print }
+        index($0, name) == 1 && length($0) > length(name) { theirs = 1 }
+        END { if (!theirs) { print ours; print name told } }
+    ' "$env" | write_env
+    # podman-compose gives a setting .env doesn't name as the text in compose.yaml, ${...} and all. So they're named, blank,
+    # before the rest: the last one of a name counts, so theirs does.
+    if [ $kind = podman ]; then
+        blank=$(sed -n 's/^ *[A-Z_]*: \${\([A-Z_]*\):-.*/\1/p' "$new/compose.yaml" | sort -u | while read -r name; do
+            grep -q "^$name=" "$env" || echo "$name="
+        done)
+        if [ -n "$blank" ]; then
+            { echo "# Podman needs these named. Set any of them further down."; echo "$blank"; echo; cat "$env"; } | write_env
+        fi
     fi
-fi
-# podman-compose gives a setting .env doesn't name as the text in compose.yaml, ${...} and all. So they're named, blank,
-# before the rest: the last one of a name counts, so theirs does.
-if [ $kind = podman ]; then
-    blank=$(sed -n 's/^ *[A-Z_]*: \${\([A-Z_]*\):-.*/\1/p' "$new/compose.yaml" | sort -u | while read -r name; do
-        grep -q "^$name=" "$env" || echo "$name="
-    done)
-    if [ -n "$blank" ]; then
-        { echo "# Podman needs these named. Set any of them further down."; echo "$blank"; echo; cat "$env"; } | write_env
-    fi
-fi
+}
+complete_env
 
 # -- Start it ----------------------------------------------------------------------------------------------------------
 if [ -n "$first" ]; then echo "Setting up Relayarr. This takes a few minutes."; else echo "Updating Relayarr. This takes a few minutes."; fi
@@ -371,10 +384,17 @@ if [ -f "$theirs" ] && ! cmp -s "$theirs" "$new/compose.yaml" && ! cmp -s "$thei
     if cmp -s "$came" "$new/linux/compose.yaml"; then
         cp "$theirs" "$new/compose.yaml"
     else
-        cp "$theirs" "$theirs.before"
-        echo "This update replaced compose.yaml, which you had changed. Yours is in compose.yaml.before."
+        kept=$theirs.before another=1
+        while [ -e "$kept" ]; do another=$((another + 1)) kept=$theirs.before$another; done
+        cp "$theirs" "$kept"
+        echo "This update replaced compose.yaml, which you had changed. Yours is in ${kept##*/}."
         echo "Put your changes in compose.override.yaml instead, which updates never touch."
     fi
+fi
+# As it is now: they may have changed it since.
+if [ -z "$first" ]; then
+    cp -p "$folder/.env" "$new/.env"
+    complete_env
 fi
 undo() { :; }
 trap '' HUP INT TERM

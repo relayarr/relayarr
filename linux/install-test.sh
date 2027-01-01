@@ -118,8 +118,8 @@ stopped() {
     install > /dev/null &
     local installing=$! setup=''
     for _ in $(seq 300); do [ -f "$folder/.new/LICENSE" ] && [ -f "$folder/.new/.env" ] && break; sleep 0.1; done
-    setup=$(pgrep -n -u "$(id -u)" -f '^sh ./relayarr/linux/setup.sh') || fail "it ended before it could be stopped"
-    kill "-$1" -- "-$(ps -o pgid= -p "$setup" | tr -d ' ')"
+    setup=$(pgrep -o -u "$(id -u)" -f '^sh ./relayarr/linux/setup.sh') || fail "it ended before it could be stopped"
+    kill "-$1" -- "-$(ps -o pgid= -p "$setup" | tr -d ' ')" || fail "it couldn't be stopped"
     wait "$installing" 2> /dev/null || true
 }
 in_container() { $with exec "$($with ps -q --filter label=com.docker.compose.project=relayarr)" "$@"; }
@@ -128,6 +128,11 @@ step "Stopped part way: nothing is left, or the next run goes on from there"
 stopped TERM
 [ ! -e "$folder" ] || fail "stopped, it left something: $(ls -A "$folder")"
 stopped KILL
+sh -c 'sleep 30; : setup.sh' & other=$!
+cp "$folder/.new/pid" "$work/pid"; echo $other > "$folder/.new/pid"
+has "$(install || true)" "already being installed" || fail "two run at once"
+kill "$other"; wait "$other" 2> /dev/null || true; other=''
+cp "$work/pid" "$folder/.new/pid"
 [ -e "$folder/.new" ] || fail "it was stopped too late for this"
 
 step "Installed"
@@ -170,10 +175,10 @@ pair() {
 }
 # A Couchdog in a container, then one installed on the computer itself.
 for address in host.docker.internal "$(hostname -I | tr ' ' '\n' | grep -m 1 -F .)"; do
-    # Its folders are checked with Sonarr, which it's still getting.
+    # It knows its sources a moment after it's set up, and checks their folders with Sonarr, which it's still getting.
     for _ in $(seq 120); do
         said=$(pair "http://$address:8787")
-        has "$said" '"not_ready"' || break
+        has "$said" '"not_ready"' || has "$said" '"unknown_source"' || break
         sleep 2
     done
     has "$said" '"token"' || fail "a Couchdog on this computer can't pair at $address: $said"
@@ -215,7 +220,10 @@ echo '# theirs again' >> "$folder/compose.yaml"
 stopped TERM
 healthy > /dev/null && [ ! -e "$folder/.new" ] && settings | cmp - "$work/before.env" || fail "stopped, the one there isn't as it was"
 stopped KILL
+# As the README has someone do for a Couchdog on another port.
+echo 'RELAYARR_COUCHDOG_ADDRESSES=http://host.docker.internal:8797' >> "$folder/.env"
 said=$(install) || fail "it didn't go on: $said"
+[ "$(in_container printenv RELAYARR_COUCHDOG_ADDRESSES)" = http://host.docker.internal:8797 ] || fail "the address they gave doesn't count"
 tail -n 1 "$folder/compose.yaml" | grep -qx '# theirs again' || fail "a changed compose.yaml didn't stay"
 
 step "An update whose image can't be built leaves the one there running"
