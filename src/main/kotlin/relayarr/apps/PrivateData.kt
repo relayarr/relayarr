@@ -32,6 +32,7 @@ internal object PrivateData {
     /** What icacls calls Modify: all but changing who may have it, and its owner. */
     private const val CHANGE = "0x1301bf"
     private const val FILE = 1
+    private const val DENIED = 5
     private const val DACL = 4
     private const val PROTECTED = 0x80000000.toInt()
     private const val TOKEN_QUERY = 8
@@ -69,19 +70,33 @@ internal object PrivateData {
      * Makes [folder], and all that's in it, Relayarr's account's to change, and Windows' and administrators' alone beside it:
      * nothing from the folder above, nothing anyone was given before. Its owner gets no more than that (`OW`, OWNER RIGHTS),
      * and the account is refused the right to say who may have it (`D;…WDWO`), which it would otherwise have as an administrator
-     * where Windows' UAC is off. So nothing run as Relayarr can open it again, this included: one that's so already is left.
+     * where Windows' UAC is off. So nothing run as Relayarr can open it again, this included: one that's so already is left, and
+     * so is one that someone who may has changed since, while it still has that refusal.
      */
     fun own(folder: Path) {
         Files.createDirectories(folder)
-        val wanted = listOf("$CHANGE;;;$account", "$CHANGE;;;OW", "FA;;;SY", "FA;;;BA").joinToString("", "D:P(D;OICI;WDWO;;;$account)") { "(A;OICI;$it)" }
+        give(folder, owned)
+    }
+
+    /** What [own] gives a folder. */
+    internal val owned: String by lazy {
+        listOf("$CHANGE;;;$account", "$CHANGE;;;OW", "FA;;;SY", "FA;;;BA").joinToString("", "D:P(D;OICI;WDWO;;;$account)") { "(A;OICI;$it)" }
+    }
+
+    internal fun give(folder: Path, wanted: String) {
         val made = PointerByReference()
         check(Advapi32.ALL.ConvertStringSecurityDescriptorToSecurityDescriptorW(WString(wanted), 1, made, null)) { "Windows doesn't take $wanted" }
         try {
             // Both as Windows writes them: it has names of its own for some accounts.
-            if (rules(access(folder)) == rules(written(made.value))) return
+            val (has, wants) = rules(access(folder)) to rules(written(made.value))
+            if (has == wants) return
             val dacl = PointerByReference()
             check(Advapi32.ALL.GetSecurityDescriptorDacl(made.value, IntByReference(), dacl, IntByReference())) { "No list in $wanted" }
             val said = Advapi32.ALL.SetNamedSecurityInfoW(WString(folder.toString()), FILE, DACL or PROTECTED, null, null, dacl.value, null)
+            if (said == DENIED && wants.second.any { it.startsWith("(D;") && it in has.second }) {
+                log.warn("Who may use {} was changed by someone else, and Relayarr can't put it right. The app starts all the same, as it can't open it to anyone: {}", folder, has.second.joinToString(""))
+                return
+            }
             if (said != 0) throw java.io.IOException("Windows didn't keep $folder to Relayarr's account (error $said)")
         } finally {
             Kernel32.ALL.LocalFree(made.value)
@@ -110,7 +125,7 @@ internal object PrivateData {
     private fun rules(sddl: String): Pair<Boolean, Set<String>> = ('P' in sddl.substringBefore('(')) to Regex("\\([^)]*\\)").findAll(sddl).map { it.value }.toSet()
 
     /** The account Relayarr runs as, a person's or a service's: its SID. */
-    private val account: String by lazy {
+    internal val account: String by lazy {
         val token = PointerByReference()
         check(Advapi32.ALL.OpenProcessToken(Kernel32.ALL.GetCurrentProcess(), TOKEN_QUERY, token)) { "Relayarr's account can't be told" }
         try {

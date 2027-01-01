@@ -145,8 +145,12 @@ static class Test
         Check("and what's made there later has it", sddl(Path.Combine(library, "tv", "new.txt")).Contains(person.Value));
         Check("nothing a link in it leads to", sddl(elsewhere2) == elsewhereBefore && !sddl(Path.Combine(elsewhere2, "tv")).Contains(person.Value));
         said.Clear();
-        Library.Open(library, service, who, said.Add);
-        Check("and again changes nothing", said.Count == 0);
+        Library.Open(library.Replace('\\', '/') + "/", service, who, said.Add);
+        Check("and again changes nothing, written with / too", said.Count == 0);
+        who.Add(new SecurityIdentifier("S-1-5-80-5-4-3-2-1"));
+        Library.Open(library.Replace('\\', '/'), service, who, said.Add);
+        Check("one written with / is opened the same", said.Count == 1 && said[0].Contains("can now be changed by") && sddl(episode).Contains("S-1-5-80-5-4-3-2-1"));
+        said.Clear();
         Library.Open(link, service, who, said.Add);
         Check("a library that's a link is left", said.Count == 1 && sddl(elsewhere2) == elsewhereBefore);
         said.Clear();

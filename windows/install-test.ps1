@@ -6,7 +6,7 @@
 
   Only on a PC nobody uses, signed in, with no Relayarr on it: a CI runner. It installs, moves and removes.
 
-    windows/install-test.ps1 -Setups <folder> -Version 0.1.99 [-OldSetup Relayarr-Setup-0.1.25.exe -Scenario moved]
+    windows/install-test.ps1 -Setups <folder> -Version 0.1.99 [-OldSetup Relayarr-Setup-0.1.27.exe -Scenario moved]
 
   -Setups has Relayarr-Setup-<version>.exe, and build-test-installers.ps1's two.
 
@@ -786,6 +786,7 @@ try {
             Assert-RunsAsMe
             Check 'on the data that was moved' ((Get-Content "$data\kept\deeper\it.json") -eq 'kept')
             Check 'it says why' ((Get-Content "$data\logs\move.log" -Raw) -match 'so this one stays')
+            Check 'and what it was moved from is written down as copied' ((Get-ItemProperty "$moveKey-Moved").Data -eq $oldData)
         }
         'uninstalled' {
             Install-Old
@@ -827,6 +828,18 @@ try {
             Check 'Setup installs a new one' ((Invoke-Exe $Setup $silent) -eq 0)
             Assert-RunsAsMe
             Check 'which starts with nothing of the old one''s' (-not (Test-Path "$data\kept") -and -not (Test-Path "$data\moved-from"))
+
+            Write-Host '--- the folder is one another account made, and closed'
+            Invoke-Exe "$program\unins000.exe" $silent | Out-Null
+            Wait-Until 'it uninstalls' 90 { -not (Test-Path $program) -and -not (Test-Answers) }
+            Remove-Item -Recurse -Force $data, $oldData
+            Add-Alex | Out-Null
+            Check 'someone else can make it' ((Invoke-AsAlex "$env:SystemRoot\System32\cmd.exe" "/c mkdir $oldData && mkdir $oldData\theirs && icacls $oldData /inheritance:r /grant:r alex:(OI)(CI)F") -eq 0)
+            Check 'Setup installs all the same' ((Invoke-Exe $Setup ($silent + "/LOG=$log")) -eq 0)
+            Assert-RunsAsMe
+            Check 'and names it' ((Get-Content $log -Raw) -match ([regex]::Escape("$oldData belongs to another account, so it was not used.")))
+            Wait-Until 'nothing is left of the move' 400 { -not (Test-Task 'Relayarr-Move') -and -not (Test-Path $moveKey) }
+            Check 'with nothing of theirs' (-not (Test-Path "$data\theirs") -and -not (Test-Path "$data\moved-from"))
         }
         'service-broken' {
             Install-Old
@@ -891,8 +904,12 @@ try {
         'not-moved' {
             Install-Old
             Add-Theirs
+            # As after an earlier move, and the service installed again since.
+            New-Item -Force "$moveKey-Moved" | Out-Null
+            Set-ItemProperty "$moveKey-Moved" Data $oldData
             Check "Setup says it didn't" ((Invoke-Exe $Setup $silent) -ne 0)
             Assert-StillTheService
+            Check 'its data is no old copy, as it runs on it' (-not (Test-Path "$moveKey-Moved"))
             Check 'a copy no server started on is not kept' (-not (Test-Path "$data.tried-*"))
         }
         'not-moved-by-itself' {

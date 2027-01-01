@@ -349,6 +349,19 @@ static class Native
         return new System.Security.AccessControl.RawSecurityDescriptor(said, 0);
     }
 
+    // Whose PATH itself is, or null where not even a backup may look (SeBackupPrivilege).
+    public static SecurityIdentifier Owner(string path)
+    {
+        using (SafeFileHandle file = CreateFileW(@"\\?\" + path, 0x20000, 7, IntPtr.Zero, 3, 0x2000000 | 0x200000, IntPtr.Zero))
+        {
+            if (file.IsInvalid) return null;
+            int needed;
+            GetKernelObjectSecurity(file, 1, null, 0, out needed);
+            byte[] said = new byte[needed];
+            return GetKernelObjectSecurity(file, 1, said, needed, out needed) ? new System.Security.AccessControl.RawSecurityDescriptor(said, 0).Owner : null;
+        }
+    }
+
     // For this one alone: nothing inside is changed with it. What it takes from the folder above stays marked as that.
     public static void SetAccess(SafeFileHandle file, System.Security.AccessControl.RawSecurityDescriptor access)
     {

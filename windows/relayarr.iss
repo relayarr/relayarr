@@ -157,6 +157,7 @@ const
   CantUseFolder = 5;
   NothingRuns = 6;
   TaskRefused = 7; { Setup's own, not the starter's }
+  NotOurs = 8;
   WinlogonKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';
   MoveKey = 'SOFTWARE\Relayarr\Move';
   { Gone with a restart: why one wasn't made. }
@@ -180,6 +181,8 @@ var
   { How the move ended (0: moved) and what stood in its way, and whether other devices are let in. }
   MoveResult: Integer;
   MoveWhy: String;
+  { The folder an uninstalled service would have kept its data in, where it's another account's own. }
+  OthersFolder: String;
   RefusedTask: String;
   LetIn: Boolean;
   Address: String;
@@ -983,6 +986,15 @@ begin
       StartFindingApps;
       FinishFindingApps;
       MakeItsOwn;
+      { Anyone here can make that folder. One that someone did is none of theirs, and no reason not to go on. }
+      if MoveResult = NotOurs then
+      begin
+        OthersFolder := MoveWhy;
+        Log(OthersFolder + ' belongs to another account, so it was not used.');
+        MoveResult := 0;
+        KeptData := False;
+        ToMove := False;
+      end;
     end;
     CloseHandle(SetupLock);
     LetIn := Starter('lets-in') = 0;
@@ -1126,6 +1138,8 @@ begin
   else
     Words := 'Next, create your account in the browser, then connect Relayarr to Couchdog.' + #13#10#13#10 +
       'You can do it here, or on another device on your network:' + #13#10 + Address + '/welcome?code=' + SetupCode;
+  if OthersFolder <> '' then
+    Words := Words + #13#10#13#10 + 'The folder ' + OthersFolder + ' belongs to another Windows account, so Setup didn''t use it.';
   if Started and not LetIn and (MoveResult = 0) then
     Words := Words + #13#10#13#10 + 'Your other devices can''t connect yet. To let them, run Setup again. When Windows asks for permission, choose Yes.';
   WizardForm.FinishedLabel.Caption := Words;

@@ -208,7 +208,7 @@ library.
 
 ### If Relayarr is a Windows service on your PC
 
-It was, up to version 0.1.25. Download the newest Setup and run it on that PC, signed in as whoever will use it. Setup moves
+It was, up to version 0.1.27. Download the newest Setup and run it on that PC, signed in as whoever will use it. Setup moves
 Relayarr to run as you, with its settings, apps, download history, library folder and pairing with Couchdog. The service
 runs on until the new one answers, and if that can't be done, it stays as it was and Setup says why.
 

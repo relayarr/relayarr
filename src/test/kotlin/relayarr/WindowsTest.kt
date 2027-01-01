@@ -238,6 +238,23 @@ class WindowsTest {
     }
 
     @Test
+    fun `an app whose data someone else was let into since still starts, as long as it can't open it itself`() {
+        if (!Manifest.windows) return
+        val folder = Files.createTempDirectory("relayarr-own").resolve("sonarr")
+        Files.createDirectory(folder)
+        PrivateData.give(folder, PrivateData.owned + "(A;OICI;FR;;;BU)")
+        val before = PrivateData.access(folder)
+        assertTrue(";;;BU)" in before, before)
+        PrivateData.own(folder)
+        assertEquals(before, PrivateData.access(folder))
+        // One that Relayarr can't close, with nothing that says the app can't open it, is refused still.
+        val other = Files.createDirectory(folder.resolveSibling("radarr"))
+        PrivateData.give(other, "D:P(A;OICI;0x1301bf;;;${PrivateData.account})(A;OICI;0x1301bf;;;OW)(A;OICI;FR;;;BU)")
+        assertFailsWith<IOException> { PrivateData.own(other) }
+        folder.parent.toFile().deleteRecursively()
+    }
+
+    @Test
     fun `the reset window says plainly why a password wasn't changed`() {
         val denied = ResetWindow.failureWords(java.nio.file.AccessDeniedException("C:\\Relayarr\\settings.json"))
         assertTrue("Windows didn't let" in denied && "Relayarr › Reset password" in denied, denied)

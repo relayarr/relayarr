@@ -222,7 +222,7 @@ How each part works, and what isn't done yet:
   launcher is gone; one launcher per data folder. Setup is the runtime (its number in `relayarr.xml`,
   its Java and modules in `runtime.txt`), run again only for a release that needs a newer one: Relayarr is stopped, replaced
   and started.
-- <a id="moving-from-the-service"></a>**Moving from the service** (`windows/starter/Mover.cs`). Until 0.1.25 Setup installed a
+- <a id="moving-from-the-service"></a>**Moving from the service** (`windows/starter/Mover.cs`). Up to 0.1.27 Setup installed a
   Windows service, `Relayarr`, in `C:\Program Files\Relayarr` with its data in `C:\ProgramData\Relayarr`. The newest Setup, run
   on that PC, puts the new program and its tasks in place, then asks for an administrator's permission for its own file, held
   so nothing can change it. That makes the move a task of Windows' own account, `Relayarr-Move`, which writes each step down in
@@ -242,7 +242,8 @@ How each part works, and what isn't done yet:
 
   Uninstalling the service by hand keeps its data in `C:\ProgramData\Relayarr`. A new Setup that finds it there, with no service
   and no Relayarr of the person's that's set up, brings it over the same way. If it can't, because Windows' question was
-  answered No or for any reason above, Relayarr is installed new and Setup's last page says where that data is. A move that was
+  answered No or for any reason above, Relayarr is installed new and Setup's last page says where that data is. Anyone on a PC can
+  make a folder there, so one that another account owns is never taken: Setup installs as usual and names it. A move that was
   made writes down which folder it copied (`HKLM\SOFTWARE\Relayarr-Moved`, and `moved-from` in the new data), so that one isn't
   brought over again, and only that one is called an old copy on Relayarr's page.
 

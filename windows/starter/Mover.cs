@@ -28,7 +28,7 @@ using Microsoft.Win32;
 sealed class Mover
 {
     // What begin gives, for Setup's last page. WHY in the journal has what it's about.
-    public const int Done = 0, Failed = 1, NobodyThere = 2, LinkedFolder = 3, NoSpace = 4, CantUseFolder = 5, NothingRuns = 6;
+    public const int Done = 0, Failed = 1, NobodyThere = 2, LinkedFolder = 3, NoSpace = 4, CantUseFolder = 5, NothingRuns = 6, NotOurs = 8; // 7 is Setup's own
 
     sealed class Refused : Exception
     {
@@ -337,11 +337,12 @@ sealed class Mover
     void Check(Native.Person person, Settings its)
     {
         if (!Directory.Exists(old.OldData)) return;
-        string owner = Directory.GetAccessControl(old.OldData).GetOwner(typeof(SecurityIdentifier)).Value;
+        SecurityIdentifier whose = Native.Owner(old.OldData);
+        string owner = whose == null ? "one that can't be read" : whose.Value;
         string service = Native.ServiceSid(old.OldService).Value;
         // As the old Setup held it: one someone else made could have been put there to be taken for its own.
         if (owner != "S-1-5-18" && owner != "S-1-5-32-544" && owner != service)
-            throw new Refused(Failed, old.OldData, old.OldData + " belongs to another account (" + owner + "), so it isn't taken.");
+            throw new Refused(HasOld(old) ? Failed : NotOurs, old.OldData, old.OldData + " belongs to another account (" + owner + "), so it isn't taken.");
 
         long size = Size(old.OldData, "");
         string drive = Path.GetPathRoot(its.Data);
@@ -397,7 +398,7 @@ sealed class Mover
             {
                 int colon = entry.Trim().IndexOf(':');
                 string folder = colon > 1 ? entry.Trim().Substring(colon + 1).Trim() : entry.Trim(); // one letter is a drive
-                if (folder != "") yield return folder;
+                if (folder != "") yield return Library.Full(folder);
             }
         }
     }
@@ -667,6 +668,7 @@ sealed class Mover
 
     void StartService()
     {
+        Journal.ClearCopied(old);
         using (ServiceController service = new ServiceController(old.OldService))
             for (int i = 0; ; i++)
                 try
@@ -708,12 +710,14 @@ sealed class Mover
         }
         // The service, there and not answering: looked at again in five minutes, and nothing goes until it does.
         if (!OtherWorks(sid) && !OldAnswersSoon(old) && HasOld(old)) return;
-        bool stays = false, copied = left["Copied"] != null && left["InPlace"] != null;
+        bool stays = false;
         try
         {
             if (left["Copied"] != null)
             {
                 if (left["InPlace"] == null || OtherWorks(sid)) PutBack(person, its, left["Before"]);
+                // It stays, on the copy: the data it's of isn't one nobody has taken, however long this one takes to answer.
+                else if (Directory.Exists(old.OldData)) Journal.SetCopied(old);
                 left["Copied"] = null;
                 Cut("put-back");
             }
@@ -739,8 +743,6 @@ sealed class Mover
             if (tries < 3) { SayOnce(e.ToString()); return; }
             Say("What's in " + its.Base + " can't be taken away, so it's left: " + e.Message);
         }
-        // It stays, on the copy: the data it's of isn't one nobody has taken.
-        if (stays && copied && Directory.Exists(old.OldData)) Journal.SetCopied(old);
         // All that was said too, as what it was said in goes with the old program.
         string said = (stays && File.Exists(Log) ? File.ReadAllText(Log) : "") + DateTime.Now.ToString("s") + " The service is gone, so this one stays." + Environment.NewLine;
         left.Delete();
@@ -801,6 +803,8 @@ sealed class Mover
                 using (RegistryKey key = Service(old, true)) key.SetValue("Start", int.Parse(journal["Start"] ?? "2"), RegistryValueKind.DWord);
                 Try(StartService);
             }
+            // It had answered on the copy, which its uninstaller kept.
+            else if (!HasOld(old) && Directory.Exists(old.OldData)) Journal.SetCopied(old);
             journal.End();
             return;
         }

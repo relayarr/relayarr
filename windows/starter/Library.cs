@@ -32,8 +32,19 @@ static class Library
         }
     }
 
+    // As Windows writes it: D:/Media is read as D:\Media by everything but \\?\.
+    public static string Full(string folder)
+    {
+        try { folder = System.IO.Path.IsPathRooted(folder) ? System.IO.Path.GetFullPath(folder) : folder; }
+        catch (ArgumentException) { }
+        catch (NotSupportedException) { }
+        catch (System.IO.PathTooLongException) { }
+        return folder.Length > 3 ? folder.TrimEnd('\\') : folder;
+    }
+
     public static void Open(string folder, SecurityIdentifier service, List<SecurityIdentifier> who, Action<string> say)
     {
+        folder = Full(folder);
         using (SafeFileHandle at = Native.OpenItself(folder))
         {
             bool isFolder;

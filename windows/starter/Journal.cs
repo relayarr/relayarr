@@ -113,6 +113,9 @@ sealed class Journal
         }
     }
 
+    // Once a service runs on that data again, it's no copy any more.
+    public static void ClearCopied(Settings settings) { Registry.LocalMachine.DeleteSubKeyTree(MovedKey(settings), false); Flush(); }
+
     static void Flush() { using (RegistryKey software = Registry.LocalMachine.OpenSubKey("SOFTWARE")) software.Flush(); }
 
     // Whether the program must not run for this person yet: it's still a service here, whose people and port it would be

@@ -223,9 +223,9 @@ jobs:
         shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest -UseBasicParsing https://github.com/relayarr/relayarr/releases/download/v0.1.25/Relayarr-Setup-0.1.25.exe -OutFile setups\old.exe
+          Invoke-WebRequest -UseBasicParsing https://github.com/relayarr/relayarr/releases/download/v0.1.27/Relayarr-Setup-0.1.27.exe -OutFile setups\old.exe
           $hash = (Get-FileHash setups\old.exe -Algorithm SHA256).Hash
-          if ($hash -ne '94D1AFC054D801E58BA8FA2DCE66C7FF770F0101E588032B9800BED30BB8CA30') { throw "Its sha256 is $hash" }
+          if ($hash -ne 'F7A7391CC5F8207539BAFDB459A6A1EE30FA3315C1C8E9B9B7948CA4645482AA') { throw "Its sha256 is $hash" }
       - name: Install it, and check it
         shell: powershell
         env:
