@@ -300,8 +300,11 @@ function Assert-AppsRunAsMe {
     Check 'SABnzbd has no icon by the clock, and sends no notifications' (($ini -match '^tray_icon = 0') -and ($ini -match '^acenter_enable = 0'))
     # Each file is checked by itself: Windows lets anyone past a folder that's closed to them.
     Wait-Until "nobody else here can read the apps' data" 30 {
-        $script:open = @('sonarr', 'radarr', 'prowlarr', 'sabnzbd' | ForEach-Object { Get-Item "$data\$_"; Get-ChildItem -Recurse -Force "$data\$_" -ErrorAction SilentlyContinue } | Where-Object {
-            (Get-Acl -LiteralPath $_.FullName -ErrorAction SilentlyContinue).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' } }).FullName
+        $script:open = foreach ($one in 'sonarr', 'radarr', 'prowlarr', 'sabnzbd' | ForEach-Object { Get-Item "$data\$_"; Get-ChildItem -Recurse -Force "$data\$_" -ErrorAction SilentlyContinue }) {
+            # One may have gone meanwhile: a database's journal.
+            try { $may = (Get-Acl -LiteralPath $one.FullName -ErrorAction Stop).Access } catch { continue }
+            if ($may | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' }) { $one.FullName }
+        }
         -not $script:open
     }
     Check 'nobody else here can reach its data' (-not ((Get-Acl $data).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' }))
@@ -725,7 +728,7 @@ try {
             Install-Old
             Set-Up $oldData
             Write-Host 'Paired with Couchdog, and with something of each app''s own to keep'
-            $code = @(Select-String 'Pairing code: ([0-9-]+)' "$oldData\logs\relayarr.out.log")[-1].Matches[0].Groups[1].Value
+            $code = @(Select-String 'Pairing code: ([0-9-]+)' "$oldData\logs\relayarr.out.log")[-1].Matches[0].Groups[1].Value -replace '-', ''
             $pair = @{ code = $code; couchdog = @{ instance = 'install-test'; address = 'http://127.0.0.1:8787' }; eventsToken = 'x' * 64
                 sources = @(@{ key = 'shows'; sourceId = 'install-test-shows' }); space = @{ kind = 'library'; roots = @(Get-Library $oldData) } }
             $token = (Invoke-RestMethod "$page/couchdog/pair" -Method Post -ContentType 'application/json' -Body ($pair | ConvertTo-Json -Depth 5)).token
@@ -736,11 +739,13 @@ try {
             $site = "$env:TEMP\next"; New-Item -ItemType Directory -Force $site | Out-Null
             $code = [int]($Version -split '\.')[-1]
             Copy-Item (Join-Path $Setups "relayarr-$Version.tar.gz") "$site\next.tar.gz"
-            $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider 3072
-            $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
-            & $openssl genrsa -out "$site\key.pem" 3072 2>$null
-            & $openssl rsa -in "$site\key.pem" -pubout -out "$oldProgram\update-key.pem" 2>$null
-            & $openssl dgst -sha256 -sign "$site\key.pem" -out "$site\next.sig" "$site\next.tar.gz"
+            # By cmd, as openssl says what it does where an error would go.
+            $openssl = "`"$env:ProgramFiles\Git\usr\bin\openssl.exe`""
+            foreach ($one in "genrsa -out `"$site\key.pem`" 3072", "rsa -in `"$site\key.pem`" -pubout -out `"$oldProgram\update-key.pem`"", "dgst -sha256 -sign `"$site\key.pem`" -out `"$site\next.sig`" `"$site\next.tar.gz`"") {
+                Set-Content "$site\one.cmd" "@$openssl $one 2>&1"
+                & cmd.exe /c "$site\one.cmd" | Out-Null
+                if ($LASTEXITCODE) { throw "FAILED: openssl $one" }
+            }
             @{ versionCode = $code; versionName = $Version; linux = @{ path = '/next.tar.gz'; size = (Get-Item "$site\next.tar.gz").Length
                 sha256 = (Get-FileHash "$site\next.tar.gz").Hash.ToLower(); signature = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$site\next.sig"))
                 minRuntime = 99; minWindowsRuntime = 1; minMacRuntime = 99 } } | ConvertTo-Json | Set-Content -Encoding ascii "$site\relayarr.json"
@@ -766,7 +771,7 @@ try {
             Check 'still as the service' ((Get-Service Relayarr).Status -eq 'Running')
             Wait-Apps 300
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
-            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content -match 'still a Windows service')
+            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/settings" -WebSession $session).Content -match 'still a Windows service')
             Assert-TheirsUntouched
 
             $before = @{}; Get-ChildItem "$oldData\apps" -Directory | ForEach-Object { $before[$_.Name] = $true }
@@ -779,12 +784,13 @@ try {
             foreach ($app in 'sonarr', 'radarr', 'prowlarr') { Check "$app has what it had" ((Invoke-App $app 'tag').label -contains 'kept') }
             Check 'their history came along' ((Test-Path "$data\sabnzbd\admin\history1.db") -and (Test-Path "$data\sonarr\sonarr.db"))
             Check 'no app was fetched again' (-not (Get-ChildItem "$data\apps" -Directory | Where-Object { -not $before[$_.Name] }))
+            Get-ChildItem -Recurse "$data\launcher" -Depth 2 | ForEach-Object { Write-Host "  $($_.FullName)" }
             Check 'the version it updated itself to came along' (Get-ChildItem -Recurse "$data\launcher" -Filter '*.tar.gz' -ErrorAction SilentlyContinue)
             $library = Get-Library $data
             Check "its library is the same, $library" ((Invoke-App 'sonarr' 'rootfolder').path -like "$library*")
             Check 'Couchdog is paired with it still' ((Invoke-WebRequest -UseBasicParsing "$page/couchdog/v1/update" -Headers $bearer).StatusCode -eq 200)
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
-            $shown = (Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content
+            $shown = (Invoke-WebRequest -UseBasicParsing "$page/settings" -WebSession $session).Content
             Check 'its page says where the old copy is' ($shown -match 'An old copy of Relayarr' -and $shown -notmatch 'still a Windows service')
             Assert-TheirsUntouched
             $server | Remove-Job -Force -ErrorAction SilentlyContinue
