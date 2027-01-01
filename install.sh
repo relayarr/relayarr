@@ -129,7 +129,7 @@ note RELAYARR_RUN ""
 # below in the link to open, kept in .env until then (Relayarr ignores it once the account exists).
 setup_code=$(sed -n 's/^RELAYARR_SETUP_CODE=\(.*\)/\1/p' .env 2>/dev/null | tail -n 1)
 if [ -z "$setup_code" ]; then
-  setup_code=$(LC_ALL=C tr -dc 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' < /dev/urandom | head -c 12 | sed 's/\(....\)\(....\)\(....\)/\1-\2-\3/')
+  setup_code=$(LC_ALL=C tr -dc 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' < /dev/urandom 2>/dev/null | head -c 12 | sed 's/\(....\)\(....\)\(....\)/\1-\2-\3/')
   note RELAYARR_SETUP_CODE "$setup_code"
 fi
 

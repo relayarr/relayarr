@@ -253,6 +253,8 @@ if [ -n "$first" ]; then
     set_env RELAYARR_ENGINE $kind
     if [ $kind = docker ]; then set_env RELAYARR_THIS_MACHINE host.docker.internal:host-gateway; else set_env RELAYARR_RESTART always; fi
 fi
+# Compose takes these from whoever runs this before .env: only a first install's count, and they're in .env now.
+unset MEDIA_DIR PUID PGID
 # A Couchdog on this computer, by each address it may give for itself: it pairs only at one Relayarr has been told, as
 # what comes from this computer looks the same whoever sent it. Added to what's there, for an address that's new since.
 told=$(setting RELAYARR_COUCHDOG_ADDRESSES)
