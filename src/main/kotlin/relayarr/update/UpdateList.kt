@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
  * release and its signed app bundle for the launcher ([linux], which Windows' and a Mac's launchers take too): its [Bundle.path] on
  * github.com, size, sha256, signature and the oldest runtime it runs on, the image's, Windows' and a Mac's. The shape of
  * Couchdog's own list (`PublishedReleasesDto`). Its `mac`, the package a Mac's installer fetches, is only that script's
- * (`mac/install-mac.sh`).
+ * (`mac/install-mac.sh`), as its `linuxInstall` is only the Linux one's (`linux/install-linux.sh`).
  */
 @Serializable
 data class UpdateList(

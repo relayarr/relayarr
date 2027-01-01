@@ -88,7 +88,15 @@ class Admin(
     /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
     upstream: HttpClient = AppProxy.client(),
 ) {
-    enum class Platform { CONTAINER, WINDOWS, MAC }
+    enum class Platform {
+        /** From a copy of the repository, with its compose file. */
+        CONTAINER,
+
+        /** In a container too, installed by the Linux command ([relayarr.update.LINUX_INSTALL]). */
+        LINUX_COMMAND,
+        WINDOWS,
+        MAC,
+    }
 
     private val checks = Checks(http)
     private val httpClient = http
@@ -587,6 +595,7 @@ class Admin(
     /** Where Relayarr's log is, on this platform. */
     private fun logHelp(): String = when (platform) {
         Platform.CONTAINER -> """Run <code>docker compose logs relayarr</code> on the computer Relayarr runs on."""
+        Platform.LINUX_COMMAND -> """On the computer Relayarr runs on, open a terminal and run this. It shows the address to open, with the code in it: <code>${relayarr.update.linuxCommand("link")}</code>"""
         Platform.WINDOWS -> """Open the Start menu and choose Relayarr › Show log."""
         Platform.MAC -> """On the Mac Relayarr runs on, open Terminal, paste this and press Return: <code>open ~/Library/Application\ Support/Relayarr/logs/service.log</code>"""
     }
@@ -639,6 +648,8 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
 <div class="copy"><code id="reset">${relayarr.update.macCommand("reset-password")}</code><button type="button" data-copy="reset">Copy</button></div>"""
         Platform.CONTAINER -> """<p>A password can only be reset on the computer Relayarr runs on. Run this there, then sign in with the new password:</p>
 <div class="copy"><code id="reset">docker compose exec relayarr relayarr reset-password</code><button type="button" data-copy="reset">Copy</button></div>"""
+        Platform.LINUX_COMMAND -> """<p>A password can only be reset on the computer Relayarr runs on. Open a terminal there, paste this and press Enter, then sign in with the new password:</p>
+<div class="copy"><code id="reset">${relayarr.update.linuxCommand("reset-password")}</code><button type="button" data-copy="reset">Copy</button></div>"""
     }
 
     /** Changing Relayarr's password; [problems] by field (current, password, confirm). */
