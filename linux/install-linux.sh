@@ -7,6 +7,7 @@
 # (linux/setup.sh), as whoever runs this. Everything is in ~/relayarr, and in the container's own volume. Safe to run again.
 # Each release publishes this script.
 #
+# To see its page's address, and the setup code:  … | sh -s -- link
 # To set a new password for Relayarr's page:   … | sh -s -- reset-password
 # To uninstall Relayarr, keeping its data:     … | sh -s -- uninstall
 set -eu

@@ -100,13 +100,35 @@ mkdir -p "$folder"; touch "$folder/theirs"
 refused "already something else in"
 [ "$(ls -A "$folder")" = theirs ] || fail "it changed a folder of someone's"
 rm -r "$folder"
+# A copy of the repository there, with someone's work in it.
+mkdir -p "$folder/.git" "$folder/linux" "$folder/src"
+touch "$folder/linux/setup.sh" "$folder/src/theirs" "$folder/compose.yaml"
+find "$folder" | sort > "$work/copy"
+refused "a copy of Relayarr's repository in"
+find "$folder" | sort | cmp - "$work/copy" || fail "it changed a copy of the repository"
+rm -r "$folder"
 python3 -m http.server 8791 --bind 127.0.0.1 --directory "$work/home" > /dev/null 2>&1 &
 other=$!
 curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8791/ 2> /dev/null
 refused "is using port 8791"
 kill "$other"; wait "$other" 2> /dev/null || true; other=''
 
+# Starts an install and stops it ($1: TERM, as Ctrl+C does; KILL, as a power cut does) once its new files are there.
+stopped() {
+    install > /dev/null &
+    local installing=$! setup=''
+    for _ in $(seq 300); do [ -f "$folder/.new/LICENSE" ] && [ -f "$folder/.new/.env" ] && break; sleep 0.1; done
+    setup=$(pgrep -n -u "$(id -u)" -f '^sh ./relayarr/linux/setup.sh') || fail "it ended before it could be stopped"
+    kill "-$1" -- "-$(ps -o pgid= -p "$setup" | tr -d ' ')"
+    wait "$installing" 2> /dev/null || true
+}
 in_container() { $with exec "$($with ps -q --filter label=com.docker.compose.project=relayarr)" "$@"; }
+
+step "Stopped part way: nothing is left, or the next run goes on from there"
+stopped TERM
+[ ! -e "$folder" ] || fail "stopped, it left something: $(ls -A "$folder")"
+stopped KILL
+[ -e "$folder/.new" ] || fail "it was stopped too late for this"
 
 step "Installed"
 said=$(install) || fail "it didn't install: $said"
@@ -119,7 +141,9 @@ grep -qx "MEDIA_DIR=$library" "$folder/.env" || fail "the library isn't where it
 curl -fsS "$page/welcome?code=$code" | grep 'name="password"' > /dev/null || fail "the address it gave doesn't open its setup"
 ! in_container printenv | grep '^[A-Z_]*=[$]{' || fail "a setting reaches it as compose.yaml's text"
 grep -qxF "RELAYARR_PATHS=/data=$library" "$folder/.env" || fail "it doesn't tell Couchdog where the library is"
-[ ! -e "$folder/.before" ] && [ ! -e "$folder/build.log.new" ] || fail "it left something behind"
+[ ! -e "$folder/.new" ] || fail "it left something behind"
+
+has "$(install link)" "http://localhost:8789/welcome?code=$code" || fail "it doesn't give the address again"
 
 step "Set up, and a Couchdog on this computer pairs with it, at the addresses Couchdog gives"
 curl -fsS $page/setup.json -H 'Content-Type: application/json' -d "{\"code\":\"$code\",\"account\":{\"username\":\"test\",\"password\":\"a long password\"},\"run\":[]}" > /dev/null || fail "it can't be set up"
@@ -159,13 +183,21 @@ kill "$other"; wait "$other" 2> /dev/null || true; other=''
 
 step "Run again with a newer one: updated, with its settings and account"
 echo 'RELAYARR_NAME=Ours' >> "$folder/.env"
-sed 's/^RELAYARR_COUCHDOG_ADDRESSES=.*//' "$folder/.env" > "$work/before.env"
-echo 'services: {relayarr: {labels: {theirs: "yes"}}}' > "$folder/compose.override.yaml"
+# But for the addresses this computer has, which change as networks are made.
+settings() { sed "/^RELAYARR_COUCHDOG_ADDRESSES=/d; /^# Written by Relayarr's installer/d" "$folder/.env"; }
+settings > "$work/before.env"
 echo '# theirs' >> "$folder/compose.yaml"
 for file in compose.yaml linux/compose.yaml; do echo '# newer' >> "$work/made/relayarr/$file"; done
 newer="0.1.$((${version##*.} + 1))"
 sed -i "s/^ENV RELAYARR_INSTALLED_BY=.*/& RELAYARR_TEST=newer/" "$work/made/relayarr/Dockerfile"
 publish "$newer"
+echo 'services: {relayarr: {volumes: ["/proc/not-there/at-all:/theirs"]}}' > "$folder/compose.override.yaml"
+if said=$(install); then fail "it says it runs when it can't start: $said"; fi
+has "$said" "Couldn't start Relayarr." || fail "it doesn't say it couldn't start: $said"
+tail -n 1 "$folder/compose.yaml.before" | grep -qx '# theirs' || fail "a changed compose.yaml is lost when it can't start"
+echo 'services: {relayarr: {labels: {theirs: "yes"}}}' > "$folder/compose.override.yaml"
+# As a power cut while its files were put in place leaves it.
+rm -rf "$folder/linux" "$folder/app"
 said=$(media=/somewhere/else install) || fail "it didn't update: $said"
 echo "$said"
 has "$said" "$page" || has "$said" "http://localhost:8789" || fail "it doesn't give its address"
@@ -173,17 +205,25 @@ has "$said" "$page" || has "$said" "http://localhost:8789" || fail "it doesn't g
 [ "$(in_container printenv RELAYARR_TEST)" = newer ] || fail "the new one doesn't run"
 in_container test -e /data/written || fail "it has another library"
 [ "$(in_container printenv RELAYARR_NAME)" = Ours ] || fail "its settings don't count"
-sed 's/^RELAYARR_COUCHDOG_ADDRESSES=.*//' "$folder/.env" | cmp - "$work/before.env" || fail "its settings changed"
+settings | cmp - "$work/before.env" || fail "its settings changed"
 tail -n 1 "$folder/compose.yaml" | grep -qx '# newer' && tail -n 1 "$folder/compose.yaml.before" | grep -qx '# theirs' || fail "a changed compose.yaml isn't kept"
 [ "$($with ps -q --filter label=theirs=yes | wc -l)" = 1 ] || fail "compose.override.yaml doesn't count"
 [ "$(curl -s -o /dev/null -w '%{redirect_url}' $page/)" = $page/sign-in ] || fail "its account is gone"
+
+step "An update stopped part way, then run again: a changed compose.yaml stays, as the release's hasn't changed"
+echo '# theirs again' >> "$folder/compose.yaml"
+stopped TERM
+healthy > /dev/null && [ ! -e "$folder/.new" ] && settings | cmp - "$work/before.env" || fail "stopped, the one there isn't as it was"
+stopped KILL
+said=$(install) || fail "it didn't go on: $said"
+tail -n 1 "$folder/compose.yaml" | grep -qx '# theirs again' || fail "a changed compose.yaml didn't stay"
 
 step "An update whose image can't be built leaves the one there running"
 echo 'RUN exit 1' >> "$work/made/relayarr/Dockerfile"
 publish "$newer"
 if said=$(install); then fail "installed one that can't be built"; fi
-has "$said" "Couldn't install Relayarr." || fail "it doesn't say it couldn't: $said"
-healthy > /dev/null && ! grep -q 'RUN exit 1' "$folder/Dockerfile" && [ ! -e "$folder/.before" ] || fail "the one there isn't as it was"
+has "$said" "Couldn't update Relayarr. The one you have is as it was." || fail "it doesn't say it couldn't: $said"
+healthy > /dev/null && ! grep -q 'RUN exit 1' "$folder/Dockerfile" && [ ! -e "$folder/.new" ] || fail "the one there isn't as it was"
 
 step "Uninstalled, keeping its data"
 said=$(install uninstall) || fail "it didn't uninstall: $said"

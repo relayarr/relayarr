@@ -8,11 +8,11 @@
 # key from its own config where it can, and records what it found in .env, so Relayarr's page offers "Use mine" for
 # each. Then it starts Relayarr and prints the address to open: everything else happens in the browser.
 #
-# (Without a copy of this repository: linux/install-linux.sh, whose setup.sh runs this for its settings alone, naming the
-# engine in RELAYARR_ENGINE and RELAYARR_COMPOSE, with RELAYARR_ONLY_SETTINGS, MEDIA_DIR, PUID and PGID.)
-#
 # Options: --dry-run (say what it found and would write, change nothing); --only <prefix> (look only at containers
 # whose names start with it).
+
+# linux/setup.sh runs this for its settings alone, naming the engine in RELAYARR_ENGINE and RELAYARR_COMPOSE, with
+# RELAYARR_ONLY_SETTINGS, MEDIA_DIR, PUID and PGID.
 set -eu
 
 dry_run=0
@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --only) shift; only="${1:-}" ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -90,8 +90,8 @@ find_container() {
 
 find_native() {
   app=$1; port=$(app_port "$app")
-  # Only one that answers as itself: another program may have its usual port.
-  curl -sSL --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -i "$app" >/dev/null || return 1
+  # Only one that answers as itself (in a header, where it asks for Basic sign-in): another program may have its usual port.
+  curl -sSLi --noproxy '*' --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -i "$app" >/dev/null || return 1
   found_url="http://$host_ip:$port"; found_key=""; found_how="installed on this machine"
   title=$(echo "$app" | sed 's/^./\U&/')
   for dir in "/var/lib/$app" "$HOME/.config/$title" "/var/lib/$title" "$HOME/.$app" "/opt/$app"; do

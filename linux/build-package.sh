@@ -42,7 +42,6 @@ cp launcher/relaunch.sh launcher/update-key.pem "$stage/launcher/"
 cp src/main/resources/apps.json "$stage/src/main/resources/"
 cp windows/licenses/relaunch.txt "$stage/windows/licenses/"
 cp linux/setup.sh "$stage/linux/"
-echo .before >> "$stage/.dockerignore"
 
 # The image without the stage that builds the jar: what runs it, and the release's own jar. RELAYARR_INSTALLED_BY has its
 # page say how to do things as this install has them.

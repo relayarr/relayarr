@@ -595,7 +595,7 @@ class Admin(
     /** Where Relayarr's log is, on this platform. */
     private fun logHelp(): String = when (platform) {
         Platform.CONTAINER -> """Run <code>docker compose logs relayarr</code> on the computer Relayarr runs on."""
-        Platform.LINUX_COMMAND -> """On the computer Relayarr runs on, run the command that installed it again. It shows the address to open, with the code in it: <code>${relayarr.update.LINUX_INSTALL}</code>"""
+        Platform.LINUX_COMMAND -> """On the computer Relayarr runs on, open a terminal and run this. It shows the address to open, with the code in it: <code>${relayarr.update.linuxCommand("link")}</code>"""
         Platform.WINDOWS -> """Open the Start menu and choose Relayarr › Show log."""
         Platform.MAC -> """On the Mac Relayarr runs on, open Terminal, paste this and press Return: <code>open ~/Library/Application\ Support/Relayarr/logs/service.log</code>"""
     }

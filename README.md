@@ -37,8 +37,8 @@ curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install
 It asks which folder your movies and shows go in, and for your password only if Docker needs it. Relayarr's settings are
 then in `~/relayarr/.env`; for changes to its compose file, add a `compose.override.yaml` there. A Couchdog on the same
 computer, on its usual port, can pair with it as it is. Running the command again updates Relayarr and keeps its
-settings. With `| sh -s -- reset-password` at the end it sets a new password, and with `| sh -s -- uninstall` it removes
-Relayarr and keeps your data.
+settings. With `| sh -s -- link` at the end it shows the page's address again, with `| sh -s -- reset-password` it sets a
+new password, and with `| sh -s -- uninstall` it removes Relayarr and keeps your data.
 
 Or, in a copy of this repository: `./install.sh`. Everything below works for both; `docker compose` commands are run in
 the folder Relayarr is in.
@@ -425,7 +425,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_APPS_PORT`, `RELAYARR_APPS_HTTPS_PORT` | Where the apps' own pages open from its page, each on a port of its own: Sonarr, Radarr, Prowlarr and SABnzbd in turn from the port given (8791, and over HTTPS 8795 while HTTPS is on); `off` for none. See [Opening the apps](#opening-the-apps). |
 | `RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS` | The ports the compose file publishes for them (`8791-8794:8791-8794` and `8795-8798:8795-8798`), and that Open links to: set to match when moving the ports. |
 | `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too, once its address is in `RELAYARR_COUCHDOG_ADDRESSES`: see [A Couchdog on the same machine](#a-couchdog-on-the-same-machine)) and `8790:8790` (HTTPS, for Couchdog on another machine). |
-| `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it (in a container, with its address in `RELAYARR_COUCHDOG_ADDRESSES`). mDNS advertises each port with its `tls=`. |
+| `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise; installed with `install-linux.sh`, set both), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it (in a container, with its address in `RELAYARR_COUCHDOG_ADDRESSES`). mDNS advertises each port with its `tls=`. |
 | `RELAYARR_PATHS` | An override, for setups done by hand: where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's; both start with `/`). `install.sh` writes it itself, as `/data=<your library folder>` under a comment saying so, when it found none of your own apps and Couchdog isn't in a container (it replaces its own line later, never one you wrote). Pairing checks every folder Relayarr keeps titles in is one Couchdog plays from, and says to add it under Plays from in Couchdog's This Couchdog if it isn't. A value that isn't written like that is ignored, not a reason for Relayarr not to start: its home page says which value it ignored and why. |
 | `RELAYARR_ADOPTS` | `shows=sonarr,films=radarr`: Couchdog ids its sources may take over when pairing, for a Couchdog that already used these same apps by those ids. |
 | `RELAYARR_COUCHDOG_ADDRESSES` | Other Couchdog addresses a pairing may name, separated by commas: `http://192.0.2.10:8797,https://couchdog.example.com:8798`. None by default. Relayarr sends a pairing's events only back to the Couchdog that paired: the address a pairing names must be where its request came from (or a name that resolves to it, looked up once, its events then sent to that address), and a request from Relayarr's own machine may name any of the machine's addresses. An address named here may pair from anywhere (address translation, a pairing made from elsewhere), and a pairing that came through forwarding (`RELAYARR_BEHIND_FORWARDING`) is taken only for one: each a whole scheme, host and port (the port, when left out, is the scheme's own), never a host on any port, and compared with the address Couchdog gives exactly as written (a name stays a name). A pairing refused for it says what it named, where it came from, and points to [A Couchdog on the same machine](#a-couchdog-on-the-same-machine); it doesn't use the code up. Read at start. |
@@ -449,8 +449,8 @@ requests come from the container's gateway: forwarding, which says nothing of wh
 address `RELAYARR_COUCHDOG_ADDRESSES` names, the one it gives when it pairs, exactly as written. Couchdog names itself
 as the container reaches it, by `host.docker.internal`, never by loopback (`127.0.0.1` or `localhost` in the container
 is the container itself; Relayarr warns of such an entry at start). Docker Desktop and recent Podman give the
-container that name by themselves; elsewhere, uncomment `extra_hosts` in `compose.yaml`, which needs Docker 20.10 or
-later, or Podman 4.7 or later. Couchdog must listen on that address too, not only on loopback. With Couchdog on port
+container that name by themselves; `install-linux.sh` sets it up for Docker; elsewhere, uncomment
+`extra_hosts` in `compose.yaml`, which needs Docker 20.10 or later, or Podman 4.7 or later. Couchdog must listen on that address too, not only on loopback. With Couchdog on port
 8797, in `.env`:
 
 ```sh

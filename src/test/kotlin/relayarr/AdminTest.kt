@@ -31,7 +31,6 @@ import relayarr.settings.IndexerSettings
 import relayarr.settings.Settings
 import relayarr.settings.SettingsStore
 import relayarr.settings.UsenetSettings
-import relayarr.update.LINUX_INSTALL
 import relayarr.update.linuxCommand
 import java.nio.file.Files
 import java.nio.file.Path
@@ -364,7 +363,7 @@ class AdminTest {
         }
         withPage(platform = Admin.Platform.LINUX_COMMAND) {
             val asked = get("/welcome").bodyAsText()
-            assertTrue(LINUX_INSTALL in asked && "docker compose" !in asked, asked)
+            assertTrue(linuxCommand("link") in asked && "docker compose" !in asked, asked)
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             cookie = null
             val page = get("/sign-in").bodyAsText()

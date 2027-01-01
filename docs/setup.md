@@ -213,14 +213,18 @@ How each part works, and what isn't done yet:
     changes, and is then kept as `compose.yaml.before`. Moving HTTPS takes both `RELAYARR_HTTPS_PORT` and
     `RELAYARR_PUBLISH_HTTPS` there: podman-compose can't read a default inside a default.
   - It names each address a Couchdog on the same computer may give for itself, on port 8787, in
-    `RELAYARR_COUCHDOG_ADDRESSES`, and gives Docker's container the name `host.docker.internal`. Each run adds the
-    computer's new addresses.
+    `RELAYARR_COUCHDOG_ADDRESSES`, and gives Docker's container the name `host.docker.internal`. Each run writes the
+    addresses the computer has then, unless they were set by hand.
   - A Relayarr that's there from a copy of the repository is left alone. A first install stops if a port it needs is
     taken.
-  - An update builds the new image first: if it can't be built, the one there goes on as it was. Its image says how it
+  - An update gets its files ready and builds the new image in `.new`, then puts them in place: if it can't be built,
+    the one there goes on as it was. Stopped at any point, running it again goes on from there. `.install-linux` marks
+    the folder as this install's, as a copy of the repository has all else that's in it. Its image says how it
     was installed (`RELAYARR_INSTALLED_BY`), so Relayarr's page gives this command and not one for a copy of the
     repository.
-  - `linux/install-test.sh` tries all of it, with Docker or Podman, on a computer with no Relayarr.
+  - `linux/install-test.sh` tries it with Docker or Podman, on a computer with no Relayarr: refusing, installing,
+    pairing, updating, uninstalling, and being stopped or failing part way. Not the question at a terminal, `sudo`, a
+    Docker installed as a snap, a rootless Docker or SELinux: those are for trying by hand.
 - <a id="on-a-mac"></a>**On a Mac** (`mac/`), with Apple silicon and macOS 15 or newer, for whoever runs the install command, with
   no password: each release publishes `install-mac.sh`, which downloads that release's `relayarr-mac-arm64-<version>.tar.gz`,
   checks its sha256 and its signature (Relayarr's update key is in the script) and runs the `install.sh` in it. All of it
