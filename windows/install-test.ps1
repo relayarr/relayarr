@@ -263,7 +263,7 @@ function Get-Keys([string]$Data) { Get-Content "$Data\apps\keys.json" -Raw | Con
 function Invoke-App([string]$App, [string]$What, $Body) {
     $with = @{ Uri = "http://127.0.0.1:$($apps[$App][0])/api/$($apps[$App][1])/$What"; Headers = @{ 'X-Api-Key' = $keys.$App }; TimeoutSec = 30 }
     if ($Body) { $with.Method = 'Post'; $with.ContentType = 'application/json'; $with.Body = ($Body | ConvertTo-Json) }
-    Invoke-RestMethod @with
+    (Invoke-RestMethod @with) | Write-Output # in brackets: a list's items, not the list
 }
 function Invoke-Sab([string]$Mode) { Invoke-RestMethod "http://127.0.0.1:8080/api?output=json&apikey=$($keys.sabnzbd)&mode=$Mode" -TimeoutSec 10 }
 function Wait-Apps([int]$Seconds) {
@@ -359,13 +359,14 @@ try { Add-Content -LiteralPath '$File' 'more' -ErrorAction Stop; `$can += 'chang
 try { `$new = Join-Path (Split-Path '$File') '$Service.txt'; Set-Content -LiteralPath `$new 'new' -ErrorAction Stop; `$can += 'add'; Remove-Item -LiteralPath `$new -ErrorAction Stop; `$can += 'delete' } catch { }
 Set-Content '$dir\said.part' "`$can"; Move-Item '$dir\said.part' '$dir\said.txt'
 "@
+    Set-Content "$dir\probe.cmd" "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $dir\probe.ps1 > $dir\out.txt 2>&1 < nul"
     $was = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service").ImagePath
-    sc.exe config $Service binPath= "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\probe.ps1" | Out-Null
+    sc.exe config $Service binPath= "$env:SystemRoot\System32\cmd.exe /c $dir\probe.cmd" | Out-Null
     # No real service, so Windows says it didn't start; it has done its work by then.
     sc.exe start $Service | Out-String | Write-Host
     for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\said.txt"); $i++) { Start-Sleep -Milliseconds 500 }
     Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath $was
-    if (-not (Test-Path "$dir\said.txt")) { throw "FAILED: $Service tries $File" }
+    if (-not (Test-Path "$dir\said.txt")) { Get-ChildItem $dir | Out-String | Write-Host; Get-Content "$dir\out.txt" -ErrorAction SilentlyContinue | Write-Host; throw "FAILED: $Service tries $File" }
     $can = "$(Get-Content "$dir\said.txt")"
     Write-Host "  $Service can with ${File}: $can"
     for ($i = 0; $i -lt 90 -and (Get-Service $Service).Status -ne 'Stopped'; $i++) { Start-Sleep -Milliseconds 500 }
@@ -415,6 +416,7 @@ try {
             Check 'nothing outside the profile' (-not (Test-Path $oldProgram) -and -not (Test-Path $oldData))
             Assert-StartMenu
             $library = ((Get-Content "$data\relayarr.env") -match '^RELAYARR_MEDIA=') -replace '^[^=]+=', ''
+            icacls $library | Out-String | Write-Host
             Check 'its library folder is for me to change, and others here to read' ((icacls $library | Out-String) -match 'Users:\(OI\)\(CI\)\(RX\)' -and -not ((icacls $library | Out-String) -match '\(I\)'))
             Set-Content "$library\mine.txt" 'mine'
             Check 'Windows lets other devices in once asked' ((Invoke-Exe $starter 'allow', '0') -eq 0)
