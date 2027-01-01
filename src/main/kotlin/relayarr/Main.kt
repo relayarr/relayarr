@@ -61,6 +61,7 @@ import relayarr.setup.HookTarget
 import relayarr.settings.SettingsStore
 import relayarr.server.Admin
 import relayarr.discovery.Advertise
+import relayarr.discovery.homeNetworks
 
 private val log = LoggerFactory.getLogger("relayarr")
 
@@ -197,7 +198,7 @@ fun main(args: Array<String>) {
     fun advertise(name: String) {
         if (!config.mdns) return
         advertised?.close()
-        advertised = Advertise(name, ports).also { it.start() }
+        advertised = Advertise(name, ports, networks = { homeNetworks(config.host) }).also { it.start() }
     }
     background.launch { advertise(config.name) }
     releases.start(background)

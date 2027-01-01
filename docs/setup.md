@@ -255,6 +255,8 @@ How each part works, and what isn't done yet:
   is at the Mac whether an app of theirs may. `/usr/bin/caffeinate` keeps the Mac awake while it's plugged in. If the
   library's drive isn't there, or macOS doesn't let Relayarr use it, Relayarr runs all the same, says so on its page and
   in its health, and looks again every 30 seconds.
+  For Couchdog to find it by itself, whoever is at the Mac allows it to find devices on local networks, which macOS asks
+  when it starts: until then it tries again every 15 seconds, and its log says so.
 
   The apps are upstream's own Mac builds, run as its children, an app whose port is taken refused as on Windows. They never
   touch the person's own copies of them: each has a home folder of its own (`<app>/home`), and macOS refuses it
@@ -271,6 +273,7 @@ How each part works, and what isn't done yet:
   (`install-mac.sh` with `uninstall`) removes the program, the launch agent and the apps' programs, and keeps the rest;
   with `--data`, all of it goes. The library folder is never touched: it can't be in Relayarr's data folder, and `--data` is
   refused if it is. An install over another keeps the old program until the new one answers (`/health`), and puts it back,
-  running, if it doesn't within 5 minutes. Until then the new one moves no app's data to a newer version, which the old one
+  running, if it doesn't within 5 minutes. One cut short before that (a power cut) leaves both: the next install
+  keeps the new one if it answers, else puts the old one back first. While another program has its port, both stay. Until then the new one moves no app's data to a newer version, which the old one
   couldn't run. `mac/install-test.sh` tries all of that on a Mac
   with no Relayarr on it. It puts made-up settings where the apps look for theirs, so it refuses an account with real ones.
