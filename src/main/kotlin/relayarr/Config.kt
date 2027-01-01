@@ -33,10 +33,10 @@ data class App(val url: String, val apiKey: String) {
  *   folder, as mounted here: where the apps' `/data` is), `PUID` and `PGID`.
  */
 class Config(env: Map<String, String>) {
-    /** Its data folder (`RELAYARR_DATA`): on Windows `C:\ProgramData\Relayarr` by default, where Setup makes it private. */
+    /** Its data folder (`RELAYARR_DATA`): on Windows `%LOCALAPPDATA%\Relayarr` by default, as Setup has it. */
     val data: Path = Path.of(
         env["RELAYARR_DATA"]?.takeIf { it.isNotBlank() }
-            ?: if (relayarr.apps.Manifest.windows) "${System.getenv("ProgramData") ?: "C:\\ProgramData"}\\Relayarr" else "data",
+            ?: if (relayarr.apps.Manifest.windows) "${System.getenv("LOCALAPPDATA") ?: "${System.getProperty("user.home")}\\AppData\\Local"}\\Relayarr" else "data",
     )
     val port: Int = env["RELAYARR_PORT"]?.toInt() ?: DEFAULT_PORT
 

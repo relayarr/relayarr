@@ -196,21 +196,46 @@ class WindowsTest {
 
     @Test
     fun `the reset window says plainly why a password wasn't changed`() {
-        val denied = ResetWindow.failureWords(java.nio.file.AccessDeniedException("C:\\ProgramData\\Relayarr\\settings.json"))
-        assertTrue("administrator" in denied && "Relayarr › Reset password" in denied, denied)
+        val denied = ResetWindow.failureWords(java.nio.file.AccessDeniedException("C:\\Relayarr\\settings.json"))
+        assertTrue("Windows didn't let" in denied && "Relayarr › Reset password" in denied, denied)
         assertEquals("The password wasn't changed: the disk is full", ResetWindow.failureWords(java.io.IOException("the disk is full")))
     }
 
     @Test
-    fun `Show log opens the file the service writes, and the firewall rule is narrow`() {
-        val service = Files.readString(Path.of("windows/relayarr-service.xml"))
+    fun `Show log opens the file the starter writes`() {
+        val starter = Files.readString(Path.of("windows/relayarr.xml"))
         val setup = Files.readString(Path.of("windows/relayarr.iss"))
-        // WinSW names its logs after <logname>, else after its own exe (relayarr-service).
-        val logName = Regex("<logname>([^<]+)</logname>").find(service)?.groupValues?.get(1)
-        assertEquals("relayarr", logName)
-        assertTrue("\\Relayarr\\logs\\$logName.out.log" in setup, "Show log opens $logName.out.log")
-        assertFalse("profile=any" in setup)
-        assertTrue("profile=private,domain" in setup && "protocol=TCP localport=" in setup && "protocol=UDP localport=5353" in setup)
+        // The starter names its log after the xml's id.
+        assertTrue("<id>Relayarr</id>" in starter && "<logpath>%LOCALAPPDATA%\\Relayarr\\logs</logpath>" in starter)
+        assertTrue("{localappdata}\\Relayarr\\logs\\relayarr.log" in setup)
+    }
+
+    @Test
+    fun `a move from the service is known by its mark being taken, and the old copy is told of while it's there`() {
+        val programData = Files.createTempDirectory("relayarr-programdata")
+        val data = Files.createTempDirectory("relayarr-data")
+        val mark = data.resolve(WindowsInstall.MARKER)
+        val setup = Files.readString(Path.of("windows/relayarr.xml"))
+        assertTrue("marker=\"${WindowsInstall.MARKER}\"" in setup && "<env name=\"RELAYARR_AT_SIGN_IN\" value=\"true\"/>" in setup)
+        val person = WindowsInstall(mapOf("RELAYARR_AT_SIGN_IN" to "true", "LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime", "ProgramData" to programData.toString()))
+        Files.writeString(mark, "seen")
+        person.arrived(data)
+        assertFalse(Files.exists(mark))
+        assertEquals(null, person.said())
+        assertEquals(null, person.oldCopy())
+        Files.createDirectory(programData.resolve("Relayarr"))
+        assertTrue(programData.resolve("Relayarr").toString() in person.oldCopy()!!)
+
+        // The service from before, on a version it updated itself to: told what to do, and nothing else of it is touched.
+        val service = WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime", "ProgramData" to programData.toString()))
+        Files.writeString(mark, "seen")
+        service.arrived(data)
+        assertTrue(Files.exists(mark))
+        assertTrue("Relayarr Setup" in service.said()!!)
+        assertEquals(null, service.oldCopy())
+        // Anywhere else, nothing.
+        assertEquals(null, WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minMacRuntime")).said())
+        assertEquals(null, WindowsInstall(emptyMap()).said())
     }
 }
 

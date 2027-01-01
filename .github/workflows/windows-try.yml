@@ -1,0 +1,89 @@
+# TEMPORARY: taken out before this pull request is ready.
+name: windows-try
+on:
+  push:
+    branches: [claude/windows-for-the-person]
+permissions:
+  contents: read
+concurrency: { group: windows-try, cancel-in-progress: true }
+env: { V: 0.1.900 }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with: { cache-read-only: true }
+      - run: ./gradlew bundle relaunchJar checkWindowsRuntime -Prelayarr.code=900
+      - run: mkdir out && cp build/relayarr-$V.tar.gz build/libs/relayarr.jar build/bundle-info/bundle.info build/relaunch/relaunch.jar out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: build, path: out/, retention-days: 1 }
+  setup:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: build, path: built }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: 25 }
+      - name: The starter's own checks
+        shell: powershell
+        run: windows/starter-test.ps1
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw 'sha256' }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          windows/test-run.ps1 -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - name: Build the installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+          windows/build-installer.ps1 -Version $env:V -Jar built/relayarr.jar -BundleInfo built/bundle.info -Launcher built/relaunch.jar -OutDir out -Jdk $env:JAVA_HOME -Iscc $iscc
+          mkdir try; Copy-Item out/*.exe, built/*.tar.gz try
+          Invoke-WebRequest -UseBasicParsing https://github.com/relayarr/relayarr/releases/download/v0.1.24/Relayarr-Setup-0.1.24.exe -OutFile try/Relayarr-Setup-0.1.24.exe
+          $stage = (Resolve-Path out/stage).Path
+          function Make($name, $script, $more) {
+            & $iscc /Q "/DVersion=$env:V" /DCompression=zip/1 "/DStage=$stage" "/O$((Resolve-Path out).Path)\made" $more $script
+            if ($LASTEXITCODE) { throw $name }
+            Move-Item out/made/*.exe "try/$name.exe"
+          }
+          # The endings no runner can be brought to, as their pages would be.
+          $iss = Get-Content -Raw windows/relayarr.iss
+          $asked = [regex]::Match($iss, "MoveResult := Starter\('move-me.*;").Value
+          foreach ($one in @{ 'turned-down' = 'MoveResult := 1223;'; 'no-space' = 'MoveResult := 4; MoveWhy := ''3 GB on C:'';' }.GetEnumerator()) {
+            Set-Content windows/one.iss ($iss.Replace($asked, $one.Value).Replace("RegQueryStringValue(HKLM, MoveNowKey, 'Why', MoveWhy)", 'Log(''why'')')); Make $one.Key windows/one.iss
+          }
+          Set-Content windows/one.iss $iss.Replace("LetIn := Starter('allow ' + Window) = 0;", 'LetIn := False;'); Make 'not-let-in' windows/one.iss
+          windows/build-test-installers.ps1 -Version $env:V -Stage $stage -OutDir try -Iscc $iscc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: try, path: try, retention-days: 1, compression-level: 0 }
+  install:
+    needs: setup
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, moved, by-itself, not-theirs, linked, port, service-held, orphaned, someone-elses, service-gone, service-broken, service-dead, not-moved, not-moved-by-itself, cut-again, cut-before, cut-trying, cut-undo, cut-after, cut-leaving, apps, apps-moved, library,
+          pictures, found-pictures, moved-pictures, endings, endings-moves, nothing-runs, signout, signout-other]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: try, path: try }
+      - shell: powershell
+        env: { S: "${{ matrix.scenario }}" }
+        run: |
+          if ($env:S -match 'pictures|nothing-runs|signout|endings') { & windows\try.ps1 -What $env:S }
+          else { & windows\install-test.ps1 -Setups try -Version $env:V -OldSetup try\Relayarr-Setup-0.1.24.exe -Scenario $env:S }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && (contains(matrix.scenario, 'pictures') || matrix.scenario == 'nothing-runs' || startsWith(matrix.scenario, 'endings'))
+        with: { name: "pictures-${{ matrix.scenario }}", path: pictures, retention-days: 7 }

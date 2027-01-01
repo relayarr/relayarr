@@ -21,11 +21,11 @@ version = if (releaseCode > 0) "0.1.$releaseCode" else "0.1.0"
 val minRuntime = 1
 
 // The oldest Windows runtime (what Setup installs: windows/runtime.txt) this build runs on, its own number, so a change
-// to the image never sends Windows installs through Setup, nor the other way round. windows/relayarr-service.xml says
+// to the image never sends Windows installs through Setup, nor the other way round. windows/relayarr.xml says
 // it, as the LAUNCHER_RUNTIME the service gives the launcher.
 val minWindowsRuntime: String = Regex("<env name=\"LAUNCHER_RUNTIME\" value=\"([0-9]+)\"")
-    .find(file("windows/relayarr-service.xml").readText())?.groupValues?.get(1)
-    ?: error("windows/relayarr-service.xml says no LAUNCHER_RUNTIME")
+    .find(file("windows/relayarr.xml").readText())?.groupValues?.get(1)
+    ?: error("windows/relayarr.xml says no LAUNCHER_RUNTIME")
 
 // The oldest Mac runtime (what mac/install.sh puts there: mac/runtime.txt) this build runs on, a number of its own too.
 // The launch agent (mac/io.github.relayarr.relayarr.plist) says it.
@@ -117,7 +117,7 @@ tasks.register<Tar>("bundle") {
     from(tasks.named("shadowJar"))
 }
 
-// The launcher Windows' service (windows/relayarr-service.xml) and a Mac's launch agent run: relaunch's jar (https://github.com/couchdog-tv/relaunch),
+// The launcher Windows' starter (windows/relayarr.xml) and a Mac's launch agent run: relaunch's jar (https://github.com/couchdog-tv/relaunch),
 // the release launcher/relaunch.sh says on its second line, downloaded from that release and checked against its
 // SHA256SUMS, committed as launcher/relaunch.SHA256SUMS (WindowsLauncherTest checks both files are that release's). Part
 // of what Setup installs in Program Files, never of an app bundle, as it's what checks those.

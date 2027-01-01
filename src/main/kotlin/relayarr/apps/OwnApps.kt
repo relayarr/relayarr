@@ -135,6 +135,14 @@ class OwnApps(
     fun runs(app: OwnApp): Boolean = app in chosen
 
     /**
+     * Where [app] listens: [every] only when one of the household's apps must reach it from elsewhere. Where they reach it on
+     * this machine itself ([address], the Windows and Mac installs), nobody else is let at it, and a firewall has nothing
+     * to ask the person about.
+     */
+    private fun listensOn(app: OwnApp, every: String) =
+        if (app in outside && address != "localhost" && !address.startsWith("127.")) every else "127.0.0.1"
+
+    /**
      * Where [app] (one Relayarr runs) is to be reached by [from]: in Relayarr's container by Relayarr and its own apps
      * ([OwnApp.url]), at [address] by one of the household's.
      */
@@ -383,11 +391,15 @@ class OwnApps(
         val check: suspend () -> String? = { versionCheck(app, build) ?: if (Manifest.windows || Manifest.mac) portCheck(app) else null }
         if (app == OwnApp.SABNZBD) {
             writeSabnzbd(appData)
-            val bind = if (app in outside) "0.0.0.0" else "127.0.0.1"
+            val bind = listensOn(app, "0.0.0.0")
             // Its source, on Python: the build's own where it brings one (on Windows, python.org's embeddable Python, as
             // SABnzbd's frozen Windows build exits when started under a service; on a Mac, a standalone one, as macOS has
             // none), else the machine's.
-            val runs = sabnzbdCommand(build.python?.toString() ?: python, build.run.toString())
+            val script = if (!Manifest.windows) build.run else appData.resolve("run-sabnzbd.py").also {
+                // It starts the build's own SABnzbd.py, which its Python finds (`._pth`).
+                checkNotNull(OwnApps::class.java.getResourceAsStream("/sabnzbd/run-windows.py")).use { from -> Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING) }
+            }
+            val runs = sabnzbdCommand(build.python?.toString() ?: python, script.toString())
             return Launch(
                 runs + listOf("--browser", "0", "--config-file", appData.resolve("sabnzbd.ini").toString(), "--server", "$bind:${app.port}"),
                 appData,
@@ -409,7 +421,7 @@ class OwnApps(
                 // the containers' network counts as local. Calls by key go on working.
                 "${prefix}__AUTH__METHOD" to "Forms",
                 "${prefix}__AUTH__REQUIRED" to "Enabled",
-                "${prefix}__SERVER__BINDADDRESS" to if (app in outside) "*" else "127.0.0.1",
+                "${prefix}__SERVER__BINDADDRESS" to listensOn(app, "*"),
                 "${prefix}__SERVER__PORT" to app.port.toString(),
                 // Relayarr moves their versions forward with its own releases: they never update themselves.
                 "${prefix}__UPDATE__MECHANISM" to "Docker",

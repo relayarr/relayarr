@@ -6,7 +6,7 @@ name: release
 # release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
 # and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
 # installs Relayarr on a Mac: its package (relayarr-mac-arm64-<version>.tar.gz), signed with the same key and named in
-# relayarr.json's `mac`, and install-mac.sh, the script people paste the address of. The same bundle updates the image,
+# relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of. The same bundle updates the image,
 # Windows' and Macs' installs, each against its own runtime (minRuntime, minWindowsRuntime, minMacRuntime), and Setup and
 # the Mac package carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
 # `release` environment alone, which only main may use; its public half is launcher/update-key.pem, in all of them.
@@ -73,7 +73,7 @@ jobs:
           if-no-files-found: error
 
   # Setup, built on Windows from the build job's jar, bundle.info and launcher (build-installer.ps1): Relayarr's own
-  # Java runtime made with jlink from Temurin of windows/runtime.txt's Java, WinSW, the launcher and the update key.
+  # Java runtime made with jlink from Temurin of windows/runtime.txt's Java, the starter, the launcher and the update key.
   windows:
     needs: build
     runs-on: windows-latest
@@ -129,6 +129,76 @@ jobs:
             out/Relayarr-Setup-${{ needs.build.outputs.name }}.exe.sha256
           retention-days: 7
           if-no-files-found: error
+      # What windows-install tries a move that goes wrong with: never published.
+      - name: Build the tests' Setups
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: windows/build-test-installers.ps1 -Version $env:VERSION -Stage out/stage -OutDir made -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests
+          path: made/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Setup installed for a person, and taking over from the Windows service Relayarr was (its last release as one), as
+  # install-test.ps1 says, one PC for each scenario. In jobs of their own, after Setup is kept: they run other people's
+  # programs (the apps), which must never be able to change what's signed.
+  windows-install:
+    needs: [build, windows]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - fresh
+          - moved
+          - by-itself
+          - not-theirs
+          - linked
+          - port
+          - service-held
+          - orphaned
+          - someone-elses
+          - service-gone
+          - service-broken
+          - service-dead
+          - not-moved
+          - not-moved-by-itself
+          - cut-again
+          - cut-before
+          - cut-trying
+          - cut-undo
+          - cut-after
+          - cut-leaving
+          - apps
+          - apps-moved
+          - library
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{build,windows*}"
+          path: setups
+          merge-multiple: true
+      # Pinned by its sha256: the last release that ran as a service.
+      - name: The last Setup that installed a service
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -UseBasicParsing https://github.com/relayarr/relayarr/releases/download/v0.1.24/Relayarr-Setup-0.1.24.exe -OutFile setups\old.exe
+          $hash = (Get-FileHash setups\old.exe -Algorithm SHA256).Hash
+          if ($hash -ne '4308E39D794C75F5D8070A06B32EB4CBC9751BB7BE086E08CF113D9F8F412949') { throw "Its sha256 is $hash" }
+      - name: Install it, and check it
+        shell: powershell
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          VERSION: ${{ needs.build.outputs.name }}
+        run: windows/install-test.ps1 -Setups setups -Version $env:VERSION -OldSetup setups\old.exe -Scenario $env:SCENARIO
 
   # What installs Relayarr on a Mac, built on one from the build job's jar, bundle.info and launcher (build-package.sh):
   # Relayarr.app, the launcher on Relayarr's own Java runtime, made with jlink from Temurin of mac/runtime.txt's Java.
@@ -191,7 +261,7 @@ jobs:
         run: mac/install-test.sh "out/relayarr-mac-arm64-$VERSION.tar.gz" "$VERSION"
 
   release:
-    needs: [build, windows, mac, mac-test]
+    needs: [build, windows, windows-install, mac, mac-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -234,6 +304,9 @@ jobs:
           printf '%s\n' "$UPDATE_KEY" > "$key"
           openssl dgst -sha256 -sign "$key" -out bundle.sig.bin "$bundle"
           openssl dgst -sha256 -sign "$key" -out package.sig.bin "$package"
+          setup="windows/Relayarr-Setup-$VERSION.exe"
+          openssl dgst -sha256 -sign "$key" -out setup.sig.bin "$setup"
+          openssl dgst -sha256 -verify launcher/update-key.pem -signature setup.sig.bin "$setup"
           # Signed with the key the installs trust, install-mac.sh among them, or not released at all.
           openssl dgst -sha256 -verify launcher/update-key.pem -signature bundle.sig.bin "$bundle"
           sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' mac/install-mac.sh > mac-key.pem
@@ -245,10 +318,11 @@ jobs:
           windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle.info)
           mac=$(sed -n 's/^minMacRuntime=//p' build/bundle.info)
           at="/${GITHUB_REPOSITORY}/releases/download/v$VERSION"
-          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s,"minMacRuntime":%s},"mac":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"}}\n' \
+          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s,"minMacRuntime":%s},"mac":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"},"windows":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"}}\n' \
             "$CODE" "$VERSION" "$at/relayarr-$VERSION.tar.gz" "$size" "$sha" "$signature" "$min" "$windows" "$mac" \
-            "$at/relayarr-mac-arm64-$VERSION.tar.gz" "$(stat -c %s "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" "$(base64 -w0 package.sig.bin)" > relayarr.json
-          jq -e '.linux.signature and .mac.signature' relayarr.json > /dev/null
+            "$at/relayarr-mac-arm64-$VERSION.tar.gz" "$(stat -c %s "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" "$(base64 -w0 package.sig.bin)" \
+            "$at/Relayarr-Setup-$VERSION.exe" "$(stat -c %s "$setup")" "$(sha256sum "$setup" | cut -d' ' -f1)" "$(base64 -w0 setup.sig.bin)" > relayarr.json
+          jq -e '.linux.signature and .mac.signature and .windows.signature' relayarr.json > /dev/null
           cat relayarr.json
       - name: Publish it
         env:

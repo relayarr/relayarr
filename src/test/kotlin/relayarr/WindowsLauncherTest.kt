@@ -55,9 +55,9 @@ class WindowsLauncherTest {
         .filter { '=' in it && !it.startsWith("#") }
         .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
 
-    private val service = File("windows/relayarr-service.xml").readText()
+    private val starter = File("windows/relayarr.xml").readText()
 
-    private fun serviceEnv(): Map<String, String> = Regex("<env name=\"([A-Z_]+)\" value=\"([^\"]*)\"/>").findAll(service)
+    private fun starterEnv(): Map<String, String> = Regex("<env name=\"([A-Z_]+)\" value=\"([^\"]*)\"/>").findAll(starter)
         .associate { it.groupValues[1] to it.groupValues[2] }
 
     /**
@@ -73,7 +73,7 @@ class WindowsLauncherTest {
     fun theRuntimesModulesChangeOnlyWithItsNumber() {
         val settings = runtimeFile()
         val runtime = settings.getValue("runtime")
-        assertEquals(serviceEnv()["LAUNCHER_RUNTIME"], runtime, "runtime.txt and relayarr-service.xml name the same runtime")
+        assertEquals(starterEnv()["LAUNCHER_RUNTIME"], runtime, "runtime.txt and relayarr.xml name the same runtime")
         val (java, modules) = runtimes[runtime] ?: error("runtime $runtime has no line in WindowsLauncherTest.runtimes: add it")
         assertEquals(java, settings["java"], "runtime $runtime's Java")
         assertEquals(modules.split(',').toSet(), settings.getValue("modules").split(',').toSet(), "runtime $runtime's modules")
@@ -82,13 +82,12 @@ class WindowsLauncherTest {
     }
 
     @Test
-    fun theServiceRunsTheLauncherWithRelayarrsSettings() {
-        val env = serviceEnv()
+    fun theStarterRunsTheLauncherWithRelayarrsSettings() {
+        val env = starterEnv()
         assertEquals(Launcher.APP, env["LAUNCHER_APP"])
         assertEquals(Launcher.MIN_WINDOWS_RUNTIME, env["LAUNCHER_RUNTIME_KEY"])
         assertEquals("versionCode", env["LAUNCHER_HEALTH_CODE_FIELD"])
-        assertTrue(Regex("""-jar "%BASE%\\relaunch\.jar" "%BASE%\\runtime\\bin\\java\.exe" .*-jar relayarr\.jar</arguments>""").containsMatchIn(service))
-        assertTrue("<stopparentprocessfirst>true</stopparentprocessfirst>" in service)
+        assertTrue(Regex("""-jar "%BASE%\\relaunch\.jar" "%BASE%\\runtime\\bin\\java\.exe" .*-jar relayarr\.jar</arguments>""").containsMatchIn(starter))
         // Relayarr reads them as the launcher passes them on, with the launcher's own.
         val launcher = assertNotNull(Launcher.fromEnv(env + mapOf("LAUNCHER_APP_CODE" to "41", "LAUNCHER_ON_TRIAL" to "true")))
         assertTrue(launcher.windows)
@@ -100,13 +99,28 @@ class WindowsLauncherTest {
 
         // Its health check asks Relayarr's own port, as relayarr.env says it (a byte order mark and all), on this PC:
         // expanded by relaunch.jar's own expand and readEnvFile. Relayarr reads the same file the same way.
-        assertEquals("%ProgramData%\\Relayarr\\relayarr.env", env["LAUNCHER_ENV_FILE"])
+        assertEquals("%LOCALAPPDATA%\\Relayarr\\relayarr.env", env["LAUNCHER_ENV_FILE"])
         val envFile = Files.createTempFile("relayarr", ".env")
         Files.write(envFile, byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "RELAYARR_PORT=18789\n".toByteArray())
         val url = env.getValue("LAUNCHER_HEALTH_URL")
         assertEquals("http://127.0.0.1:18789/health", relaunchExpand(url, relaunchReadEnvFile(envFile)))
         assertEquals("http://127.0.0.1:8789/health", relaunchExpand(url, emptyMap()))
         assertEquals("18789", EnvFile.read(envFile)["RELAYARR_PORT"])
+        assertEquals("http://192.0.2.7:8789/health", relaunchExpand(url, mapOf("RELAYARR_HOST" to "192.0.2.7")))
+        // The starter's own look at it, by the same settings.
+        assertTrue("<port name=\"RELAYARR_PORT\">8789</port>" in starter && "<host name=\"RELAYARR_HOST\"/>" in starter)
+    }
+
+    /** What a cut-off Setup is put right from is checked against the key every release is signed with. */
+    @Test
+    fun theUpdaterTrustsTheUpdateKey() {
+        val pem = File("launcher/update-key.pem").readLines().filterNot { it.startsWith("-----") }.joinToString("")
+        val key = java.security.KeyFactory.getInstance("RSA")
+            .generatePublic(java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(pem))) as java.security.interfaces.RSAPublicKey
+        val script = File("windows/update.ps1").readText()
+        fun pinned(name: String) = java.math.BigInteger(1, java.util.Base64.getDecoder().decode(assertNotNull(Regex("\\\$Signing$name = '([^']+)'").find(script)).groupValues[1]))
+        assertEquals(key.modulus, pinned("Modulus"))
+        assertEquals(key.publicExponent, pinned("Exponent"))
     }
 
     @Test

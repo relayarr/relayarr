@@ -7,6 +7,7 @@ import relayarr.arr.bool
 import relayarr.arr.get
 import relayarr.arr.int
 import relayarr.arr.str
+import relayarr.apps.Manifest
 import relayarr.popular.SabSettings
 
 /**
@@ -115,6 +116,8 @@ data class SabnzbdFile(
     /** Its UI's sign-in, required from every address; the API goes on by key. */
     val username: String,
     val password: String,
+    /** On Windows, where SABnzbd would show itself to whoever is signed in. */
+    val atDesktop: Boolean = Manifest.windows,
 ) {
     /** Every setting Relayarr writes. */
     val settings: List<IniSetting> get() = buildList {
@@ -130,6 +133,11 @@ data class SabnzbdFile(
         add(IniSetting("misc", null, "inet_exposure", "0"))
         // Relayarr moves its version forward with its own releases: it never looks for new ones itself.
         add(IniSetting("misc", null, "check_new_rel", "0"))
+        // No icon by the clock, and no notifications from Windows: Relayarr's page is where its apps are seen.
+        if (atDesktop) {
+            add(IniSetting("misc", null, "tray_icon", "0"))
+            add(IniSetting("acenter", null, "acenter_enable", "0"))
+        }
         // Named only: SABnzbd keeps their folders itself (each under complete_dir), and sets back any it's given.
         for (category in CATEGORIES) add(IniSetting("categories", category, "name", category, "its tv and movies categories"))
     }

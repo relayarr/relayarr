@@ -4,11 +4,11 @@
 
 .DESCRIPTION
   From a built jar and its bundle.info, and the launcher's jar: makes Relayarr's own Java runtime with jlink (exactly
-  runtime.txt's modules), adds WinSW as the service wrapper (pinned, checked by sha256), and compiles relayarr.iss with
-  Inno Setup 7. No app is in it: Relayarr fetches upstream's own Windows builds of the ones chosen on its page.
+  runtime.txt's modules), builds the starter that runs it as whoever installed it (build-starter.ps1, by the C# compiler
+  Windows comes with), and compiles relayarr.iss with Inno Setup 7. No app is in it: Relayarr fetches upstream's own Windows builds of the ones chosen on its page.
 
-  What it installs is the runtime: Java, WinSW and its relayarr-service.xml, the launcher and the key
-  bundles are checked with, in Program Files; and the Relayarr it was built with, in app\, which the launcher runs
+  What it installs is the runtime: Java, the starter and its relayarr.xml, the launcher and the key
+  bundles are checked with, in the person's profile; and the Relayarr it was built with, in app\, which the launcher runs
   until Relayarr updates itself to a newer bundle.
 
     ./gradlew buildFatJar bundle relaunchJar '-Prelayarr.code=<n>'
@@ -37,17 +37,11 @@ param(
     [string]$OutDir = (Join-Path $PSScriptRoot '..\build\windows'),
     [string]$Jdk = $env:JAVA_HOME,
     [string]$Iscc,
-    [string]$Theme,
-    # A build that installs nothing and walks through its pages, for pictures of them.
-    [switch]$Preview
+    [string]$Theme
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-
-# WinSW 2.12.0's build for .NET Framework 4.6.1, which every Windows 10 and 11 has. MIT (licenses\WinSW.txt).
-$WinSwUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW.NET461.exe'
-$WinSwSha256 = 'b5066b7bbdfba1293e5d15cda3caaea88fbeab35bd5b38c41c913d492aadfc4f'
 
 # What the runtime is: its number, its Java and exactly its modules, kept in runtime.txt beside this.
 $runtimeFile = @{}
@@ -77,17 +71,17 @@ $launcherSum = (Get-FileHash -LiteralPath $Launcher -Algorithm SHA256).Hash.ToLo
 if (-not $pinned -or $launcherSum -ne $pinned) { throw "$Launcher's sha256 is $launcherSum, not relaunch.jar's in $($sums): ./gradlew relaunchJar" }
 if (-not (Test-Path $Key)) { throw "No update key at $Key" }
 # The Relayarr it installs must run on the runtime it installs: its bundle.info names the Windows runtime it needs,
-# which relayarr-service.xml says this one is.
+# which relayarr.xml says this one is.
 if (-not (Test-Path $BundleInfo)) { throw "No bundle.info at $BundleInfo (./gradlew bundle)" }
 $info = @{}
 foreach ($line in Get-Content -LiteralPath $BundleInfo) {
     if ($line -match '^([^=]+)=(.*)$' -and -not $info.ContainsKey($Matches[1])) { $info[$Matches[1]] = $Matches[2] }
 }
-$runtime = [regex]::Match((Get-Content -Raw (Join-Path $PSScriptRoot 'relayarr-service.xml')), '<env name="LAUNCHER_RUNTIME" value="([0-9]+)"').Groups[1].Value
+$runtime = [regex]::Match((Get-Content -Raw (Join-Path $PSScriptRoot 'relayarr.xml')), '<env name="LAUNCHER_RUNTIME" value="([0-9]+)"').Groups[1].Value
 if ($info['name'] -ne 'relayarr' -or -not $runtime -or $info['minWindowsRuntime'] -ne $runtime) {
-    throw "$BundleInfo is for Windows runtime '$($info['minWindowsRuntime'])', and relayarr-service.xml's is '$runtime'"
+    throw "$BundleInfo is for Windows runtime '$($info['minWindowsRuntime'])', and relayarr.xml's is '$runtime'"
 }
-if ($runtimeFile['runtime'] -ne $runtime) { throw "runtime.txt is runtime '$($runtimeFile['runtime'])', and relayarr-service.xml's is '$runtime'" }
+if ($runtimeFile['runtime'] -ne $runtime) { throw "runtime.txt is runtime '$($runtimeFile['runtime'])', and relayarr.xml's is '$runtime'" }
 if ($info['version'] -ne $Version) { throw "$BundleInfo is version '$($info['version'])', not $($Version): build the jar with its code" }
 if (-not $Jdk -or -not (Test-Path (Join-Path $Jdk 'bin\jlink.exe'))) { throw "No JDK at '$Jdk': pass -Jdk, or set JAVA_HOME" }
 # The runtime is made from Eclipse Temurin's JDK, of runtime.txt's Java, as THIRD-PARTY.md says: any other is refused.
@@ -107,9 +101,8 @@ if (-not $Iscc) {
 }
 
 $stage = Join-Path $OutDir 'stage'
-$cache = Join-Path $OutDir 'cache'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force $stage, $cache | Out-Null
+New-Item -ItemType Directory -Force $stage | Out-Null
 
 Write-Host 'Relayarr, which the launcher runs until it updates itself'
 $app = Join-Path $stage 'app'
@@ -138,15 +131,10 @@ Invoke-Tool (Join-Path $Jdk 'bin\jlink.exe') @(
     '--strip-debug', '--no-header-files', '--no-man-pages', '--compress=zip-6'
 )
 
-Write-Host 'The service wrapper'
-$winsw = Join-Path $cache 'WinSW.NET461.exe'
-if (-not (Test-Path $winsw) -or (Get-FileHash $winsw -Algorithm SHA256).Hash -ne $WinSwSha256) {
-    Invoke-WebRequest -UseBasicParsing $WinSwUrl -OutFile $winsw
-}
-$hash = (Get-FileHash $winsw -Algorithm SHA256).Hash
-if ($hash -ne $WinSwSha256) { throw "WinSW's sha256 is $hash, not $WinSwSha256" }
-Copy-Item $winsw (Join-Path $stage 'relayarr-service.exe')
-Copy-Item (Join-Path $PSScriptRoot 'relayarr-service.xml') $stage
+Write-Host 'The starter, which runs it as whoever installed it'
+& (Join-Path $PSScriptRoot 'build-starter.ps1') -Name Relayarr -Icon (Join-Path $PSScriptRoot 'relayarr.ico') -Out (Join-Path $stage 'Relayarr.exe')
+Copy-Item (Join-Path $PSScriptRoot 'relayarr.xml') (Join-Path $stage 'Relayarr.xml')
+Copy-Item (Join-Path $PSScriptRoot 'update.ps1') $stage
 Copy-Item (Join-Path $PSScriptRoot 'relayarr.ico') $stage
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'licenses') (Join-Path $stage 'licenses')
 Copy-Item (Join-Path $PSScriptRoot '..\LICENSE') $stage
@@ -155,9 +143,7 @@ Copy-Item (Join-Path $PSScriptRoot '..\THIRD-PARTY.md') $stage
 Write-Host 'The installer'
 $defines = @('/Q', "/DVersion=$Version", "/DStage=$stage", "/O$OutDir")
 if ($Theme) { $defines += "/DTheme=$Theme" }
-if ($Preview) { $defines += '/DPreview=1'; $defines += '/FRelayarr-Setup-preview' }
 Invoke-Tool $Iscc ($defines + (Join-Path $PSScriptRoot 'relayarr.iss'))
-if ($Preview) { Write-Host (Join-Path $OutDir 'Relayarr-Setup-preview.exe'); return }
 $setup = Join-Path $OutDir "Relayarr-Setup-$Version.exe"
 $sum = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText("$setup.sha256", "$sum  Relayarr-Setup-$Version.exe`n")

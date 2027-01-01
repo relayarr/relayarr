@@ -178,16 +178,16 @@ class ResetWindow(private val settings: SettingsStore, private val address: Stri
         }
 
         /**
-         * Why the password wasn't changed, said plainly: most often, the window was opened without an administrator's
-         * say (Relayarr's settings are the service's and Administrators' alone), so nothing could be written.
+         * Why the password wasn't changed, said plainly: most often, Relayarr is another person's on this PC, or something has
+         * its settings open, so nothing could be written.
          */
         fun failureWords(failed: Throwable): String {
             val denied = generateSequence(failed) { it.cause }.any {
                 it is java.nio.file.AccessDeniedException || it is SecurityException || it.message.orEmpty().contains("denied", ignoreCase = true)
             }
             return if (denied) {
-                "The password wasn't changed: this window can't change Relayarr's settings without an administrator's say. " +
-                    "Open the Start menu, choose Relayarr › Reset password, and choose Yes when Windows asks."
+                "The password wasn't changed: Windows didn't let this window change Relayarr's settings. " +
+                    "Restart this PC, then choose Relayarr › Reset password in the Start menu again."
             } else {
                 "The password wasn't changed: ${failed.message ?: failed.javaClass.simpleName}"
             }

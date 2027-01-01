@@ -142,6 +142,9 @@ class ReleaseCheck(
         const val REPO = "relayarr/relayarr"
         const val UNKNOWN = "dev"
 
+        /** Where a person downloads the newest release. */
+        const val DOWNLOAD = "https://github.com/$REPO/releases/latest"
+
         /** The update list's name among each release's files. */
         const val LIST = "relayarr.json"
 

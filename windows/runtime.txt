@@ -1,8 +1,8 @@
-# What Relayarr Setup's Java runtime is: its number (relayarr-service.xml's LAUNCHER_RUNTIME, which each
+# What Relayarr Setup's Java runtime is: its number (relayarr.xml's LAUNCHER_RUNTIME, which each
 # bundle.info says as minWindowsRuntime), the Java it's made from (Eclipse Temurin, this major version), and exactly the
 # modules jlink puts in it. build-installer.ps1 makes the runtime from this; ./gradlew checkWindowsRuntime (CI and each
 # release) fails a Relayarr that needs a module not here, so a bundle never updates in place onto a runtime that can't
-# run it. Changing the modules or the Java means a new runtime: raise runtime here and in relayarr-service.xml together
+# run it. Changing the modules or the Java means a new runtime: raise runtime here and in relayarr.xml together
 # (WindowsLauncherTest pins each runtime's modules, so changing them alone fails the tests). A runtime only adds.
 runtime=1
 java=25

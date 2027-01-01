@@ -1,31 +1,42 @@
-﻿; Relayarr's installer for Windows (docs/setup.md): Relayarr as a Windows service, on Java of its own, run
-; from boot before anyone signs in. One model with Linux: it installs only Relayarr and records the apps it finds;
+﻿; Relayarr's installer for Windows (docs/setup.md, "On Windows"): Relayarr in the profile of whoever runs it, as them, from
+; when they sign in, on Java of its own. One model with Linux: it installs only Relayarr and records the apps it finds;
 ; Relayarr itself fetches upstream's own Windows builds of the apps chosen on its page, and runs them as its children.
-; Built by build-installer.ps1, which stages what goes in (the Java runtime, WinSW, the launcher and its key, and
+; Built by build-installer.ps1, which stages what goes in (the Java runtime, the starter, the launcher and its key, and
 ; Relayarr: its jar and bundle.info, in app\) and passes Version and Stage.
-; What it installs is the runtime: the service runs the launcher (relaunch.jar, relaunch's), which runs
+; What it installs is the runtime: the starter (starter\) runs the launcher (relaunch.jar, relaunch's), which runs
 ; the Relayarr in app\ or a newer one it updated itself to, from Relayarr's signed bundles. So Setup is run again only for
-; a release that needs a newer runtime (Relayarr says so on its page and to Couchdog), or to bring the launcher to an
-; install from before it.
+; a release that needs a newer runtime (Relayarr says so on its page and to Couchdog).
 ;
 ; What it does, in order:
-;   1. "Ready to install": looks for Sonarr, Radarr, Prowlarr and SABnzbd on this PC (find-apps.ps1: their services,
-;      config files and ports) and shows what it found, each key read from the app's own config where it can be.
-;   2. Stops the service if it's there (an update), and ends any Java left running from its runtime, then puts the
-;      program in C:\Program Files\Relayarr.
-;   3. Registers the service (WinSW, relayarr-service.xml) as its own virtual account, NT SERVICE\Relayarr.
-;   4. Makes the data folder, C:\ProgramData\Relayarr, private to that account, SYSTEM and Administrators (it holds the
-;      apps' keys and the household's provider), and writes there what it found and the library folder chosen on the
-;      "Library folder" page (relayarr.env). Makes the library folder if it's new, writable by the service, readable by
-;      the PC's users, and changeable by no one else; an existing one only gets the service's write added.
-;   5. Lets other devices on private and work networks reach it through Windows Firewall: its java.exe, on its page's
-;      and HTTPS ports (8789 and 8790, or relayarr.env's), the apps' own pages' ports (8791-8794, and 8795-8798 over
-;      HTTPS), and mDNS (UDP 5353).
+;   1. "Library folder": where movies and shows go. "Ready to install": looks for Sonarr, Radarr, Prowlarr and SABnzbd on
+;      this PC (find-apps.ps1: their services, config files and ports) and shows what it found, each key read from the
+;      app's own config where it can be.
+;   2. Stops Relayarr if it's there (an update), then puts the program in %LOCALAPPDATA%\Programs\Relayarr.
+;   3. Writes what it found and the library folder in %LOCALAPPDATA%\Relayarr\relayarr.env. Makes the library folder if
+;      it's new, for them to change and the PC's other users to read (library.iss).
+;   4. Registers their own tasks (Relayarr.exe register): one starts it as they sign in, and again if it ends; one runs
+;      update.ps1, which only puts right an update that was cut off.
+;   5. Lets other devices reach it through Windows Firewall, for Relayarr's java.exe only, on every network profile:
+;      Windows calls a network Public unless someone says otherwise, and a rule for Private networks only leaves other
+;      devices unable to find it there. Everything on it needs a sign-in. The one thing Windows asks an administrator for,
+;      and only while there's no rule.
 ;   6. Starts it, waits until it answers, and offers to open its page, with the setup code Relayarr made in the link.
-; The Start menu gets Relayarr › Open, Show log and Reset password (the last two ask Windows for an administrator's say).
-; Uninstalling removes the service, the firewall rule and the program, and keeps the data folder (with the versions it
-; updated itself to, so an install again runs the newest it had).
-; Updates run the next version's installer over this one: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART.
+;   7. Says how to have Windows sign them in automatically, and what that means. It never turns it on.
+; The Start menu gets Relayarr › Open, Restart, Show log and Reset password. None asks for an administrator.
+; Uninstalling removes the tasks, the firewall rule and the program, and keeps the data folder, %LOCALAPPDATA%\Relayarr
+; (with the versions it updated itself to, so an install again runs the newest it had), and the library.
+;
+; Where Relayarr is still the Windows service it was (C:\Program Files\Relayarr), its data is moved instead of 1, 3, 5
+; and 6 (starter\Mover.cs), and the service runs on unless the new one answers. The administrator's yes is for this same
+; Setup, held so nothing can change it meanwhile, which has the move made from what it unpacks itself (/MOVE=<the process
+; it's for>): nothing in the person's profile, which any program of theirs can change, runs as an administrator. Run as
+; SYSTEM (a PC managed from elsewhere), Setup has it moved for whoever is signed in, or leaves it as it is. Where no move
+; was made, what it installed goes again, if the service answers (Relayarr.exe give-up). Setup and the uninstaller take the
+; move's lock, so neither changes anything in the middle of one.
+;
+; Updates run the next version's installer over this one, silently: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART.
+; /MOVING (the move's own, run as them): puts the program and the tasks in place, and starts nothing.
+; The uninstaller's /UNDOING: run by what has the move's lock already.
 
 #ifndef Version
   #error Pass the version: ISCC /DVersion=0.1.0 /DStage=<staged folder> relayarr.iss
@@ -33,18 +44,15 @@
 #ifndef Stage
   #error Pass the staged folder: ISCC /DVersion=0.1.0 /DStage=<staged folder> relayarr.iss
 #endif
-; Light or dark as Windows is; Theme=light or Theme=dark only for the pull request's pictures.
+; Light or dark as Windows is; Theme=light or Theme=dark only for pictures of it.
 #ifndef Theme
   #define Theme "dynamic"
 #endif
-
-; Preview: a build that installs nothing (no service, no firewall rule, nothing in Program Files) and walks through
-; its pages as if it did, for the pull request's pictures of them. Never shipped.
-#define Service "Relayarr"
+; A test's Setup, made in seconds.
+#ifndef Compression
+  #define Compression "lzma2/max"
+#endif
 #define Port "8789"
-#define HttpsPort "8790"
-#define AppsPort "8791"
-#define AppsHttpsPort "8795"
 
 [Setup]
 ; Never change: Windows knows an installed Relayarr by it, so a new version updates it rather than installing beside it.
@@ -58,25 +66,17 @@ VersionInfoVersion={#Version}
 VersionInfoDescription=Relayarr Setup
 VersionInfoProductName=Relayarr
 VersionInfoProductVersion={#Version}
-#ifdef Preview
-DefaultDirName={tmp}\RelayarrPreview
-Uninstallable=no
-CreateUninstallRegKey=no
-#else
-DefaultDirName={autopf}\Relayarr
-#endif
+; %LOCALAPPDATA%\Programs\Relayarr, where Windows has programs one person installs. Always: the firewall's rule names it.
+DefaultDirName={userpf}\Relayarr
 DefaultGroupName=Relayarr
 DisableProgramGroupPage=yes
-; Always C:\Program Files\Relayarr: what the service runs at boot must be where only Administrators may write.
 DisableDirPage=yes
 DisableWelcomePage=yes
-#ifdef Preview
 PrivilegesRequired=lowest
-#else
-PrivilegesRequired=admin
-#endif
+UsePreviousAppDir=no
 SetupArchitecture=x64
 ArchitecturesAllowed=x64compatible
+; Windows 10 1809 and Windows Server 2019, or later.
 MinVersion=10.0.17763
 SetupIconFile=relayarr.ico
 WizardImageFile=wizard-100.png,wizard-125.png,wizard-150.png,wizard-200.png
@@ -84,87 +84,259 @@ WizardSmallImageFile=wizard-small-100.png,wizard-small-125.png,wizard-small-150.
 UninstallDisplayIcon={app}\relayarr.ico
 UninstallDisplayName=Relayarr
 WizardStyle=modern {#Theme} windows11
-Compression=lzma2/max
+Compression={#Compression}
 SolidCompression=yes
+; Relayarr is stopped by PrepareToInstall below, not by Restart Manager.
 CloseApplications=no
 OutputBaseFilename=Relayarr-Setup-{#Version}
 
 [Messages]
-ReadyLabel1=Setup will install Relayarr to C:\Program Files\Relayarr and run it as a Windows service.
 WizardReady=Ready to install
 ButtonInstall=&Install
 WizardInstalling=Installing
 InstallingLabel=Please wait while Setup installs Relayarr.
-FinishedHeadingLabel=Relayarr is running.
+FinishedHeadingLabel=Relayarr is running
 ClickFinish=
 
+[Dirs]
+; Made before Inno does (CurStepChanged), so it's told to take it away again.
+Name: "{app}"; Flags: uninsalwaysuninstall
+
 [InstallDelete]
-; The last version's Relayarr and runtime, so nothing stale is left among them; where an install from before the
-; launcher kept its jar, beside the service; and the launcher from before relaunch, app-launcher.jar.
+; The last version's Relayarr and runtime, so nothing stale is left among them.
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
-Type: files; Name: "{app}\relayarr.jar"
-Type: files; Name: "{app}\app-launcher.jar"
 
 [Files]
-; Setup's own scripts first: the archive is one solid stream, so a file is only reached by unpacking all before it, and
+; Setup's own first: the archive is one solid stream, so a file is only reached by unpacking all before it, and
 ; find-apps.ps1 is wanted as the wizard opens (after the Java runtime, that took ~3 s).
 Source: "find-apps.ps1"; Flags: dontcopy
-Source: "wait-until-started.ps1"; Flags: dontcopy
+; For a move, by the Setup that installs nothing of its own (/MOVE, SYSTEM).
+Source: "{#Stage}\Relayarr.exe"; Flags: dontcopy
+Source: "{#Stage}\Relayarr.xml"; Flags: dontcopy
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
-#ifndef Preview
-[INI]
-; Relayarr › Open: its page on this PC.
-Filename: "{group}\Open.url"; Section: "InternetShortcut"; Key: "URL"; String: "http://localhost:{#Port}/"
-Filename: "{group}\Open.url"; Section: "InternetShortcut"; Key: "IconFile"; String: "{app}\relayarr.ico"
-Filename: "{group}\Open.url"; Section: "InternetShortcut"; Key: "IconIndex"; String: "0"
-
 [Icons]
-; Relayarr › Show log: its log, which holds the setup link until the account exists. Administrators only, as the data
-; folder is: Windows asks first.
-Name: "{group}\Show log"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
-  Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process -Verb RunAs notepad.exe -ArgumentList '{commonappdata}\Relayarr\logs\relayarr.out.log'"""; \
-  IconFilename: "{app}\relayarr.ico"; Comment: "Relayarr's log"
-; Relayarr › Reset password: the reset window (relayarr reset-password --window), as an administrator: the Relayarr
-; Setup installed, in Program Files, which only Administrators may write, never one from the data folder (which the
-; service can write). It keeps what a newer Relayarr the service updated itself to has in settings.json (keepUnknown).
-Name: "{group}\Reset password"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
-  Parameters: "-NoProfile -WindowStyle Hidden -Command ""Start-Process -Verb RunAs '{app}\runtime\bin\javaw.exe' -ArgumentList '-jar','\""{app}\app\relayarr.jar\""','reset-password','--window'"""; \
+Name: "{group}\Open"; Filename: "{app}\Relayarr.exe"; Parameters: "open"; Comment: "Relayarr's page"
+Name: "{group}\Restart"; Filename: "{app}\Relayarr.exe"; Parameters: "restart"; Comment: "Stops Relayarr and its apps, and starts them again"
+; Its log, which holds the setup link until the account exists.
+Name: "{group}\Show log"; Filename: "{sys}\notepad.exe"; Parameters: """{localappdata}\Relayarr\logs\relayarr.log"""; IconFilename: "{app}\relayarr.ico"; Comment: "Relayarr's log"
+; The reset window (relayarr reset-password --window), by the Relayarr Setup installed. It keeps what a newer Relayarr it
+; updated itself to has in settings.json (keepUnknown).
+Name: "{group}\Reset password"; Filename: "{app}\runtime\bin\javaw.exe"; Parameters: "-jar ""{app}\app\relayarr.jar"" reset-password --window"; \
   IconFilename: "{app}\relayarr.ico"; Comment: "A new password for Relayarr's account"
 
-#endif
-
 [UninstallDelete]
-Type: files; Name: "{group}\Open.url"
-; Where the launcher unpacked the version it ran, made afresh at each start: nothing of the household's.
-Type: filesandordirs; Name: "{commonappdata}\Relayarr\launcher\run"
+; Where update.ps1 downloads an installer, if one was left there, and its logs.
+Type: filesandordirs; Name: "{app}\updates"
+Type: filesandordirs; Name: "{app}\logs"
+Type: files; Name: "{app}\installing"
+; A test's own place to take releases from (update.ps1), never left behind.
+Type: files; Name: "{app}\update-source.txt"
+; Where the launcher unpacked the version it ran, made afresh at each start: nothing of theirs.
+Type: filesandordirs; Name: "{localappdata}\Relayarr\launcher\run"
 
 [Run]
 Filename: "{code:SetupLink}"; Description: "Open Relayarr in your browser"; Flags: postinstall shellexec nowait skipifsilent; Check: IsStarted
 
 [Code]
+{ Run: every command Setup waits for, with its wizard still movable meanwhile (never Exec's ewWaitUntilTerminated). }
+#include "run.iss"
+{ The library folder: whether the one chosen will do, and its permissions. }
+#include "library.iss"
+
+const
+  { What Relayarr.exe move-me and allow give when Windows asked and they said no, and what else a move can end with
+    (Mover.cs). }
+  TurnedDown = 1223;
+  LinkedFolder = 3;
+  NoSpace = 4;
+  CantUseFolder = 5;
+  NothingRuns = 6;
+  WinlogonKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';
+  MoveKey = 'SOFTWARE\Relayarr\Move';
+  { Gone with a restart: why one wasn't made. }
+  MoveNowKey = 'SOFTWARE\Relayarr-Now';
+  ServiceKey = 'SYSTEM\CurrentControlSet\Services\Relayarr';
+
 var
-  ServiceExisted: Boolean;
-  StoppedForUpdate: Boolean;
-  DataProblem: String;
+  { Installed for them already, so this is an update. }
+  Update: Boolean;
+  { Relayarr is still the Windows service it was, to move. }
+  ToMove: Boolean;
+  { Stopped by this Setup for an update, and so started again however Setup ends. }
+  Stopped: Boolean;
   Installed: Boolean;
-  Registered: Boolean;
   Started: Boolean;
+  { 1: another program has its port. 2: another account's Relayarr has. }
+  PortTaken: Integer;
+  Port: String;
+  { How the move ended (0: moved) and what stood in its way, and whether other devices are let in. }
+  MoveResult: Integer;
+  MoveWhy: String;
+  LetIn: Boolean;
   Address: String;
+  SignInPage: TOutputMsgWizardPage;
+  { Relayarr's one-time setup code, while there's no account. }
   SetupCode: String;
   { The apps found, for the Ready page: their names, whether found, and how. }
   FoundRows: TArrayOfString;
+  ShownFoundApps: Boolean;
   StepLabels: array[0..2] of TNewStaticText;
   LibraryPage: TInputQueryWizardPage;
   LibraryLabel: TNewStaticText;
-  { Whether Setup made the library folder (so it sets its permissions), rather than finding it there. }
-  LibraryMade: Boolean;
-  ShownFoundApps: Boolean;
+  { The starter's own lock, held while files are put in place: its task's five-minute look does nothing meanwhile, and
+    Windows lets go of it however Setup ends. }
+  StarterLock: Int64;
+  { The move's, one for the whole PC (Journal.cs): nothing is installed or uninstalled while a move is being made or undone. }
+  MoveLock: Int64;
+  { There from before those are let go of until the move has ended: what this put in place isn't an earlier move's to take
+    away (Mover.cs). }
+  SetupLock: Int64;
+  { This file, held open so nothing can put another in its place between Windows' question and the run. }
+  Held: TFileStream;
+
+function OpenProcessToken(Process: Int64; Access: Cardinal; var Token: Int64): Boolean;
+  external 'OpenProcessToken@advapi32.dll stdcall';
+function GetTokenInformation(Token: Int64; What: Integer; var Value: Cardinal; Length: Cardinal; var Returned: Cardinal): Boolean;
+  external 'GetTokenInformation@advapi32.dll stdcall';
+
+function OpenMutex(Attributes: Int64; Owned: Boolean; Name: String): Int64;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function OpenExistingMutex(Access: Cardinal; Inherit: Boolean; Name: String): Int64;
+  external 'OpenMutexW@kernel32.dll stdcall';
+function ReleaseMutex(Mutex: Int64): Boolean;
+  external 'ReleaseMutex@kernel32.dll stdcall';
+procedure ExitProcess(Code: Cardinal);
+  external 'ExitProcess@kernel32.dll stdcall';
+
+function Starter(const Params: String): Integer;
+begin
+  Result := Run(ExpandConstant('{app}\Relayarr.exe'), Params);
+end;
 
 function DataDir: String;
 begin
-  Result := ExpandConstant('{commonappdata}\Relayarr');
+  Result := ExpandConstant('{localappdata}\Relayarr');
+end;
+
+function Moving: Boolean;
+begin
+  Result := Pos('/MOVING', Uppercase(GetCmdTail)) > 0;
+end;
+
+{ Their SID, as the starter's lock is named by it. }
+function GetSidOfMe: String;
+var
+  Output: TExecOutput;
+  Code, At: Integer;
+begin
+  Result := '';
+  if ExecAndCaptureOutput(ExpandConstant('{sys}\whoami.exe'), '/user /fo csv /nh', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+  begin
+    Result := Trim(StringJoin('', Output.StdOut));
+    At := Pos('"S-1-', Result);
+    Result := Copy(Result, At + 1, Length(Result) - At - 1);
+  end;
+end;
+
+{ Run with "Run as administrator", or from an administrator's window: it would install for whoever said yes, who may not
+  be who's signed in, and run there as an administrator. Not so where Windows asks nothing (UAC off): that's just them. }
+function Elevated: Boolean;
+var
+  Token: Int64;
+  Kind, Returned: Cardinal;
+begin
+  Result := False;
+  if OpenProcessToken(-1, 8, Token) then
+  begin
+    { TokenElevationType: 2, the whole half of an administrator's two. }
+    Result := GetTokenInformation(Token, 18, Kind, 4, Returned) and (Kind = 2);
+    CloseHandle(Token);
+  end;
+end;
+
+{ Has the move made, by the starter unpacked here, for who runs process Pid, or for whoever is signed in. Setup's log says
+  why it wasn't, as whoever reads an update's log has only that one. }
+function MoveIt(const Setup, Pid: String): Integer;
+var
+  Lines: TArrayOfString;
+  I, Before: Integer;
+  MoveLog: String;
+begin
+  MoveLog := ExpandConstant('{commonpf}\Relayarr\logs\move.log');
+  Before := 0;
+  if LoadStringsFromFile(MoveLog, Lines) then
+    Before := GetArrayLength(Lines);
+  ExtractTemporaryFile('Relayarr.exe');
+  ExtractTemporaryFile('Relayarr.xml');
+  Result := Run(ExpandConstant('{tmp}\Relayarr.exe'), 'begin "' + Setup + '" ' + Pid);
+  if (Result <> 0) and LoadStringsFromFile(MoveLog, Lines) then
+    for I := Before to GetArrayLength(Lines) - 1 do
+      Log(Lines[I]);
+end;
+
+{ Ends Setup here with Code: one that installs nothing would otherwise end with 1, a failure, whatever it did. }
+procedure EndWith(Code: Integer);
+begin
+  DelTree(ExpandConstant('{tmp}'), True, True, True);
+  ExitProcess(Code);
+end;
+
+{ The service is gone, or about to be (Windows waits for whatever has it open), or only its leaving is left, which is the
+  move's own task's to do. }
+function HasMoved: Boolean;
+var
+  Deleted: Cardinal;
+  Phase: String;
+begin
+  Result := not RegKeyExists(HKLM, ServiceKey)
+    or (RegQueryDWordValue(HKLM, ServiceKey, 'DeleteFlag', Deleted) and (Deleted = 1))
+    or (RegQueryStringValue(HKLM, MoveKey, 'Phase', Phase) and (Phase = 'moved'));
+end;
+
+{ False when one is being made or undone just now. Only where there can be one. Let go of with Setup's end, at the latest. }
+function TakeMoveLock: Boolean;
+begin
+  Result := True;
+  if not RegKeyExists(HKLM, ServiceKey) and not RegKeyExists(HKLM, MoveKey) then
+    Exit;
+  MoveLock := OpenExistingMutex($100001, False, 'Global\Relayarr-Move');
+  if MoveLock = 0 then
+    MoveLock := OpenMutex(0, False, 'Global\Relayarr-Move');
+  if MoveLock <> 0 then
+    case WaitForSingleObject(MoveLock, 10000) of
+      0, 128: Exit;
+    end;
+  Result := False;
+  if MoveLock <> 0 then
+    CloseHandle(MoveLock);
+  MoveLock := 0;
+end;
+
+const
+  MovingNow = 'Relayarr is being updated right now. Try again in a few minutes.';
+
+function InitializeSetup: Boolean;
+begin
+  Result := True;
+  Update := FileExists(ExpandConstant('{userpf}\Relayarr\Relayarr.exe'));
+  ToMove := not HasMoved;
+  if ExpandConstant('{param:MOVE}') <> '' then
+    EndWith(MoveIt(ExpandConstant('{srcexe}'), IntToStr(StrToInt(ExpandConstant('{param:MOVE}')))))
+  else if Pos('\config\systemprofile', Lowercase(ExpandConstant('{localappdata}'))) > 0 then
+  begin
+    { SYSTEM. Moved or not, there's nothing here to install for it. }
+    if ToMove then
+      EndWith(MoveIt(ExpandConstant('{srcexe}'), ''))
+    else
+      EndWith(0);
+  end
+  else if Elevated then
+  begin
+    SuppressibleMsgBox('Open Setup without "Run as administrator". Relayarr installs for the person who opens it.', mbError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;
 
 function EnvFile: String;
@@ -178,8 +350,7 @@ begin
   Result := RemoveBackslashUnlessRoot(Trim(LibraryPage.Values[0]));
 end;
 
-{ KEY's value in relayarr.env, else Default: so the firewall rule follows ports changed there, and an update offers the
-  library folder already in use. }
+{ KEY's value in relayarr.env, else Default: so an update offers the library folder already in use. }
 function EnvValue(const Key, Default: String): String;
 var
   Lines: TArrayOfString;
@@ -187,7 +358,7 @@ var
   Line: String;
 begin
   Result := Default;
-  if LoadStringsFromFile(ExpandConstant('{commonappdata}\Relayarr\relayarr.env'), Lines) then
+  if LoadStringsFromFile(EnvFile, Lines) then
     for I := 0 to GetArrayLength(Lines) - 1 do
     begin
       Line := Trim(Lines[I]);
@@ -201,32 +372,9 @@ begin
     end;
 end;
 
-function ServiceInstalled: Boolean;
-begin
-  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\{#Service}');
-end;
-
-#include "run.iss"
-#include "library.iss"
-
-function Sys(const Exe: String): String;
-begin
-  Result := ExpandConstant('{sys}\') + Exe;
-end;
-
 function PowerShell: String;
 begin
-  Result := Sys('WindowsPowerShell\v1.0\powershell.exe');
-end;
-
-function ServiceRunning: Boolean;
-var
-  Output: TExecOutput;
-  Code: Integer;
-begin
-  Result := False;
-  if ServiceInstalled and ExecAndCaptureOutput(Sys('sc.exe'), 'query {#Service}', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
-    Result := (Pos('STOPPED', Uppercase(StringJoin(' ', Output.StdOut))) = 0);
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
 end;
 
 function FoundFile: String;
@@ -243,15 +391,6 @@ var
   Script: String;
   Code: Integer;
 begin
-#ifdef Preview
-  { A preview's example: two found, two not. }
-  SetArrayLength(FoundRows, 4);
-  FoundRows[0] := 'sonarr|1|Windows service - key read from C:\ProgramData\Sonarr\config.xml|http://localhost:8989';
-  FoundRows[1] := 'radarr|1|Windows service - key read from C:\ProgramData\Radarr\config.xml|http://localhost:7878';
-  FoundRows[2] := 'prowlarr|0|Relayarr can install it for you|';
-  FoundRows[3] := 'sabnzbd|0|Relayarr can install it for you|';
-  Exit;
-#endif
   ExtractTemporaryFile('find-apps.ps1');
   Script := ExpandConstant('{tmp}\find-apps.ps1');
   Exec(PowerShell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script + '" -Found "' + FoundFile +
@@ -265,7 +404,6 @@ procedure FinishFindingApps;
 var
   Waited: Integer;
 begin
-#ifndef Preview
   if not FileExists(FoundFile) then
   begin
     WizardForm.NextButton.Enabled := False;
@@ -280,7 +418,6 @@ begin
   end;
   if not LoadStringsFromFile(FoundFile, FoundRows) then
     SetArrayLength(FoundRows, 0);
-#endif
 end;
 
 function Field(const Row: String; Index: Integer): String;
@@ -325,6 +462,23 @@ begin
       Result := True;
 end;
 
+{ What Setup will do, on the last page before it does. Said as it opens, when Inno puts its own words there. }
+procedure SayWhatItWillDo;
+begin
+  if ToMove then
+    WizardForm.ReadyLabel.Caption :=
+      'Relayarr will be updated. Your settings, apps and download history are kept.' + #13#10#13#10 +
+      'Relayarr and its apps will now run only while you''re signed in to this PC. Downloads wait until you are.' + #13#10#13#10 +
+      'When Windows asks for permission, choose Yes. Click Install to continue.'
+  else if Update then
+    WizardForm.ReadyLabel.Caption := 'Relayarr will be updated. Your settings are kept.'
+  else
+    WizardForm.ReadyLabel.Caption :=
+      'Relayarr will run in the background while you''re signed in to this PC. When Windows asks for permission, choose Yes. ' +
+      'Couchdog and your other devices can then connect.';
+  WizardForm.ReadyLabel.AdjustHeight;
+end;
+
 { The Ready page, under the heading "Apps on this PC": one row for each app, "Sonarr · found" with how, or "· not
   found" with "Relayarr can install it for you". With none found, that in one line instead, with no list. Then that the
   choice is made in the browser, after setup. }
@@ -337,7 +491,8 @@ var
 begin
   Page := WizardForm.ReadyPage;
   WizardForm.ReadyMemo.Visible := False;
-  Top := WizardForm.ReadyMemo.Top;
+  SayWhatItWillDo;
+  Top := WizardForm.ReadyLabel.Top + WizardForm.ReadyLabel.Height + ScaleY(12);
   if AnyFound then
   begin
     Name := TNewStaticText.Create(WizardForm);
@@ -346,7 +501,7 @@ begin
     Name.Top := Top;
     Name.Font.Style := [fsBold];
     Name.Caption := 'Apps on this PC';
-    Top := Top + ScaleY(28);
+    Top := Top + ScaleY(24);
   end
   else
   begin
@@ -378,11 +533,11 @@ begin
     How := TNewStaticText.Create(WizardForm);
     How.Parent := Page;
     How.Left := WizardForm.ReadyMemo.Left + ScaleX(18);
-    How.Top := Top + ScaleY(18);
+    How.Top := Top + ScaleY(16);
     How.Width := WizardForm.ReadyMemo.Width - ScaleX(18);
     How.AutoSize := False;
     How.Caption := Field(FoundRows[I], 2);
-    Top := Top + ScaleY(44);
+    Top := Top + ScaleY(37);
   end;
   LibraryLabel := TNewStaticText.Create(WizardForm);
   LibraryLabel.Parent := Page;
@@ -392,7 +547,7 @@ begin
   Name := TNewStaticText.Create(WizardForm);
   Name.Parent := Page;
   Name.Left := WizardForm.ReadyMemo.Left;
-  Name.Top := Top + ScaleY(32);
+  Name.Top := Top + ScaleY(28);
   Name.Caption := 'You''ll choose which apps Relayarr runs after setup, in your browser.';
 end;
 
@@ -406,10 +561,6 @@ begin
   if BrowseForFolder('Choose the folder for your movies and shows.', Dir, True) then
     LibraryPage.Values[0] := Dir;
 end;
-
-{ Windows' kind of disk of a drive: 3 is a fixed (local) one, never a mapped network drive, which the service can't see. }
-function GetDriveType(Root: String): Cardinal;
-  external 'GetDriveTypeW@kernel32.dll stdcall';
 
 { The folder to offer for the library: the one already in use (relayarr.env), else a Media folder that's already on a
   local drive, else C:\Media. Couchdog, when it's on this PC, finds each of those by itself: it looks in C:\Media and at
@@ -472,8 +623,13 @@ begin
     StepLabels[I].Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(20 + I * 26);
   end;
   StepLabels[0].Caption := '      Copying files';
-  StepLabels[1].Caption := '      Relayarr service';
-  StepLabels[2].Caption := '      Firewall rule';
+  if ToMove then
+    StepLabels[1].Caption := '      Moving your settings and apps'
+  else
+    StepLabels[1].Caption := '      Letting your other devices connect';
+  StepLabels[2].Caption := '      Starting Relayarr';
+  if ToMove then
+    Exit;
   Note := TNewStaticText.Create(WizardForm);
   Note.Parent := WizardForm.InstallingPage;
   Note.Left := WizardForm.ProgressGauge.Left;
@@ -501,65 +657,71 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  Steps: String;
+  HelloOnly: Cardinal;
+  N: Integer;
 begin
+  { The files' names aren't shown as they're copied: they mean nothing to whoever is installing. The bar shows it's moving. }
+  WizardForm.FilenameLabel.Visible := False;
   InsetHeaderIcon;
   MakeLibraryPage;
-  StartFindingApps;
+  if not ToMove and not Moving then
+    StartFindingApps;
   ShowSteps;
-end;
 
-const
-  DRIVE_NO_ROOT_DIR = 1;
-  DRIVE_REMOTE = 4;
-
-{ Whether the library folder chosen will do, said on the page if not: a folder, not a whole drive; on this PC, or a
-  network share the service can reach. A mapped drive letter is per signed-in person, so the service (and this elevated
-  Setup) never sees it: the share's own address is asked for instead. A share's address is allowed after saying that
-  the service reaches it as this PC's own account. }
-function LibraryAllowed: Boolean;
-var
-  Dir, Share: String;
-begin
-  Result := True;
-  Dir := MediaDir;
-  Share := '\\server\share\Media';
-  if not (((Length(Dir) >= 3) and (Dir[2] = ':') and (Dir[3] = '\')) or ((Length(Dir) > 2) and (Copy(Dir, 1, 2) = '\\'))) then
+  N := 1;
+  { Windows leaves netplwiz's box out while it takes only Windows Hello for Microsoft accounts. }
+  if RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device', 'DevicePasswordLessBuildVersion', HelloOnly) and (HelloOnly = 2) then
   begin
-    MsgBox('Give the folder''s full path, like C:\Media.', mbError, MB_OK);
-    Result := False;
-  end
-  else if (Length(Dir) = 3) and (Dir[2] = ':') then
-  begin
-    MsgBox('Choose a folder on ' + Dir + ', not the whole drive: ' + Dir + 'Media, for example.', mbError, MB_OK);
-    Result := False;
-  end
-  else if Copy(Dir, 1, 2) = '\\' then
-    Result := TaskDialogMsgBox('A network share',
-      'Relayarr''s service reaches ' + Dir + ' as this PC''s own account (' + GetComputerNameString + '$), so the share ' +
-      'must let that account read and write.', mbConfirmation, MB_OKCANCEL, ['Continue anyway', 'Choose another folder'], 0) = IDOK
-  else if (Length(Dir) >= 2) and (Dir[2] = ':') and (GetDriveType(Copy(Dir, 1, 2) + '\') = DRIVE_REMOTE) then
-  begin
-    MsgBox(Copy(Dir, 1, 2) + ' is a network drive, which Relayarr''s service can''t see. Give the share''s own address ' +
-      'instead, like ' + Share + '.', mbError, MB_OK);
-    Result := False;
-  end
-  else if (Length(Dir) >= 2) and (Dir[2] = ':') and (GetDriveType(Copy(Dir, 1, 2) + '\') = DRIVE_NO_ROOT_DIR) then
-  begin
-    MsgBox('There''s no drive ' + Copy(Dir, 1, 2) + ' on this PC. If it''s a network drive, give the share''s own ' +
-      'address instead, like ' + Share + '.', mbError, MB_OK);
-    Result := False;
+    Steps := '1. Open Settings > Accounts > Sign-in options. Turn off "For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device".' + #13#10;
+    N := 2;
   end;
+  Steps := Steps + IntToStr(N) + '. Press Windows+R, type netplwiz, then press Enter.' + #13#10 +
+    IntToStr(N + 1) + '. Choose your name. Clear "Users must enter a user name and password to use this computer", then click Apply.' + #13#10 +
+    IntToStr(N + 2) + '. Type your password, not your PIN, then click OK.';
+  SignInPage := CreateOutputMsgPage(wpInstalling, 'Sign in automatically',
+    'Relayarr starts when you sign in to this PC.',
+    'After a restart or a power cut, Relayarr and its apps are off until you sign in. Windows can sign you in automatically.' + #13#10#13#10 +
+    'Anyone who can get to this PC can then use it without a password.' + #13#10#13#10 +
+    'To turn it on:' + #13#10 + Steps + #13#10#13#10 +
+    'If you don''t see that box, sign in after each restart.');
 end;
 
-{ On leaving the Library folder page (its folder checked first, by LibraryNextClick): the apps found, on the Ready
-  page (once). }
-{ The Library folder page's own Next: the folder checked before Setup's own check of it (which would say only "does
-  not exist or is not accessible" for a mapped drive or a share). }
-function LibraryNextClick(Sender: TWizardPage): Boolean;
+{ Whether Windows signs them in automatically already. }
+function SignsInAutomatically: Boolean;
+var
+  On, Name: String;
 begin
-  Result := LibraryAllowed;
+  Result := RegQueryStringValue(HKLM, WinlogonKey, 'AutoAdminLogon', On) and (On = '1')
+    and RegQueryStringValue(HKLM, WinlogonKey, 'DefaultUserName', Name)
+    and (CompareText(Name, GetUserNameString) = 0);
 end;
 
+function IsStarted: Boolean;
+begin
+  Result := Started;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := ((PageID = SignInPage.ID) and (not Started or (Update and not ToMove) or SignsInAutomatically))
+    { A move keeps the library folder and the apps as they are. }
+    or ((PageID = LibraryPage.ID) and (ToMove or Moving));
+end;
+
+{ The Library folder page's own Next: the folder checked before Setup's own check of it (which would say only "does
+  not exist or is not accessible"). }
+function LibraryNextClick(Sender: TWizardPage): Boolean;
+var
+  Dir: String;
+begin
+  Dir := MediaDir;
+  Result := LibraryAllowed(Dir);
+  LibraryPage.Values[0] := Dir;
+end;
+
+{ On leaving the Library folder page: the apps found, on the Ready page (once). }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -571,15 +733,10 @@ begin
   end;
 end;
 
-function IsStarted: Boolean;
-begin
-  Result := Started;
-end;
-
 { The link to open: the page, with the one-time setup code while the account isn't made yet. }
 function SetupLink(Param: String): String;
 begin
-  Result := 'http://localhost:' + EnvValue('RELAYARR_PORT', '{#Port}') + '/';
+  Result := 'http://localhost:' + Port + '/';
   if SetupCode <> '' then
     Result := Result + 'welcome?code=' + SetupCode;
 end;
@@ -628,253 +785,251 @@ begin
   SaveStringsToFile(EnvFile, Kept, False);
 end;
 
-function WaitUntilAnswering: Boolean;
-var
-  Script, AddressFile: String;
-  Lines: TArrayOfString;
-begin
-  ExtractTemporaryFile('wait-until-started.ps1');
-  Script := ExpandConstant('{tmp}\wait-until-started.ps1');
-  AddressFile := ExpandConstant('{tmp}\address.txt');
-  Result := Run(PowerShell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + Script +
-    '" -Port ' + EnvValue('RELAYARR_PORT', '{#Port}') + ' -Seconds 90 -AddressFile "' + AddressFile + '"') = 0;
-  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 0) then
-    Address := Trim(Lines[0]);
-end;
-
-{ Ends any program still running from this install's Java once the service has stopped: one left behind (a launcher or
-  Relayarr from an older version's stop) would hold runtime\java.exe, the ports and the apps. Its apps (upstream's
-  builds, in Relayarr's Job object) end with it. }
-procedure EndLeftovers;
-begin
-  Run(PowerShell, ExpandConstant('-NoProfile -NonInteractive -Command "' +
-    'Get-CimInstance Win32_Process -Filter ''Name=''''java.exe'''''' | ' +
-    'Where-Object {{ $_.ExecutablePath -like ''{app}\runtime\*'' } | ' +
-    'ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }"'));
-end;
-
+{ An update stops Relayarr first, so its files can be replaced; one that won't stop stops the update before anything
+  changes, rather than leave a Relayarr half replaced. Then it's kept from starting until they're in place. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Tries: Integer;
 begin
   Result := '';
-  ServiceExisted := ServiceInstalled;
-  if ServiceRunning then
+  { The move's own has it held for it. }
+  if not Moving and not TakeMoveLock then
   begin
-    StoppedForUpdate := True;
-    Run(Sys('net.exe'), 'stop {#Service}');
-    if ServiceRunning then
-      Result := 'Relayarr didn''t stop, so it can''t be updated just now. Try again in a minute.';
-  end;
-#ifndef Preview
-  if Result = '' then
-    EndLeftovers;
-#endif
-end;
-
-function RegisterService: Boolean;
-begin
-  Result := ServiceExisted;
-  if Result then
+    Result := MovingNow;
     Exit;
-  Result := Run(ExpandConstant('{app}\relayarr-service.exe'), 'install') = 0;
-  if Result then
-    Result := Run(Sys('sc.exe'), 'config {#Service} obj= "NT SERVICE\{#Service}"') = 0;
-end;
-
-function SecureDataFolder: Boolean;
-begin
-  Result := (Run(Sys('icacls.exe'), '"' + DataDir + '" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F "NT SERVICE\{#Service}:(OI)(CI)F"') = 0)
-    and (Run(Sys('icacls.exe'), '"' + DataDir + '" /setowner *S-1-5-32-544') = 0);
-end;
-
-function DataFolderIsRelayarrs: Boolean;
-begin
-  Result := Run(PowerShell, '-NoProfile -NonInteractive -Command "' +
-    '$o = (Get-Acl -LiteralPath ''' + DataDir + ''').GetOwner([Security.Principal.SecurityIdentifier]).Value; ' +
-    '$s = ([Security.Principal.NTAccount]''NT SERVICE\{#Service}'').Translate([Security.Principal.SecurityIdentifier]).Value; ' +
-    'if ($o -in ''S-1-5-32-544'', ''S-1-5-18'', $s) { exit 0 } else { exit 1 }"') = 0;
-end;
-
-function MakeDataFolder: Boolean;
-begin
-  if not DirExists(DataDir) then
+  end;
+  StarterLock := OpenMutex(0, False, 'Global\Relayarr-' + GetSidOfMe);
+  for Tries := 1 to 3 do
   begin
-    if not ForceDirectories(DataDir) or not SecureDataFolder then
+    if Update then
     begin
-      RemoveDir(DataDir);
-      DataProblem := 'Its data folder, ' + DataDir + ', couldn''t be made private. Run Setup again.';
+      Stopped := True;
+      Starter('stop');
     end;
-  end
-  else if not DataFolderIsRelayarrs then
-    DataProblem := DataDir + ' belongs to another account, so Relayarr doesn''t use it. Move it away (or delete it), then run Setup again.'
-  else if not ServiceExisted and not SecureDataFolder then
-    DataProblem := 'Its data folder, ' + DataDir + ', couldn''t be made private. Run Setup again.';
-  Result := DataProblem = '';
-  if not Result then
-    Log(DataProblem);
+    { Its task may have started it again just then. Left behind by one that was ended (128), it's free. }
+    case WaitForSingleObject(StarterLock, 2000) of
+      0, 128: Exit;
+    end;
+  end;
+  Result := 'Couldn''t stop Relayarr to update it. Restart this PC, then try again.';
 end;
 
-{ The library folder the apps Relayarr runs keep movies and shows in (and download to, on the same disk, so imports are
-  hardlinks), made where it isn't there yet, with the permissions LibraryPermissions says. }
-procedure MakeMediaFolder;
+procedure LetItRun;
+begin
+  if StarterLock <> 0 then
+  begin
+    ReleaseMutex(StarterLock);
+    CloseHandle(StarterLock);
+    StarterLock := 0;
+  end;
+  if MoveLock <> 0 then
+  begin
+    ReleaseMutex(MoveLock);
+    CloseHandle(MoveLock);
+    MoveLock := 0;
+  end;
+end;
+
+{ The file Windows asks about, and runs: this one, held so it can't be changed, or a copy of it where an administrator
+  may not reach it (a network drive is one person's). }
+function SetupToAskFor: String;
+begin
+  Result := ExpandConstant('{srcexe}');
+  if (Copy(Result, 1, 2) = '\\') or (GetDriveType(ExtractFileDrive(Result) + '\') = 4) then
+  begin
+    Result := ExpandConstant('{tmp}\Relayarr-Setup.exe');
+    CopyFile(ExpandConstant('{srcexe}'), Result, False);
+  end;
+  Held := TFileStream.Create(Result, fmOpenRead or fmShareDenyWrite);
+end;
+
+procedure StartIt;
 var
-  Permissions: String;
+  AddressFile: String;
+  Lines: TArrayOfString;
 begin
-  LibraryMade := not DirExists(MediaDir);
-  ForceDirectories(MediaDir);
-  Permissions := LibraryPermissions(MediaDir, LibraryMade);
-  if Permissions = '' then
-    Log('The library is on a network share: its permissions are the share''s')
-  else
-    Run(Sys('icacls.exe'), Permissions);
-end;
-
-procedure SetStartWithWindows(Start: Boolean);
-begin
-  if Start then
-    Run(Sys('sc.exe'), 'config {#Service} start= delayed-auto')
-  else
-    Run(Sys('sc.exe'), 'config {#Service} start= demand');
-end;
-
-{ The four apps' ports from the first, as a range (none when it's off or not a port). }
-function AppRange(First: String): String;
-var
-  N: Integer;
-begin
-  N := StrToIntDef(First, 0);
-  if N > 0 then
-    Result := ',' + IntToStr(N) + '-' + IntToStr(N + 3)
-  else
-    Result := '';
-end;
-
-{ Its page's port and HTTPS's, and the apps' own pages' ports, as relayarr.env has them (HTTPS's left out when it's off). }
-function Ports: String;
-var
-  Https: String;
-  HttpsOn: Boolean;
-begin
-  Result := EnvValue('RELAYARR_PORT', '{#Port}');
-  Https := Lowercase(EnvValue('RELAYARR_HTTPS_PORT', '{#HttpsPort}'));
-  HttpsOn := (Pos(',' + Lowercase(EnvValue('RELAYARR_HTTPS', 'on')) + ',', ',off,false,no,none,0,') = 0) and (StrToIntDef(Https, 0) > 0);
-  if HttpsOn then
-    Result := Result + ',' + Https;
-  Result := Result + AppRange(EnvValue('RELAYARR_APPS_PORT', '{#AppsPort}'));
-  if HttpsOn then
-    Result := Result + AppRange(EnvValue('RELAYARR_APPS_HTTPS_PORT', '{#AppsHttpsPort}'));
-end;
-
-{ Other devices on private and work networks (never public ones: a café's Wi-Fi) reach its java.exe on its own ports
-  only: the page and HTTPS over TCP, and mDNS (UDP 5353) so Couchdog finds it. Both rules are named Relayarr, so one
-  delete removes both. }
-procedure AllowThroughFirewall;
-var
-  Rule: String;
-begin
-  Rule := ExpandConstant('advfirewall firewall add rule name="Relayarr" dir=in action=allow profile=private,domain enable=yes program="{app}\runtime\bin\java.exe"');
-  Run(Sys('netsh.exe'), 'advfirewall firewall delete rule name="Relayarr"');
-  Run(Sys('netsh.exe'), Rule + ' protocol=TCP localport=' + Ports + ' description="Relayarr: its page, Couchdog over HTTPS, and the apps opened from its page."');
-  Run(Sys('netsh.exe'), Rule + ' protocol=UDP localport=5353 description="Relayarr: found on the network by mDNS."');
+  { Starting can take a while (seconds, or a minute on a busy PC): the bar moves meanwhile, and Run keeps the wizard
+    movable, so it doesn't look stuck. }
+  WizardForm.StatusLabel.Caption := 'Starting Relayarr. This can take a minute...';
+  AddressFile := ExpandConstant('{tmp}\address.txt');
+  { After a move too: one made meanwhile may have been for someone else. }
+  PortTaken := Starter('port "' + AddressFile + '"');
+  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 0) then
+    Port := Trim(Lines[0]);
+  { Where it's taken, its task tries again by itself. }
+  if (PortTaken <> 0) or (Starter('start') <> 0) then
+    Exit;
+  Started := Starter('wait "' + AddressFile + '"') = 0;
+  if Started then
+    ReadSetupCode;
+  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 1) then
+    Address := 'http://' + Trim(Lines[0]) + ':' + Trim(Lines[1]);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Window: String;
 begin
-#ifdef Preview
-  if CurStep = ssPostInstall then
+  { Cut off after this, the starter has it all put in place again (Runner.cs). }
+  if CurStep = ssInstall then
   begin
-    Installed := True;
-    StepDone(0);
-    StepDone(1);
-    WizardForm.StatusLabel.Caption := 'Adding the firewall rule...';
-    WizardForm.ProgressGauge.Style := npbstMarquee;
-    // A step's worth of waiting that, like the real steps' Run, keeps the window answering.
-    Pause(5000);
-    WizardForm.ProgressGauge.Style := npbstNormal;
-    StepDone(2);
-    Started := True;
-    SetupCode := 'ABCD-EFGH-JKMN';
-    Address := '192.168.1.20';
+    ForceDirectories(ExpandConstant('{app}'));
+    SaveStringToFile(ExpandConstant('{app}\installing'), '', False);
   end;
-  Exit;
-#endif
-  if CurStep = ssPostInstall then
+  if CurStep <> ssPostInstall then
+    Exit;
+  Installed := True;
+  Starter('register');
+  DeleteFile(ExpandConstant('{app}\installing'));
+  if ToMove and not Moving then
+    SetupLock := OpenMutex(0, False, 'Global\Relayarr-Setup-' + GetSidOfMe);
+  LetItRun;
+  if Moving then
+    Exit;
+  StepDone(0);
+  if not ToMove then
   begin
-    Installed := True;
-    StepDone(0);
-    WizardForm.StatusLabel.Caption := 'Setting up the Relayarr service...';
-    Registered := RegisterService;
-    if Registered then
-      SetStartWithWindows(MakeDataFolder);
-    if Registered and (DataProblem = '') then
-    begin
-      WriteEnv;
-      MakeMediaFolder;
+    WriteEnv;
+    MakeLibraryFolder(MediaDir, GetSidOfMe);
+  end;
+  WizardForm.ProgressGauge.Style := npbstMarquee;
+  Window := IntToStr(WizardForm.Handle);
+  if ToMove then
+  begin
+    WizardForm.StatusLabel.Caption := 'Moving your settings and apps. This can take a few minutes...';
+    MoveResult := Starter('move-me "' + SetupToAskFor + '" ' + IntToStr(GetCurrentProcessId) + ' ' + Window);
+    CloseHandle(SetupLock);
+    { What it waited for may have been ended once the new one had answered. }
+    if HasMoved then
+      MoveResult := 0;
+    if MoveResult <> 0 then
+      RegQueryStringValue(HKLM, MoveNowKey, 'Why', MoveWhy)
+    else
+      LetIn := Starter('lets-in') = 0;
+  end
+  else if WizardSilent then
+    { An update nobody is there to see: never a question from Windows. }
+    LetIn := True
+  else
+  begin
+    WizardForm.StatusLabel.Caption := 'Letting your other devices connect...';
+    LetIn := Starter('allow ' + Window) = 0;
+  end;
+  if MoveResult = 0 then
+  begin
+    if LetIn then
       StepDone(1);
-      WizardForm.StatusLabel.Caption := 'Adding the firewall rule...';
-      WizardForm.ProgressGauge.Style := npbstMarquee;
-      AllowThroughFirewall;
-      WizardForm.ProgressGauge.Style := npbstNormal;
+    StartIt;
+    if Started then
       StepDone(2);
-      WizardForm.StatusLabel.Caption := 'Starting Relayarr. This can take a minute...';
-      WizardForm.FilenameLabel.Caption := '';
-      WizardForm.ProgressGauge.Style := npbstMarquee;
-      Started := Run(Sys('net.exe'), 'start {#Service}') = 0;
-      if Started then
-        Started := WaitUntilAnswering;
-      if Started then
-        ReadSetupCode;
-      WizardForm.ProgressGauge.Style := npbstNormal;
-    end;
+  end;
+  WizardForm.ProgressGauge.Style := npbstNormal;
+  Log(Format('Answering: %d', [Ord(Started)]));
+end;
+
+{ Ends as it began where it didn't get there: an update that stopped Relayarr and was cancelled, or failed part way,
+  starts it again; a move that wasn't made leaves only the service, where that answers. }
+procedure DeinitializeSetup;
+begin
+  LetItRun;
+  if Stopped and not Installed then
+    Starter('start')
+  else if MoveResult <> 0 then
+  begin
+    { It looks again at what's there, as a move may have been made since (Mover.cs). From here, as what it takes away
+      can't be what runs it. }
+    ExtractTemporaryFile('Relayarr.exe');
+    ExtractTemporaryFile('Relayarr.xml');
+    Run(ExpandConstant('{tmp}\Relayarr.exe'), 'give-up');
   end;
 end;
 
-procedure DeinitializeSetup;
+{ A move that wasn't made is a failure to whoever ran Setup silently. }
+function GetCustomSetupExitCode: Integer;
 begin
-  if StoppedForUpdate and not Installed then
-    Run(Sys('net.exe'), 'start {#Service}');
+  Result := Ord((MoveResult <> 0) or (Installed and not Moving and not Started));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 var
-  Url: String;
+  Words: String;
+  Below: Integer;
 begin
   if CurPageID = LibraryPage.ID then
     LibraryPage.OnNextButtonClick := @LibraryNextClick;
   if CurPageID = wpReady then
-    LibraryLabel.Caption := 'Library folder: ' + MediaDir;
-  if CurPageID = wpFinished then
   begin
-    if Address = '' then
-      Address := GetComputerNameString;
-    Url := 'http://' + Address + ':' + EnvValue('RELAYARR_PORT', '{#Port}') + '/';
-    if SetupCode <> '' then
-      Url := Url + 'welcome?code=' + SetupCode;
-    if DataProblem <> '' then
-      WizardForm.FinishedLabel.Caption := 'Relayarr is installed, but it hasn''t started.' + #13#10#13#10 + DataProblem
-    else if not Started then
-      WizardForm.FinishedLabel.Caption := 'Relayarr is installed, but it hasn''t started yet.' + #13#10#13#10 +
-        'Its log is in ' + DataDir + '\logs (Start menu: Relayarr › Show log).'
-    else if ServiceExisted then
-      WizardForm.FinishedLabel.Caption := 'Setup has updated Relayarr, and it''s running again.' + #13#10#13#10 +
-        'Open Relayarr from this PC or any device on your network:' + #13#10 + Url
-    else
-      WizardForm.FinishedLabel.Caption := 'Setup has installed Relayarr as a Windows service. It starts with Windows, before anyone signs in.' + #13#10#13#10 +
-        'Open Relayarr from this PC or any device on your network:' + #13#10 + Url + #13#10#13#10 +
-        'Next, create your admin account in the browser, then connect Relayarr to Couchdog.';
-    // Setup sized the label for its own words before this ran: fit it to these, and put the checkbox under them.
-    WizardForm.FinishedLabel.AdjustHeight;
-    WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
+    SayWhatItWillDo;
+    WizardForm.ReadyMemo.Visible := False;
+    if not ToMove then
+      LibraryLabel.Caption := 'Library folder: ' + MediaDir;
   end;
+  if CurPageID <> wpFinished then
+    Exit;
+  if MoveResult = NothingRuns then
+    WizardForm.FinishedHeadingLabel.Caption := 'Relayarr isn''t running'
+  else if MoveResult <> 0 then
+    WizardForm.FinishedHeadingLabel.Caption := 'Relayarr wasn''t updated'
+  else if not Started then
+    WizardForm.FinishedHeadingLabel.Caption := 'Relayarr hasn''t started';
+  if MoveResult = TurnedDown then
+    Words := 'Relayarr wasn''t updated. It still runs as it did before.' + #13#10#13#10 +
+      'To update it, run Setup again. When Windows asks for permission, choose Yes.'
+  else if MoveResult = NothingRuns then
+    Words := 'Couldn''t update Relayarr, and it isn''t running. Nothing is lost.' + #13#10#13#10 + 'Restart this PC, then run Setup again.'
+  else if MoveResult <> 0 then
+  begin
+    Words := 'Couldn''t update Relayarr. It still runs as it did before, and nothing is lost.' + #13#10#13#10;
+    case MoveResult of
+      LinkedFolder: Words := Words + MoveWhy + ' is a link to another folder. Replace it with the folder itself, then run Setup again.';
+      NoSpace: Words := Words + 'There isn''t enough space. Free up ' + MoveWhy + ', then run Setup again.';
+      CantUseFolder: Words := Words + 'Your Windows account can''t change ' + MoveWhy + '. Give it permission to, then run Setup again.';
+    else
+      Words := Words + 'To see why, open move.log in ' + ExpandConstant('{commonpf}\Relayarr\logs') + '.';
+    end;
+  end
+  else if PortTaken = 2 then
+    Words := 'Relayarr is already running on this PC for someone else, so yours can''t start.' + #13#10#13#10 +
+      'To use yours, have them uninstall theirs first.'
+  else if PortTaken <> 0 then
+    Words := 'Relayarr is installed, but it can''t start. Another program on this PC is using its port, ' + Port + '.' + #13#10#13#10 +
+      'Quit that program. Then open Relayarr from the Start menu.'
+  else if not Started then
+    Words := 'Relayarr is installed, but it hasn''t started yet.' + #13#10#13#10 + 'To see why, choose Relayarr › Show log in the Start menu.'
+  else if ToMove then
+    Words := 'Relayarr is updated and running again. On your other devices it''s at ' + Address + '.' + #13#10#13#10 +
+      'The old copy of its data is in ' + ExpandConstant('{commonappdata}') + '\Relayarr. When everything looks right, you can delete that folder.'
+  else if SetupCode = '' then
+    Words := 'Relayarr is running. On your other devices it''s at ' + Address + '.'
+  else
+    Words := 'Next, create your account in the browser, then connect Relayarr to Couchdog.' + #13#10#13#10 +
+      'You can do it here, or on another device on your network:' + #13#10 + Address + '/welcome?code=' + SetupCode;
+  if Started and not LetIn then
+    Words := Words + #13#10#13#10 + 'Your other devices can''t connect yet. To let them, run Setup again. When Windows asks for permission, choose Yes.';
+  WizardForm.FinishedLabel.Caption := Words;
+  { Inno made room for its own words: the box goes below these, however long. }
+  WizardForm.FinishedLabel.AdjustHeight;
+  Below := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
+  WizardForm.RunList.Height := WizardForm.RunList.Height + WizardForm.RunList.Top - Below;
+  WizardForm.RunList.Top := Below;
+end;
+
+{ Not while a move is being made or undone, but for its own (/UNDOING), which has the lock. }
+function InitializeUninstall: Boolean;
+begin
+  Result := (Pos('/UNDOING', Uppercase(GetCmdTail)) > 0) or TakeMoveLock;
+  if not Result then
+    SuppressibleMsgBox(MovingNow, mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
   begin
-    if ServiceInstalled then
-      Run(Sys('net.exe'), 'stop {#Service}');
-    EndLeftovers;
-    Run(ExpandConstant('{app}\relayarr-service.exe'), 'uninstall');
-    Run(Sys('netsh.exe'), 'advfirewall firewall delete rule name="Relayarr"');
+    { Its tasks first, or one would start it again. }
+    Starter('unregister');
+    Starter('stop');
+    if not UninstallSilent then
+      Starter('disallow ' + IntToStr(UninstallProgressForm.Handle));
   end;
 end;

@@ -1,4 +1,4 @@
-; Checks run.iss (Setup's way of running a command) and library.iss (the library folder's permissions) as Setup runs
+﻿; Checks run.iss (Setup's way of running a command) and library.iss (the library folder's permissions) as Setup runs
 ; them: built and run by test-run.ps1 with /SILENT, it shows its wizard's progress page, runs the checks where
 ; relayarr.iss runs its commands (ssPostInstall), writes what it found to /RESULT=<file>, one "name: ok" or
 ; "name: FAILED ..." line per check, and ends.
@@ -24,9 +24,6 @@ SetupIconFile=relayarr.ico
 
 var
   Results: TArrayOfString;
-
-function GetCurrentProcessId: Cardinal;
-  external 'GetCurrentProcessId@kernel32.dll stdcall';
 
 procedure Check(const Name: String; Ok: Boolean; const Said: String);
 var
@@ -81,11 +78,17 @@ begin
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{param:answers}') + '" -SetupPid ' +
     IntToStr(GetCurrentProcessId));
   Check('wizard enabled while waiting', Code = 0, 'exit ' + IntToStr(Code));
-  // The library's permissions: its own for a folder Setup made, the service's write added to one found there, and none
+  // The library's permissions: its own for a folder Setup made, only Couchdog's service added to one found there, and none
   // set on a network share (the share's to say).
-  Check('library made here', Pos('/inheritance:r', LibraryPermissions('D:\Media', True)) > 0, LibraryPermissions('D:\Media', True));
-  Check('library found there', Pos('/grant "NT SERVICE', LibraryPermissions('D:\Media', False)) > 0, LibraryPermissions('D:\Media', False));
-  Check('library on a share, made', LibraryPermissions('\\nas\media', True) = '', LibraryPermissions('\\nas\media', True));
-  Check('library on a share, found', LibraryPermissions('\\nas\media', False) = '', LibraryPermissions('\\nas\media', False));
+  Check('library made here', LibraryPermissions('D:\Media', 'S-1-5-21-1', True, False) =
+    '"D:\Media" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-21-1:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX',
+    LibraryPermissions('D:\Media', 'S-1-5-21-1', True, False));
+  Check('library made here beside Couchdog''s service', Pos(' "NT SERVICE\Couchdog:(OI)(CI)M"', LibraryPermissions('D:\Media', 'S-1-5-21-1', True, True)) > 0, '');
+  Check('library found there', LibraryPermissions('D:\Media', 'S-1-5-21-1', False, False) = '', '');
+  Check('library found there beside Couchdog''s service', LibraryPermissions('D:\Media', 'S-1-5-21-1', False, True) = '"D:\Media" /grant "NT SERVICE\Couchdog:(OI)(CI)M"', '');
+  Check('library on a share', LibraryPermissions('\\nas\media', 'S-1-5-21-1', True, True) = '', '');
+  // One they can change, there or not yet, and one they can't.
+  Check('a folder of theirs', CanChange(Folder) and CanChange(Folder + '\a\b') and not DirExists(Folder + '\a'), '');
+  Check('a folder that isn''t', not CanChange(ExpandConstant('{sys}\config\Media')), '');
   SaveStringsToFile(ExpandConstant('{param:result}'), Results, False);
 end;

@@ -46,6 +46,9 @@ function GetExitCodeProcess(hProcess: Int64; var lpExitCode: Cardinal): Boolean;
 function CloseHandle(hObject: Int64): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
+function GetCurrentProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
 procedure HandleMessages;
 var
   Msg: TMsg;
