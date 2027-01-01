@@ -177,7 +177,8 @@ for container in $($engine ps -a -q --filter label=com.docker.compose.project=re
     at=$($engine inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$container" 2> /dev/null || true)
     [ -n "$at" ] || continue
     if [ -e "$mark" ] && same "$at" "$folder"; then continue; fi
-    [ -d "$at" ] || fail "There's a Relayarr on this computer whose folder, $at, is gone. Nothing was changed. To remove it, run this, then run this installer again. Its data stays.
+    # Only their own: one in someone else's home may just be closed to them.
+    [ "$at" != "$folder" ] || [ -e "$folder" ] || fail "There's a Relayarr on this computer whose folder, $at, is gone. Nothing was changed. To remove it, run this, then run this installer again. Its data stays.
   $engine rm -f $container"
     echo "Relayarr is already installed on this computer, in $at. Nothing was changed."
     echo "It updates itself. To install it again, run ./install.sh in that folder."
