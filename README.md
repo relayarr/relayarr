@@ -28,11 +28,20 @@ What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works
 
 **Mac** with Apple silicon (M1 or newer) and macOS 15 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
 
-**Linux**, with Docker or Podman, in a copy of this repository:
+**Linux**, with [Docker](https://docs.docker.com/engine/install/) or Podman, and Compose. Paste this into a terminal:
 
 ```sh
-./install.sh
+curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-linux.sh | sh
 ```
+
+It asks which folder your movies and shows go in, and for your password only if Docker needs it. Relayarr's settings are
+then in `~/relayarr/.env`; for changes to its compose file, add a `compose.override.yaml` there. A Couchdog on the same
+computer, on its usual port, can pair with it as it is. Running the command again updates Relayarr and keeps its
+settings. With `| sh -s -- reset-password` at the end it sets a new password, and with `| sh -s -- uninstall` it removes
+Relayarr and keeps your data.
+
+Or, in a copy of this repository: `./install.sh`. Everything below works for both; `docker compose` commands are run in
+the folder Relayarr is in.
 
 The installer only installs Relayarr. It looks for Sonarr, Radarr, Prowlarr and SABnzbd already running (in
 containers, or installed on this machine at their usual ports and folders), reads each one's API key from its own
@@ -204,14 +213,14 @@ pins a newer Sonarr waits until then to start it), so going back always leaves t
 pairing. The first time Couchdog asks (at night, or when its owner taps Update now), Relayarr starts getting the new
 version; when Couchdog asks again and it's ready, Relayarr switches to it. Until it's paired, Relayarr does both by
 itself at night, between 3 and 6 in its `TZ`, while looking for new releases is on. A release that needs more of the
-image than this one has (a newer runtime) isn't taken: Couchdog says to run `git pull` and then `./install.sh` in
-Relayarr's folder, which keeps its data and settings.
+image than this one has (a newer runtime) isn't taken: Couchdog says to run the Linux command again, or in a copy of
+this repository `git pull` and then `./install.sh`, which keeps its data and settings.
 
-The image is built from this folder with the version code of the release with the same commits (`install.sh` counts
-them, as the release workflow counts main's; building by hand, pass it: `RELAYARR_CODE=$(git rev-list --count HEAD)
-docker compose up -d --build`). So an image built from newer source than a version Relayarr updated itself to runs
-instead of it, and one built from older source doesn't take Relayarr back. A shallow clone can't be counted: its image
-runs only until Relayarr has updated itself.
+In a copy of this repository, the image is built from its folder with the version code of the release with the same
+commits (`install.sh` counts them, as the release workflow counts main's; building by hand, pass it:
+`RELAYARR_CODE=$(git rev-list --count HEAD) docker compose up -d --build`). So an image built from newer source than a
+version Relayarr updated itself to runs instead of it, and one built from older source doesn't take Relayarr back. A
+shallow clone can't be counted: its image runs only until Relayarr has updated itself.
 
 **On Windows**, Relayarr updates itself the same way, from the same signed bundles. Setup installs the runtime:
 Relayarr's own Java, the service (WinSW), the launcher and the key bundles are checked with, in
@@ -231,14 +240,14 @@ number): a release that needs a newer one says, on Relayarr's page and in Couchd
 
 **Releasing** (for its maintainers): run the `release` workflow on `main`. It tests and builds the bundle as version
 `0.1.<count of main's commits>`, builds Windows' Setup from that bundle's own jar on a Windows runner
-(`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and the Mac's package
-on a Mac one (`mac/build-package.sh`), which is then installed, updated and uninstalled on each macOS GitHub has
-(`mac/install-test.sh`), signs the
-bundle and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
-checks the signatures against
-`launcher/update-key.pem`, and publishes the bundle, `relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its
-`.sha256`, the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
-the bundle, Setup and the Mac's package (the run's `build`, `windows` and `mac` artifacts), and publishes nothing.
+(`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and the Mac's package on
+a Mac one (`mac/build-package.sh`), which is then installed, updated and uninstalled on each macOS GitHub has
+(`mac/install-test.sh`), and Linux's (`linux/build-package.sh`), tried with Docker and with Podman
+(`linux/install-test.sh`), signs the bundle and those packages with the `RELAYARR_UPDATE_KEY` secret of the `release`
+environment (only `main` may use it), checks the signatures against `launcher/update-key.pem`, and publishes the bundle,
+`relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its `.sha256`, the Mac's package and `install-mac.sh`, and Linux's
+and `install-linux.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests the bundle, Setup and the
+two packages (the run's `build`, `windows`, `mac` and `linux` artifacts), and publishes nothing.
 
 Nothing is published unless every job passes, for any system: each release has all three installs, as their commands and links
 take the latest one. The Mac's test downloads about 400 MB of apps from GitHub, PyPI and their makers, so it can fail because
@@ -431,8 +440,9 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 
 Relayarr pairs only with a Couchdog it can be sure sent the request. When Relayarr is in a container and Couchdog is on
 the same machine, it can't be: every request looks like it came from the container's gateway. So you tell Relayarr
-Couchdog's address once. There is no place for it on Relayarr's page: add the line below to `.env`, beside
-`compose.yaml`, then run `docker compose up -d` again (or `podman compose up -d`) so Relayarr starts with it.
+Couchdog's address once. (The Linux command has done it, for a Couchdog on port 8787.) There is no place for it on
+Relayarr's page: add the line below to `.env`, beside `compose.yaml`, then run `docker compose up -d` again (or `podman
+compose up -d`) so Relayarr starts with it.
 
 In the compose file's container, a Couchdog on the same machine reaches Relayarr through a published port, so its
 requests come from the container's gateway: forwarding, which says nothing of who sent them. It pairs only at an

@@ -1,0 +1,57 @@
+name: linux-install
+
+# What installs Relayarr on Linux, built and tried when it changes, or what its image is made of does: installed as
+# install-linux.sh does, paired, updated and uninstalled (linux/install-test.sh), with Docker and with Podman. The release
+# workflow does the same with what it publishes.
+on:
+  pull_request:
+    paths:
+      - 'linux/**'
+      - 'launcher/**'
+      - 'bin/**'
+      - 'src/main/resources/apps.json'
+      - 'src/main/kotlin/relayarr/Main.kt'
+      - 'src/main/kotlin/relayarr/pairing/**'
+      - 'build.gradle.kts'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.yaml'
+      - '.env.example'
+      - 'entrypoint.sh'
+      - 'install.sh'
+      - '.github/workflows/linux-install.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-install-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, with: docker }
+          - { os: ubuntu-24.04-arm, with: docker }
+          - { os: ubuntu-latest, with: podman }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+      - run: ./gradlew bundle -Prelayarr.code=1
+      - run: linux/build-package.sh --version 0.1.1
+      - if: matrix.with == 'podman'
+        run: sudo apt-get update -q && sudo apt-get install -yq podman podman-compose
+      - run: linux/install-test.sh ${{ matrix.with }} build/linux/relayarr-linux-0.1.1.tar.gz 0.1.1

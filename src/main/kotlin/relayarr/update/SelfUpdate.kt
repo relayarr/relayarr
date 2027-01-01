@@ -81,6 +81,8 @@ class SelfUpdate(
     private val pause: suspend (Duration) -> Unit = { delay(it) },
     /** The bytes free where [path] is, or null when it can't tell. */
     private val freeSpace: (Path) -> Long? = { path -> runCatching { Files.getFileStore(path).usableSpace }.getOrNull() },
+    /** Whether the Linux command installed it, which then is what updates its image. */
+    private val byCommand: Boolean = installedByCommand(),
 ) {
     /** Where Relayarr's own update stands: `calls.json#/$defs/Update` (spec §9). */
     @Serializable
@@ -227,6 +229,10 @@ class SelfUpdate(
         if (launcher.mac) {
             return "To update to Relayarr ${list.versionName}, install it again on the Mac it runs on. Your data and settings are " +
                 "kept. Open Terminal there, paste this and press Return: $MAC_INSTALL"
+        }
+        if (byCommand) {
+            return "To update to Relayarr ${list.versionName}, install it again on the computer it runs on. Your data and settings are " +
+                "kept. Open a terminal there, paste this and press Enter: $LINUX_INSTALL"
         }
         return "Relayarr ${list.versionName} needs a newer image than this one. To update, run `git pull` and then " +
             "`./install.sh` in the folder you installed it from: its data and settings are kept, and from then on it " +

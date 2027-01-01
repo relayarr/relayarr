@@ -8,6 +8,9 @@
 # key from its own config where it can, and records what it found in .env, so Relayarr's page offers "Use mine" for
 # each. Then it starts Relayarr and prints the address to open: everything else happens in the browser.
 #
+# (Without a copy of this repository: linux/install-linux.sh, whose setup.sh runs this for its settings alone, naming the
+# engine in RELAYARR_ENGINE and RELAYARR_COMPOSE, with RELAYARR_ONLY_SETTINGS, MEDIA_DIR, PUID and PGID.)
+#
 # Options: --dry-run (say what it found and would write, change nothing); --only <prefix> (look only at containers
 # whose names start with it).
 set -eu
@@ -18,7 +21,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry_run=1 ;;
     --only) shift; only="${1:-}" ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -28,7 +31,10 @@ cd "$(dirname "$0")"
 [ -f compose.yaml ] || { echo "Run this beside Relayarr's compose.yaml." >&2; exit 1; }
 
 # -- The container engine ----------------------------------------------------------------------------------------------
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+if [ -n "${RELAYARR_ENGINE:-}" ]; then
+  engine=$RELAYARR_ENGINE
+  compose=${RELAYARR_COMPOSE:-$engine compose}
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   engine=docker
   if docker compose version >/dev/null 2>&1; then compose="docker compose"; else compose="docker-compose"; fi
 elif command -v podman >/dev/null 2>&1; then
@@ -75,7 +81,7 @@ find_container() {
       upper=$(echo "$app" | tr '[:lower:]' '[:upper:]')
       found_key=$($engine inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$name" 2>/dev/null | sed -n "s/^${upper}__AUTH__APIKEY=//p" | head -n 1)
     fi
-    found_how="$engine container $name"
+    found_how="${engine#sudo } container $name"
     [ -z "$published" ] && found_how="$found_how (not published: put Relayarr on its network)"
     return 0
   done
@@ -84,7 +90,8 @@ find_container() {
 
 find_native() {
   app=$1; port=$(app_port "$app")
-  curl -fsS -o /dev/null --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null || curl -sS -o /dev/null --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null || return 1
+  # Only one that answers as itself: another program may have its usual port.
+  curl -sSL --max-time 3 "http://127.0.0.1:$port/" 2>/dev/null | grep -i "$app" >/dev/null || return 1
   found_url="http://$host_ip:$port"; found_key=""; found_how="installed on this machine"
   title=$(echo "$app" | sed 's/^./\U&/')
   for dir in "/var/lib/$app" "$HOME/.config/$title" "/var/lib/$title" "$HOME/.$app" "/opt/$app"; do
@@ -120,7 +127,7 @@ note RELAYARR_RUN ""
 
 # The one-time setup code making Relayarr's account needs, so no one else on the network can take it first: printed
 # below in the link to open, kept in .env until then (Relayarr ignores it once the account exists).
-setup_code=$( [ -f .env ] && sed -n 's/^RELAYARR_SETUP_CODE=\(.*\)/\1/p' .env | tail -n 1 )
+setup_code=$(sed -n 's/^RELAYARR_SETUP_CODE=\(.*\)/\1/p' .env 2>/dev/null | tail -n 1)
 if [ -z "$setup_code" ]; then
   setup_code=$(LC_ALL=C tr -dc 'ABCDEFGHJKMNPQRSTUVWXYZ23456789' < /dev/urandom | head -c 12 | sed 's/\(....\)\(....\)\(....\)/\1-\2-\3/')
   note RELAYARR_SETUP_CODE "$setup_code"
@@ -143,8 +150,13 @@ if [ ! -f .env ]; then
   fi
   media="${media:-$suggested}"
   note MEDIA_DIR "$media"
-  note PUID "$(id -u)"
-  note PGID "$(id -g)"
+  if [ -n "${RELAYARR_ONLY_SETTINGS:-}" ]; then
+    note PUID "$PUID"
+    note PGID "$PGID"
+  else
+    note PUID "$(id -u)"
+    note PGID "$(id -g)"
+  fi
 fi
 
 # The apps Relayarr runs itself, in its own container, see the library as /data (compose.yaml mounts MEDIA_DIR there),
@@ -154,8 +166,9 @@ fi
 # elsewhere again). A mapping set by hand is never overwritten; one written here (marked by the comment line above it)
 # is replaced, or removed once it no longer applies.
 paths_mark="# Written by install.sh (delete this line to keep the next one as it is):"
-library=$(sed -n 's/^MEDIA_DIR=//p' .env 2>/dev/null | tail -n 1)
-[ -n "$library" ] || library=${media:-}
+# The one just chosen, on a first install: .env still has the example's.
+library=${media:-}
+[ -n "$library" ] || library=$(sed -n 's/^MEDIA_DIR=//p' .env 2>/dev/null | tail -n 1)
 library=$(printf '%s' "$library" | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/")
 library=${library%/}
 by_hand=$(sed -n 's/^RELAYARR_PATHS=//p' .env 2>/dev/null | tail -n 1)
@@ -229,6 +242,8 @@ if [ -n "$old_off" ]; then
   cat "$tmp" > .env && rm -f "$tmp"
   set_env RELAYARR_HTTPS off
 fi
+
+[ -z "${RELAYARR_ONLY_SETTINGS:-}" ] || exit 0
 
 # -- Start it ----------------------------------------------------------------------------------------------------------
 # The image is built from this folder, as the release with the same commits: its version code is the count of them (as

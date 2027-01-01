@@ -37,6 +37,7 @@ import relayarr.protocol.ProtocolJson
 import relayarr.server.Connector
 import relayarr.server.connector
 import relayarr.update.BundleCheck
+import relayarr.update.LINUX_INSTALL
 import relayarr.update.Launcher
 import relayarr.update.SelfUpdate
 import relayarr.update.UpdateList
@@ -210,13 +211,14 @@ class SelfUpdateTest {
         published: Published, launcher: Launcher? = launcher(), code: Int? = 5, exits: Exits = Exits(), paired: Boolean = false,
         looking: Boolean = true, at: String = "2026-12-15T12:00:00Z", looked: Boolean = false, http: HttpClient = published.http,
         onPause: suspend () -> Unit = {}, isPaired: () -> Boolean = { paired }, freeSpace: (Path) -> Long? = { null },
+        byCommand: Boolean = false,
     ): SelfUpdate {
         val releases = ReleaseCheck(http, if (code == null) ReleaseCheck.UNKNOWN else "0.1.$code", { looking }, code = code)
         if (looked) runBlocking { releases.look() }
         return SelfUpdate(
             http, releases, launcher, paired = isPaired, looking = { looking },
             clock = java.time.Clock.fixed(Instant.parse(at), ZoneId.of("UTC")), zone = { ZoneId.of("UTC") }, exit = exits.exit,
-            pause = { waits += it; onPause() }, freeSpace = freeSpace,
+            pause = { waits += it; onPause() }, freeSpace = freeSpace, byCommand = byCommand,
         )
     }
 
@@ -554,6 +556,8 @@ class SelfUpdateTest {
         assertTrue(said.behind)
         assertNull(checked(said).download)
         assertTrue(said.blocked!!.startsWith("Relayarr 0.1.7 needs a newer image than this one."), said.blocked)
+        val byCommand = updates(published(minRuntime = 2), byCommand = true).update().second.blocked!!
+        assertTrue(byCommand.endsWith(LINUX_INSTALL) && "git" !in byCommand.substringBefore(LINUX_INSTALL), byCommand)
         // The jar run by hand: no launcher, so it can't.
         val bare = updates(published(), launcher = null)
         assertFalse(bare.canUpdateItself)
