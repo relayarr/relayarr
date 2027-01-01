@@ -328,7 +328,7 @@ function Add-TheirApps {
         $listener = New-Object Net.HttpListener
         $listener.Prefixes.Add('http://127.0.0.1:18080/')
         $listener.Start()
-        while ($true) { $asked = $listener.GetContext(); Add-Content "$env:TEMP\their-sabnzbd.log" $asked.Request.RawUrl; $bytes = [Text.Encoding]::UTF8.GetBytes('5.1.3'); $asked.Response.ContentType = 'text/plain'; $asked.Response.OutputStream.Write($bytes, 0, $bytes.Length); $asked.Response.Close() }
+        while ($true) { $asked = $listener.GetContext(); $body = (New-Object IO.StreamReader $asked.Request.InputStream).ReadToEnd(); Add-Content "$env:TEMP\their-sabnzbd.log" "$(Get-Date -Format HH:mm:ss) $($asked.Request.HttpMethod) $($asked.Request.RawUrl) $body ($($asked.Request.UserAgent))"; $bytes = [Text.Encoding]::UTF8.GetBytes('5.1.3'); $asked.Response.ContentType = 'text/plain'; $asked.Response.OutputStream.Write($bytes, 0, $bytes.Length); $asked.Response.Close() }
     }
     Wait-Until 'their SABnzbd answers' 30 { try { (Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18080/made-sure' -TimeoutSec 3).Content -eq '5.1.3' } catch { $false } }
     $script:theirs = Get-Theirs
@@ -343,6 +343,7 @@ function Assert-TheirsUntouched {
     $changed = Compare-Object $theirs $now
     $changed | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
     Check 'their own apps'' settings are as they were' (-not $changed)
+    Get-Content "$env:TEMP\their-sabnzbd.log" | ForEach-Object { Write-Host "  their SABnzbd was asked $_" }
     Check 'and their SABnzbd was never asked for anything' (-not (Select-String -Path "$env:TEMP\their-sabnzbd.log" -Pattern 'api' -Quiet))
 }
 
@@ -771,7 +772,7 @@ try {
             Check 'still as the service' ((Get-Service Relayarr).Status -eq 'Running')
             Wait-Apps 300
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
-            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/settings" -WebSession $session).Content -match 'still a Windows service')
+            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content -match 'still a Windows service')
             Assert-TheirsUntouched
 
             $before = @{}; Get-ChildItem "$oldData\apps" -Directory | ForEach-Object { $before[$_.Name] = $true }
@@ -790,7 +791,7 @@ try {
             Check "its library is the same, $library" ((Invoke-App 'sonarr' 'rootfolder').path -like "$library*")
             Check 'Couchdog is paired with it still' ((Invoke-WebRequest -UseBasicParsing "$page/couchdog/v1/update" -Headers $bearer).StatusCode -eq 200)
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
-            $shown = (Invoke-WebRequest -UseBasicParsing "$page/settings" -WebSession $session).Content
+            $shown = (Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content
             Check 'its page says where the old copy is' ($shown -match 'An old copy of Relayarr' -and $shown -notmatch 'still a Windows service')
             Assert-TheirsUntouched
             $server | Remove-Job -Force -ErrorAction SilentlyContinue
