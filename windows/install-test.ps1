@@ -6,7 +6,7 @@
 
   Only on a PC nobody uses, signed in, with no Relayarr on it: a CI runner. It installs, moves and removes.
 
-    windows/install-test.ps1 -Setups <folder> -Version 0.1.99 [-OldSetup Relayarr-Setup-0.1.24.exe -Scenario moved]
+    windows/install-test.ps1 -Setups <folder> -Version 0.1.99 [-OldSetup Relayarr-Setup-0.1.25.exe -Scenario moved]
 
   -Setups has Relayarr-Setup-<version>.exe, and build-test-installers.ps1's two.
 

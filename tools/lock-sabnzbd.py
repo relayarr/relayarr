@@ -5,7 +5,8 @@ Relayarr runs SABnzbd from its source there, as on Linux, on a Python the build 
 installed from wheels: this script makes the lock file of those wheels for one SABnzbd version, on the system it's for.
 Why not SABnzbd's own builds for them: on Windows, a frozen SABnzbd takes any start in session 0 (where every process a
 Windows service starts runs) for being started by the service manager, and exits; on a Mac, its app is a disk image,
-with an icon and a menu of its own.
+with an icon and a menu of its own. (On Windows Relayarr ran as a service at first; from source it also starts without the
+icon, the notifications and the settings in the registry that SABnzbd's own build has: see docs/setup.md.)
 
     python tools/lock-sabnzbd.py 5.1.3
 

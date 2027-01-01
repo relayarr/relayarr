@@ -1,7 +1,8 @@
 name: windows-setup
 
-# How Setup runs its commands (windows/run.iss) and sets the library's permissions (windows/library.iss), checked on
-# Windows whenever they or their test change.
+# How Setup runs its commands (windows/run.iss) and sets the library's permissions (windows/library.iss), and what starts
+# Relayarr for a person (windows/starter), checked on Windows whenever they or their tests change. Setup itself is tried
+# by the release workflow (windows/install-test.ps1).
 on:
   pull_request:
     paths: [windows/**, .github/workflows/windows-setup.yml]
@@ -17,6 +18,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test what starts Relayarr
+        shell: powershell
+        run: windows/starter-test.ps1
       # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
       - name: Install Inno Setup
         shell: pwsh

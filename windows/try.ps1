@@ -1,7 +1,7 @@
 ﻿# TEMPORARY : Setup's pages as pictures, and a move said yes to by another administrator.
 param([string]$What)
 $ErrorActionPreference = 'Stop'
-$new = (Resolve-Path "try\Relayarr-Setup-$env:V.exe").Path; $old = (Resolve-Path 'try\Relayarr-Setup-0.1.24.exe').Path
+$new = (Resolve-Path "try\Relayarr-Setup-$env:V.exe").Path; $old = (Resolve-Path 'try\Relayarr-Setup-0.1.25.exe').Path
 $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 $od = "$env:ProgramData\Relayarr"; $op = "$env:ProgramFiles\Relayarr"; $data = "$env:LOCALAPPDATA\Relayarr"
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value

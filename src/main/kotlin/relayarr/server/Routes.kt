@@ -179,7 +179,7 @@ fun Application.connector(connector: Connector, page: Boolean = true, more: io.k
         // The small page with the code; Relayarr's own page, behind its sign-in, takes its place ([Admin]).
         if (page) get("/") { call.respondText(page(connector), ContentType.Text.Html) }
         get("/couchdog/source") { respond(Handshake.serializer(), connector.handshake()) }
-        // The launcher's health check on Windows (windows/relayarr-service.xml): this build's own code, so a version on
+        // The launcher's health check on Windows (windows/relayarr.xml): this build's own code, so a version on
         // trial is proved only by itself answering, never by another program on the port.
         get("/health") {
             call.respondText("{\"app\":\"relayarr\",\"versionCode\":${relayarr.ReleaseCheck.thisCode ?: 0}}", ContentType.Application.Json)

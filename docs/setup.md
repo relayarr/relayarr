@@ -218,7 +218,7 @@ How each part works, and what isn't done yet:
   launcher is gone; one launcher per data folder. Setup is the runtime (its number in `relayarr.xml`,
   its Java and modules in `runtime.txt`), run again only for a release that needs a newer one: Relayarr is stopped, replaced
   and started.
-- <a id="moving-from-the-service"></a>**Moving from the service** (`windows/starter/Mover.cs`). Until 0.1.24 Setup installed a
+- <a id="moving-from-the-service"></a>**Moving from the service** (`windows/starter/Mover.cs`). Until 0.1.25 Setup installed a
   Windows service, `Relayarr`, in `C:\Program Files\Relayarr` with its data in `C:\ProgramData\Relayarr`. The newest Setup, run
   on that PC, puts the new program and its tasks in place, then asks for an administrator's permission for its own file, held
   so nothing can change it. That makes the move a task of Windows' own account, `Relayarr-Move`, which writes each step down in
