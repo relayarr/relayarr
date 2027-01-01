@@ -3,14 +3,11 @@ package relayarr.discovery
 import org.slf4j.LoggerFactory
 import java.io.Closeable
 import java.io.IOException
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.NetworkInterface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import javax.jmdns.JmDNS
 import javax.jmdns.ServiceInfo
+import javax.jmdns.impl.DNSOutgoing
 import javax.jmdns.impl.JmDNSImpl
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -21,15 +18,15 @@ import kotlin.time.Duration.Companion.seconds
  * another machine only over HTTPS. In a container on its own bridge network the announcements stay on that network:
  * the host's network (or none) is where a household's other machines hear them. Turned off with `RELAYARR_MDNS=false`.
  *
- * On each address a home network could reach this machine at ([homeAddresses]), never the one its own name gives: on a Mac
- * that can be 127.0.0.1, where nobody else hears it. And kept so, looking again every [every]: an address can come after
- * Relayarr starts, or change, and the network can refuse what's sent ([Announced.lost]), as a Mac does until whoever is at it
- * lets Relayarr find devices on local networks.
+ * On each home network this machine is on ([homeNetworks]), at one of its addresses there, never the one its own name gives:
+ * on a Mac that can be 127.0.0.1, where nobody else hears it. And kept so, looking again every [every]: an address can come
+ * after Relayarr starts, or change, and the network can refuse what's sent ([Announced.lost]), as a Mac does until whoever is
+ * at it lets Relayarr find devices on local networks.
  */
 class Advertise(
     private val name: String,
     private val ports: Map<Int, Boolean>,
-    private val addresses: () -> List<InetAddress> = ::homeAddresses,
+    private val networks: () -> List<List<InetAddress>>,
     private val every: Duration = LOOK_EVERY,
     private val announceOn: (InetAddress) -> Announced = { announce(it, name, ports) },
 ) : Closeable {
@@ -52,49 +49,66 @@ class Advertise(
     fun start() {
         Thread({
             while (stopped.count > 0) {
-                look()
-                stopped.await(every.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                val next = System.nanoTime() + every.inWholeNanoseconds
+                // Whatever goes wrong in one look, there's another.
+                try {
+                    look()
+                } catch (e: Exception) {
+                    log.info("Couldn't look at what's advertised by mDNS: {}", e.toString())
+                }
+                stopped.await(next - System.nanoTime(), TimeUnit.NANOSECONDS)
             }
         }, "advertise").apply { isDaemon = true }.start()
     }
 
-    /** Announces on each address there is now and isn't announced on, afresh where that was lost, and stops on each that's gone. */
+    /**
+     * Announces on each network there is now and isn't announced on, afresh where that was lost, and stops on each that's gone.
+     * At one address of a network, the same while it lasts: two there would each take the other for another machine with its name.
+     */
     internal fun look() {
         val now = try {
-            addresses()
+            networks()
         } catch (e: IOException) {
-            log.info("Couldn't list this machine's addresses to advertise on by mDNS: {}", e.message)
+            log.info("Couldn't list this machine's addresses to advertise on by mDNS: {}", e.toString())
             return
         }
         val before = synchronized(announced) { announced.toMap() }
         val lost = before.filterValues { it.lost }.keys
-        for ((address, one) in before) if (address !in now || address in lost) {
+        val kept = now.mapNotNull { network -> network.firstOrNull { it in before && it !in lost } }
+        for ((address, one) in before) if (address !in kept) {
             synchronized(announced) { announced.remove(address) }
             runCatching { one.close() }
         }
         val saying = mutableMapOf<InetAddress, String>()
-        for (address in now) {
-            if (address in before && address !in lost) {
-                if (before.getValue(address).taken) saying[address] = "Advertised as $name on ${address.hostAddress} (${ports.keys.joinToString()}) by mDNS"
-                continue
+        for (address in kept) {
+            if (before.getValue(address).taken) saying[address] = "Advertised as $name on ${address.hostAddress} (${ports.keys.joinToString()}) by mDNS"
+        }
+        for (network in now) {
+            if (network.any { it in kept }) continue
+            for (address in network) if (address in lost) saying[address] = refused(address, "the network refuses it")
+            // The next one of its addresses there, when the last was refused.
+            val last = network.indexOfFirst { it in lost }
+            for (address in network.drop(last + 1) + network.take(last + 1)) {
+                val one = try {
+                    announceOn(address)
+                } catch (e: Exception) {
+                    // Never in the way: a network without multicast simply doesn't hear it.
+                    saying[address] = refused(address, e.toString())
+                    continue
+                }
+                // Closed meanwhile: close didn't see this one.
+                val keep = synchronized(announced) { (stopped.count > 0).also { if (it) announced[address] = one } }
+                if (!keep) return one.close()
+                break
             }
-            if (address in lost) saying[address] = "Couldn't advertise on ${address.hostAddress} by mDNS: the network refuses it, so Couchdog finds Relayarr " +
-                "only by its address. On a Mac, allow Relayarr in System Settings › Privacy & Security › Local Network"
-            val one = try {
-                announceOn(address)
-            } catch (e: IOException) {
-                // Never in the way: a network without multicast simply doesn't hear it.
-                saying[address] = "Couldn't advertise on ${address.hostAddress} by mDNS ($e): Couchdog finds Relayarr by its address"
-                continue
-            }
-            // Closed meanwhile: close didn't see this one.
-            val kept = synchronized(announced) { (stopped.count > 0).also { if (it) announced[address] = one } }
-            if (!kept) return one.close()
         }
         for ((address, words) in saying) if (said[address] != words) log.info(words)
         // What isn't known yet says nothing, and forgets nothing.
-        said = now.mapNotNull { address -> (saying[address] ?: said[address])?.let { address to it } }.toMap()
+        said = now.flatten().mapNotNull { address -> (saying[address] ?: said[address])?.let { address to it } }.toMap()
     }
+
+    private fun refused(address: InetAddress, why: String) = "Couldn't advertise on ${address.hostAddress} by mDNS: $why, so Couchdog finds Relayarr " +
+        "only by its address. On a Mac, allow Relayarr in System Settings › Privacy & Security › Local Network"
 
     override fun close() {
         val all = synchronized(announced) {
@@ -114,27 +128,21 @@ class Advertise(
             config.httpsPort?.let { put(it, true) }
         }
 
-        private fun announce(address: InetAddress, name: String, ports: Map<Int, Boolean>): Announced {
-            val lost = AtomicBoolean()
-            // A host name of its own: the machine's own may be announced already, by the system.
-            val dns = JmDNS.create(address, "relayarr-" + address.hostAddress.replace('.', '-'))
-            dns.setDelegate { _, _ -> lost.set(true) }
+        /** Announced on [address], each of [ports], by [dns]. */
+        internal fun announce(address: InetAddress, name: String, ports: Map<Int, Boolean>, dns: Mdns = Mdns(address)): Announced {
             try {
                 for ((port, tls) in ports) {
                     val instance = if (ports.size > 1) "$name (${if (tls) "https" else "http"})" else name
                     dns.registerService(ServiceInfo.create(TYPE, instance, port, 0, 0, mapOf("name" to name, "tls" to if (tls) "1" else "0")))
                 }
-            } catch (e: IOException) {
-                dns.close()
+            } catch (e: Exception) {
+                runCatching { dns.close() }
                 throw e
             }
             return object : Announced {
-                override val taken get() = !lost.get() && (dns as? JmDNSImpl)?.isAnnounced != false
-                override val lost get() = lost.get()
-                override fun close() {
-                    dns.unregisterAllServices()
-                    dns.close()
-                }
+                override val taken get() = !dns.lost && dns.isAnnounced
+                override val lost get() = dns.lost
+                override fun close() = dns.close()
             }
         }
 
@@ -142,22 +150,31 @@ class Advertise(
     }
 }
 
-/** What [homeAddresses] looks at of a network interface. */
-internal data class Interface(val name: String, val up: Boolean, val loopback: Boolean, val multicast: Boolean, val addresses: List<InetAddress>)
-
-/** [homeAddressesOf] this machine's network interfaces now. */
-fun homeAddresses(): List<InetAddress> = homeAddressesOf(
-    NetworkInterface.networkInterfaces().toList().map { Interface(it.name, it.isUp, it.isLoopback, it.supportsMulticast(), it.inetAddresses.toList()) },
-)
-
 /**
- * The addresses a home network could reach this machine at: the private IPv4 ones (10/8, 172.16/12, 192.168/16) of
- * interfaces that are up and take multicast. Not a bridge to this machine's own containers, where only they'd hear it.
+ * JmDNS on [address], which never tries to recover: one whose own recovery fails can't be closed, and leaves its threads
+ * behind for good. The first thing the network refuses makes it [lost] instead. It sends nothing more, and takes
+ * that for sent, so closing it ends it as it would any other, in a few seconds; [Advertise.look] then makes another.
+ *
+ * Under a host name of its own: the machine's own may be announced already, by the system.
  */
-internal fun homeAddressesOf(interfaces: List<Interface>): List<InetAddress> = interfaces
-    .filter { it.up && !it.loopback && it.multicast && !CONTAINERS.containsMatchIn(it.name) }
-    .flatMap { it.addresses }
-    .filter { it is Inet4Address && it.isSiteLocalAddress }
-    .distinct()
+internal open class Mdns(address: InetAddress) : JmDNSImpl(address, "relayarr-" + address.hostAddress.replace('.', '-')) {
+    @Volatile
+    var lost = false
+        private set
 
-private val CONTAINERS = Regex("^(docker|br-|veth|podman|cni)")
+    override fun send(out: DNSOutgoing) {
+        if (lost) return
+        try {
+            transmit(out)
+        } catch (_: IOException) {
+            lost = true
+        }
+    }
+
+    /** Sends [out] on the network. */
+    protected open fun transmit(out: DNSOutgoing) = super.send(out)
+
+    override fun recover() {
+        lost = true
+    }
+}
