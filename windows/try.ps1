@@ -176,7 +176,7 @@ switch ($What) {
         foreach ($one in 'turned-down', 'no-space') { Walk (Resolve-Path "try\$one.exe").Path $one; Start-Sleep 15 }
         New-Item -ItemType Junction "$od\backups-elsewhere" -Target C:\Windows\Fonts | Out-Null
         Walk $new 'linked'; Start-Sleep 15; [IO.Directory]::Delete("$od\backups-elsewhere")
-        New-Item -ItemType Directory C:\Videos | Out-Null; icacls C:\Videos /inheritance:r /grant 'NT SERVICE\Relayarr:(OI)(CI)M' | Out-Null
+        New-Item -ItemType Directory C:\Videos | Out-Null; icacls C:\Videos /inheritance:r /grant '*S-1-5-80-0:(OI)(CI)M' | Out-Null
         $was = Get-Content "$od\relayarr.env"; Add-Content "$od\relayarr.env" 'RELAYARR_MEDIA=C:\Videos'
         Walk $new 'folder'; Start-Sleep 15; Set-Content "$od\relayarr.env" $was
         Walk (Resolve-Path try\Relayarr-broken.exe).Path 'failed'

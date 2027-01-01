@@ -46,6 +46,8 @@ data class Launch(
      * again, so it doesn't hold the app's port and database. Null for none.
      */
     val owns: ((program: Path, arguments: List<String>) -> Boolean)? = null,
+    /** What's done beside it from each start, until it's done or the app ends. */
+    val besides: (suspend () -> Unit)? = null,
 )
 
 /**
@@ -163,12 +165,15 @@ class Supervisor(
                 child.launch = launch
                 states[name] = State.Running(started)
                 log.info("{} is running (pid {})", name, process.pid())
+                val beside = launch?.besides?.let { scope.launch(Dispatchers.IO) { runCatching { it() }.onFailure { e -> if (e !is CancellationException) log.warn("{}: {}", name, e.toString()) } } }
                 try {
                     runInterruptible { process.waitFor() }
                 } catch (e: CancellationException) {
                     // Cancelled with Relayarr's scope rather than by stop, which ends it itself.
                     if (!child.stopping) end(process, GRACE, launch?.askToStop)
                     throw e
+                } finally {
+                    beside?.cancel()
                 }
             }
             if (child.renew) {

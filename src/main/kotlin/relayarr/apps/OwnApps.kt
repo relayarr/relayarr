@@ -430,6 +430,7 @@ class OwnApps(
             check,
             askToStop = stopByApi(app),
             owns = owns(app),
+            besides = if (Manifest.windows) ({ PrivateData.keep(appData) }) else null,
         )
     }
 

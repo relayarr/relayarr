@@ -207,6 +207,8 @@ How each part works, and what isn't done yet:
   and one that's starting hands over to the one it finds there and ends: Relayarr's is started by
   `src/main/resources/sabnzbd/run-windows.py`, which has it do neither, and it shows no icon by the clock and sends no
   notifications.
+  Sonarr, Radarr and Prowlarr let everyone on the PC change their data folder at each start, keys included. Relayarr takes
+  that away again within about a second (`PrivateData.kt`).
 
   Start menu: Open, Restart, Show log and Reset password (`relayarr reset-password --window`, a small window that sets a new
   password, which the running Relayarr takes at once; by the jar Setup installed, which keeps what a newer version has in

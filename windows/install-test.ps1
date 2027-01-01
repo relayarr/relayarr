@@ -298,8 +298,12 @@ function Assert-AppsRunAsMe {
     }
     $ini = Get-Content "$data\sabnzbd\sabnzbd.ini"
     Check 'SABnzbd has no icon by the clock, and sends no notifications' (($ini -match '^tray_icon = 0') -and ($ini -match '^acenter_enable = 0'))
-    $everyone = @(Get-ChildItem $data -Directory | Where-Object { (Get-Acl $_.FullName).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -in 'S-1-1-0', 'S-1-5-32-545' } }).Name
-    Write-Host "Folders of its data that name everyone: $everyone"
+    # Each file is checked by itself: Windows lets anyone past a folder that's closed to them.
+    Wait-Until "nobody else here can read the apps' data" 30 {
+        $script:open = @('sonarr', 'radarr', 'prowlarr', 'sabnzbd' | ForEach-Object { Get-Item "$data\$_"; Get-ChildItem -Recurse -Force "$data\$_" -ErrorAction SilentlyContinue } | Where-Object {
+            (Get-Acl -LiteralPath $_.FullName -ErrorAction SilentlyContinue).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' } }).FullName
+        -not $script:open
+    }
     Check 'nobody else here can reach its data' (-not ((Get-Acl $data).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin $sid, 'S-1-5-18', 'S-1-5-32-544' }))
 }
 
@@ -328,13 +332,13 @@ function Add-TheirApps {
 }
 function Get-Theirs {
     $files = Get-ChildItem -Recurse -Force "$env:ProgramData\Sonarr", "$env:ProgramData\Radarr", "$env:ProgramData\Prowlarr", "$env:LOCALAPPDATA\sabnzbd"
-    $files | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $((Get-Acl $_.FullName).Sddl) $(if (-not $_.PSIsContainer) { (Get-FileHash $_.FullName).Hash })" }
+    $files | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { $_.LastWriteTimeUtc.Ticks }) $((Get-Acl $_.FullName).Sddl) $(if (-not $_.PSIsContainer) { (Get-FileHash $_.FullName).Hash })" }
     "registry $((Get-ItemProperty 'HKCU:\Software\SABnzbd\api').url)"
 }
 function Assert-TheirsUntouched {
     $now = Get-Theirs
     $changed = Compare-Object $theirs $now
-    if ($changed) { $changed | Out-String | Write-Host }
+    $changed | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
     Check 'their own apps'' settings are as they were' (-not $changed)
     Check 'and their SABnzbd was never asked for anything' (-not (Select-String -Path "$env:TEMP\their-sabnzbd.log" -Pattern 'api' -Quiet))
 }
@@ -347,29 +351,43 @@ function Add-CouchdogService {
     sc.exe config Couchdog obj= 'NT SERVICE\Couchdog' | Out-Null
     if ($LASTEXITCODE) { throw 'FAILED: a service to stand in for Couchdog' }
 }
+function Get-Library([string]$Data) { @(Get-Content "$Data\relayarr.env") -match '^RELAYARR_MEDIA=' | ForEach-Object { $_ -replace '^[^=]+=', '' } }
 # What an account can do with FILE and its folder: read it, change it, add one beside it, take that away. By a service run as it.
 function Test-AsService([string]$Service, [string]$File) {
-    $dir = New-Item -ItemType Directory -Force "$env:SystemDrive\probe"
+    $dir = 'C:\probe'; New-Item -ItemType Directory -Force $dir | Out-Null
     icacls $dir /grant '*S-1-1-0:(OI)(CI)M' | Out-Null
-    Remove-Item "$dir\*"
-    Set-Content "$dir\probe.ps1" @"
-`$can = @()
-try { Get-Content -LiteralPath '$File' -ErrorAction Stop | Out-Null; `$can += 'read' } catch { }
-try { Add-Content -LiteralPath '$File' 'more' -ErrorAction Stop; `$can += 'change' } catch { }
-try { `$new = Join-Path (Split-Path '$File') '$Service.txt'; Set-Content -LiteralPath `$new 'new' -ErrorAction Stop; `$can += 'add'; Remove-Item -LiteralPath `$new -ErrorAction Stop; `$can += 'delete' } catch { }
-Set-Content '$dir\said.part' "`$can"; Move-Item '$dir\said.part' '$dir\said.txt'
-"@
-    Set-Content "$dir\probe.cmd" "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $dir\probe.ps1 > $dir\out.txt 2>&1 < nul"
+    Remove-Item "$dir\*.txt"
+    Set-Content "$dir\file.txt" $File
+    if (-not (Test-Path "$dir\probe.exe")) {
+        Add-Type -OutputAssembly "$dir\probe.exe" -OutputType ConsoleApplication -ReferencedAssemblies System.ServiceProcess -TypeDefinition @'
+using System;
+using System.IO;
+class Probe : System.ServiceProcess.ServiceBase
+{
+    static void Main() { Run(new Probe()); }
+    static void Try(string what, Action action, ref string can) { try { action(); can = (can + " " + what).Trim(); } catch (Exception e) { File.AppendAllText(@"C:\probe\why.txt", what + ": " + e.Message + "\r\n"); } }
+    protected override void OnStart(string[] args)
+    {
+        string can = "", file = File.ReadAllText(@"C:\probe\file.txt").Trim(), other = Path.Combine(Path.GetDirectoryName(file), "probe.txt");
+        Try("read", () => File.ReadAllText(file), ref can);
+        Try("change", () => File.AppendAllText(file, "more"), ref can);
+        Try("add", () => File.WriteAllText(other, "new"), ref can);
+        if (can.EndsWith("add")) Try("delete", () => File.Delete(other), ref can);
+        File.WriteAllText(@"C:\probe\said.txt", can);
+    }
+}
+'@
+    }
     $was = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service").ImagePath
-    sc.exe config $Service binPath= "$env:SystemRoot\System32\cmd.exe /c $dir\probe.cmd" | Out-Null
-    # No real service, so Windows says it didn't start; it has done its work by then.
+    sc.exe config $Service binPath= "$dir\probe.exe" | Out-Null
     sc.exe start $Service | Out-String | Write-Host
     for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\said.txt"); $i++) { Start-Sleep -Milliseconds 500 }
+    Stop-Service $Service -ErrorAction SilentlyContinue
     Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath $was
-    if (-not (Test-Path "$dir\said.txt")) { Get-ChildItem $dir | Out-String | Write-Host; Get-Content "$dir\out.txt" -ErrorAction SilentlyContinue | Write-Host; throw "FAILED: $Service tries $File" }
+    Get-Content "$dir\why.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
+    if (-not (Test-Path "$dir\said.txt")) { sc.exe qc $Service | Write-Host; Get-WinEvent -LogName System -MaxEvents 8 | Format-List TimeCreated, Message | Out-String | Write-Host; throw "FAILED: $Service tries $File" }
     $can = "$(Get-Content "$dir\said.txt")"
     Write-Host "  $Service can with ${File}: $can"
-    for ($i = 0; $i -lt 90 -and (Get-Service $Service).Status -ne 'Stopped'; $i++) { Start-Sleep -Milliseconds 500 }
     $can
 }
 # As me, with no administrator's rights: this PC's user has them always, which would let it at anything. So by a person who's
@@ -415,7 +433,7 @@ try {
             Assert-RunsAsMe
             Check 'nothing outside the profile' (-not (Test-Path $oldProgram) -and -not (Test-Path $oldData))
             Assert-StartMenu
-            $library = ((Get-Content "$data\relayarr.env") -match '^RELAYARR_MEDIA=') -replace '^[^=]+=', ''
+            $library = Get-Library $data
             icacls $library | Out-String | Write-Host
             Check 'its library folder is for me to change, and others here to read' ((icacls $library | Out-String) -match 'Users:\(OI\)\(CI\)\(RX\)' -and -not ((icacls $library | Out-String) -match '\(I\)'))
             Set-Content "$library\mine.txt" 'mine'
@@ -708,8 +726,9 @@ try {
             Set-Up $oldData
             Write-Host 'Paired with Couchdog, and with something of each app''s own to keep'
             $code = @(Select-String 'Pairing code: ([0-9-]+)' "$oldData\logs\relayarr.out.log")[-1].Matches[0].Groups[1].Value
-            $pair = @{ code = $code; couchdog = @{ instance = 'install-test'; address = 'http://127.0.0.1:8787' } }
-            $token = (Invoke-RestMethod "$page/couchdog/pair" -Method Post -ContentType 'application/json' -Body ($pair | ConvertTo-Json)).token
+            $pair = @{ code = $code; couchdog = @{ instance = 'install-test'; address = 'http://127.0.0.1:8787' }; eventsToken = 'x' * 64
+                sources = @(@{ key = 'shows'; sourceId = 'install-test-shows' }); space = @{ kind = 'library'; roots = @(Get-Library $oldData) } }
+            $token = (Invoke-RestMethod "$page/couchdog/pair" -Method Post -ContentType 'application/json' -Body ($pair | ConvertTo-Json -Depth 5)).token
             Check 'it pairs' $token
             foreach ($app in 'sonarr', 'radarr', 'prowlarr') { Invoke-App $app 'tag' @{ label = 'kept' } | Out-Null }
 
@@ -761,7 +780,7 @@ try {
             Check 'their history came along' ((Test-Path "$data\sabnzbd\admin\history1.db") -and (Test-Path "$data\sonarr\sonarr.db"))
             Check 'no app was fetched again' (-not (Get-ChildItem "$data\apps" -Directory | Where-Object { -not $before[$_.Name] }))
             Check 'the version it updated itself to came along' (Get-ChildItem -Recurse "$data\launcher" -Filter '*.tar.gz' -ErrorAction SilentlyContinue)
-            $library = ((Get-Content "$data\relayarr.env") -match '^RELAYARR_MEDIA=') -replace '^[^=]+=', ''
+            $library = Get-Library $data
             Check "its library is the same, $library" ((Invoke-App 'sonarr' 'rootfolder').path -like "$library*")
             Check 'Couchdog is paired with it still' ((Invoke-WebRequest -UseBasicParsing "$page/couchdog/v1/update" -Headers $bearer).StatusCode -eq 200)
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
@@ -773,7 +792,7 @@ try {
         'library' {
             Write-Host '--- Relayarr moves first, Couchdog is a service still'
             Install-Old
-            $library = ((Get-Content "$oldData\relayarr.env") -match '^RELAYARR_MEDIA=') -replace '^[^=]+=', ''
+            $library = Get-Library $oldData
             New-Item -ItemType Directory "$library\tv\A Show\Season 1" -Force | Out-Null
             $made = "$library\tv\A Show\Season 1\Episode 1.mkv"
             # Made by Relayarr's service, and its own.

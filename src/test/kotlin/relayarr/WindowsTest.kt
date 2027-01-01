@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeout
 import relayarr.apps.AppFetch
 import relayarr.apps.Launch
 import relayarr.apps.Manifest
+import relayarr.apps.PrivateData
 import relayarr.apps.Supervisor
 import java.io.IOException
 import java.nio.file.Files
@@ -192,6 +193,22 @@ class WindowsTest {
         relayarr.destroyForcibly().waitFor()
         assertTrue(runCatching { handle.onExit().get(10, java.util.concurrent.TimeUnit.SECONDS) }.isSuccess, "the app ended with it")
         assertFalse(handle.isAlive)
+    }
+
+    @Test
+    fun `what an app gives everyone on the PC of its data is taken away again, from what's inside too`() {
+        if (!windows) return
+        val folder = Files.createTempDirectory("private")
+        val file = folder.resolve("inside").also { Files.createDirectory(it) }.resolve("config.xml").also { Files.writeString(it, "key") }
+        fun icacls(vararg arguments: String): String = ProcessBuilder("icacls", *arguments).redirectErrorStream(true).start().let { it.inputStream.bufferedReader().readText().also { _ -> it.waitFor() } }
+        val before = icacls(file.toString())
+        icacls(folder.toString(), "/grant", "*S-1-1-0:(OI)(CI)M")
+        assertTrue(PrivateData.openToEveryone(folder))
+        assertTrue(icacls(file.toString()) != before, "the file is open too")
+        runBlocking { PrivateData.keep(folder, within = 1.seconds) }
+        assertFalse(PrivateData.openToEveryone(folder))
+        assertEquals(before, icacls(file.toString()))
+        assertFalse(PrivateData.openToEveryone(folder.resolve("none")))
     }
 
     @Test
