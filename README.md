@@ -20,8 +20,8 @@ How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/
 
 ## Running it
 
-**Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest) from the latest
-release (`Relayarr-Setup-<version>.exe`) and run it. It asks which folder your library goes in, finds the apps you
+**Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe)
+and open it. It asks which folder your library goes in, finds the apps you
 already run, and gives you the address to open. Relayarr and its apps then run in the background while you're signed in to
 the PC. After a restart they're off until you sign in, so Setup also says how to have Windows sign you in by itself.
 Windows uses Setup, not Docker: Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name
@@ -163,7 +163,7 @@ What it puts where, and how it runs, is in [docs/setup.md](docs/setup.md#on-a-ma
 
 ## How the Windows Setup works
 
-Setup (`Relayarr-Setup-<version>.exe`, from a release; `windows/build-installer.ps1` builds it) installs Relayarr for the
+Setup (`Relayarr-Setup.exe`, in each release; `windows/build-installer.ps1` builds it) installs Relayarr for the
 person who opens it, in `%LOCALAPPDATA%\Programs\Relayarr`, with its data in `%LOCALAPPDATA%\Relayarr`. It runs as them,
 with no window, from when they sign in until they sign out, and starts again if it ends. It isn't a Windows service, and
 only one person's Relayarr runs on a PC.
@@ -270,7 +270,7 @@ on a Mac one (`mac/build-package.sh`), which is then installed, updated and unin
 bundle, Setup and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
 checks the signatures against
 `launcher/update-key.pem`, and publishes the bundle, `relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its
-`.sha256`, the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
+`.sha256` (and the same file as `Relayarr-Setup.exe`, so its address never changes), the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
 the bundle, Setup and the Mac's package (the run's `build`, `windows` and `mac` artifacts), and publishes nothing.
 
 Nothing is published unless every job passes, for any system: each release has all three installs, as their commands and links

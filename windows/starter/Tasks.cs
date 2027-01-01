@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 // The person's own scheduled tasks, which they need no administrator for: one starts the starter as they sign in, and
 // one, started only by the program itself, runs its update.
@@ -29,8 +31,53 @@ static class Tasks
         return task;
     }
 
+    // False where Windows refuses one, its name in FILE: someone else's has it, which only an administrator can take away.
+    public static bool Register(Settings settings, string file)
+    {
+        try
+        {
+            // The one that starts it last, so it's never left with only that.
+            File.WriteAllText(file, settings.UpdateTask);
+            RegisterUpdate(settings);
+            File.WriteAllText(file, settings.Task);
+            RegisterRun(settings);
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (COMException) { return false; }
+    }
+
+    // Anyone may make a task here, and a SID is no secret, so one of this name may be someone else's: it goes, and this one
+    // is made (2, never updated). Theirs from before is updated (4), so there's always one. Only they, SYSTEM and
+    // administrators may change either.
+    static void Put(Settings settings, string name, dynamic task)
+    {
+        string access = "D:P(A;;FA;;;" + settings.Sid + ")(A;;FA;;;SY)(A;;FA;;;BA)";
+        for (int i = 0; ; i++)
+            try
+            {
+                bool theirs = IsTheirs(settings, name);
+                if (!theirs) Delete(name);
+                Root().RegisterTaskDefinition(name, task, theirs ? 4 : 2, null, null, 3, access);
+                return;
+            }
+            catch (COMException) { if (i == 4) throw; } // made or gone just then
+    }
+
+    // By its owner, which is the administrators' where the person ran Setup as one.
+    static bool IsTheirs(Settings settings, string name)
+    {
+        try
+        {
+            SecurityIdentifier owner = new RawSecurityDescriptor((string)Root().GetTask(name).GetSecurityDescriptor(1)).Owner;
+            return owner != null && (owner.Value == settings.Sid || owner.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) || owner.IsWellKnown(WellKnownSidType.LocalSystemSid));
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     // On from now: while Setup still puts files in place it holds the starter's lock, so what this starts ends at once.
-    public static void Register(Settings settings)
+    static void RegisterRun(Settings settings)
     {
         dynamic task = New(settings, settings.Description);
         task.Settings.ExecutionTimeLimit = "PT0S"; // for as long as they're signed in
@@ -43,8 +90,11 @@ static class Tasks
         dynamic action = task.Actions.Create(0);
         action.Path = Path.Combine(settings.Base, settings.Id + ".exe");
         action.Arguments = "run";
-        Root().RegisterTaskDefinition(settings.Task, task, 6, null, null, 3, null);
+        Put(settings, settings.Task, task);
+    }
 
+    static void RegisterUpdate(Settings settings)
+    {
         dynamic update = New(settings, settings.Description);
         update.Settings.ExecutionTimeLimit = "PT1H";
         dynamic run = update.Actions.Create(0);
@@ -52,12 +102,14 @@ static class Tasks
         run.Path = Path.Combine(system, "conhost.exe"); // so PowerShell shows no window
         run.Arguments = "--headless \"" + Path.Combine(system, @"WindowsPowerShell\v1.0\powershell.exe") +
             "\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + settings.UpdateScript + "\"";
-        Root().RegisterTaskDefinition(settings.UpdateTask, update, 6, null, null, 3, null);
+        Put(settings, settings.UpdateTask, update);
     }
 
     public static void Unregister(Settings settings)
     {
-        foreach (string name in new[] { settings.Task, settings.UpdateTask }) Delete(name);
+        foreach (string name in new[] { settings.Task, settings.UpdateTask })
+            try { Delete(name); }
+            catch (UnauthorizedAccessException) { } // someone else's has the name, and theirs was never made
     }
 
     static void Delete(string name) { try { Root().DeleteTask(name, 0); } catch (FileNotFoundException) { } catch (DirectoryNotFoundException) { } }

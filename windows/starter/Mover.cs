@@ -368,9 +368,9 @@ sealed class Mover
         string[] lines = File.ReadAllLines(old.OldSettingsFile);
         foreach (string name in old.OldFolders)
         {
-            string line = lines.Select(l => Settings.Named(l, name)).LastOrDefault(l => l != null);
-            if (line == null) continue;
-            foreach (string entry in line.Split(','))
+            string named = Settings.Named(lines, name);
+            if (named == null) continue;
+            foreach (string entry in named.Split(','))
             {
                 int colon = entry.Trim().IndexOf(':');
                 string folder = colon > 1 ? entry.Trim().Substring(colon + 1).Trim() : entry.Trim(); // one letter is a drive

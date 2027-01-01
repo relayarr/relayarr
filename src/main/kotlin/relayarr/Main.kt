@@ -222,7 +222,7 @@ fun main(args: Array<String>) {
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
-        aboutInstall = { windowsInstall.said() ?: windowsInstall.oldCopy() },
+        aboutInstall = { windowsInstall.onPage() },
     )
     // A change on the page (or by reset-password, beside it): a new core, and the name advertised as it now is.
     settings.onChange = {

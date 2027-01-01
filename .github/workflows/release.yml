@@ -4,7 +4,7 @@ name: release
 # only grows). It publishes the app bundle the launcher runs (relayarr-<version>.tar.gz: bundle.info first, then
 # relayarr.jar), signed with Relayarr's update key, relayarr.json, the update list Relayarr reads from its latest
 # release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
-# and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
+# and its .sha256, and the same file as Relayarr-Setup.exe, whose address never changes), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
 # installs Relayarr on a Mac: its package (relayarr-mac-arm64-<version>.tar.gz), signed with the same key and named in
 # relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of.
 # The same bundle updates the image, Windows' and Macs' installs, each against its own runtime (minRuntime,
@@ -329,7 +329,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.name }}
         run: |
+          # The same file by a name that never changes, for a link to the newest: releases/latest/download/Relayarr-Setup.exe.
+          cp "windows/Relayarr-Setup-$VERSION.exe" windows/Relayarr-Setup.exe
           gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" relayarr.json \
-            "windows/Relayarr-Setup-$VERSION.exe" "windows/Relayarr-Setup-$VERSION.exe.sha256" \
+            "windows/Relayarr-Setup-$VERSION.exe" "windows/Relayarr-Setup-$VERSION.exe.sha256" windows/Relayarr-Setup.exe \
             "package/relayarr-mac-arm64-$VERSION.tar.gz" mac/install-mac.sh \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes

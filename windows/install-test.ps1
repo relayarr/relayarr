@@ -81,6 +81,33 @@ function Get-Java([string]$Under) { @(Get-CimInstance Win32_Process -Filter "Nam
 function Get-Starter { Get-Process Relayarr -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $starter } }
 function Get-Mine { (Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like "Relayarr-*$sid" } | Measure-Object).Count }
 
+# Another person of this PC, who is no administrator, and their SID.
+function Add-Alex {
+    $password = ConvertTo-SecureString "aA1!$([guid]::NewGuid())" -AsPlainText -Force
+    New-LocalUser alex -Password $password | Out-Null
+    Add-LocalGroupMember -SID S-1-5-32-545 -Member alex
+    $script:alex = New-Object Management.Automation.PSCredential '.\alex', $password
+    (New-Object Security.Principal.NTAccount 'alex').Translate([Security.Principal.SecurityIdentifier]).Value
+}
+function Invoke-AsAlex([string]$Exe, [string]$Arguments, [int]$Seconds = 60) {
+    $ran = Start-Process $Exe -ArgumentList $Arguments -Credential $alex -WorkingDirectory $env:SystemDrive\ -WindowStyle Hidden -PassThru
+    $null = $ran.Handle # or it has no exit code
+    if (-not $ran.WaitForExit($Seconds * 1000)) { $ran.Kill(); throw "FAILED: $Exe $Arguments didn't end" }
+    $ran.ExitCode
+}
+function Get-Access([string]$Task) { $s = New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\').GetTask($Task).GetSecurityDescriptor(5) }
+
+# What the starter says in a window of its own, which is then closed.
+function Get-Said([string]$Command) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $asked = Start-Process $starter $Command -PassThru
+    Wait-Until "$Command says something" 60 { $asked.Refresh(); if ($asked.HasExited) { throw "FAILED: $Command ended with $($asked.ExitCode), saying nothing" }; $asked.MainWindowHandle -ne 0 } | Out-Host
+    $window = [Windows.Automation.AutomationElement]::FromHandle($asked.MainWindowHandle)
+    $words = $window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+    $asked.Kill()
+    $words -join ' '
+}
+
 function Assert-RunsAsMe {
     Wait-Until 'it answers' 120 { Test-Answers }
     $java = Get-Java $program
@@ -440,8 +467,39 @@ try {
         'fresh' {
             # Set for their own work, and not for Relayarr.
             [Environment]::SetEnvironmentVariable('RELAYARR_PORT', '3000', 'User')
+            # Someone else of this PC has its tasks' names first.
+            $alexs = Add-Alex
+            foreach ($one in "Relayarr-$sid", "Relayarr-Update-$sid") {
+                Check "someone else can take $one" ((Invoke-AsAlex "$env:SystemRoot\System32\schtasks.exe" "/create /tn $one /tr notepad.exe /sc once /st 00:00 /f") -eq 0)
+                Write-Host (Get-Access $one)
+            }
             Check 'Setup installs' ((Invoke-Exe $Setup $silent) -eq 0)
             Assert-RunsAsMe
+            foreach ($one in "Relayarr-$sid", "Relayarr-Update-$sid") {
+                Write-Host (Get-Access $one)
+                Check "$one is its own" ((Get-ScheduledTask $one).Actions[0].Execute -notmatch 'notepad' -and (Get-Access $one) -notmatch $alexs)
+            }
+            # And where it can't be taken back, as by someone who is no administrator, that's said.
+            $copy = "$env:SystemDrive\alexs"
+            New-Item -ItemType Directory $copy | Out-Null
+            icacls $copy /grant 'alex:(OI)(CI)M' | Out-Null
+            Copy-Item $starter, "$program\Relayarr.xml" $copy
+            Check 'someone else registers their own' ((Invoke-AsAlex "$copy\Relayarr.exe" "register $copy\task.txt") -eq 0)
+            Check 'and again, over them' ((Invoke-AsAlex "$copy\Relayarr.exe" "register $copy\task.txt") -eq 0)
+            Check 'and takes them away' ((Invoke-AsAlex "$copy\Relayarr.exe" 'unregister') -eq 0 -and -not (Test-Task "Relayarr-$alexs"))
+            & "$env:SystemRoot\System32\schtasks.exe" /create /tn "Relayarr-$alexs" /tr notepad.exe /sc once /st 00:00 /f | Out-Null
+            Check 'but is refused where the name is taken' ((Invoke-AsAlex "$copy\Relayarr.exe" "register $copy\task.txt") -eq 1)
+            Check 'and told which' ((Get-Content "$copy\task.txt") -eq "Relayarr-$alexs")
+            # Setup, as them: says so, and takes itself away again without the task it may not touch.
+            Copy-Item $Setup "$copy\Setup.exe"
+            Check 'their Setup fails' ((Invoke-AsAlex "$copy\Setup.exe" "$($silent -join ' ') /LOG=$copy\setup.log" 300) -eq 1)
+            Check 'for that task' ((Get-Content "$copy\setup.log" -Raw) -match "Windows refused the task Relayarr-$alexs")
+            $theirProgram = "$env:SystemDrive\Users\alex\AppData\Local\Programs\Relayarr"
+            Check 'though it is there' (Test-Path "$theirProgram\Relayarr.exe")
+            Invoke-AsAlex "$theirProgram\unins000.exe" ($silent -join ' ') 120 | Out-Null
+            Wait-Until 'and it uninstalls' 60 { -not (Test-Path $theirProgram) }
+            Check 'but the task it may not touch' (Test-Task "Relayarr-$alexs")
+            Unregister-ScheduledTask "Relayarr-$alexs" -Confirm:$false
             Check 'nothing outside the profile' (-not (Test-Path $oldProgram) -and -not (Test-Path $oldData))
             Assert-StartMenu
             $library = Get-Library $data
@@ -470,10 +528,37 @@ try {
             Check 'which stops by itself' ((Get-Content "$data\logs\relayarr.log" -Tail 1) -match '\[starter\] Stopped')
             $starting.WaitForExit()
 
+            # Someone else's has the port: the Start menu doesn't open theirs as if it were this one.
+            $other = Start-Job -ArgumentList $port {
+                param($port)
+                $web = New-Object Net.HttpListener
+                $web.Prefixes.Add("http://127.0.0.1:$port/")
+                $web.Start()
+                while ($true) {
+                    $asked = $web.GetContext()
+                    if ($asked.Request.Url.AbsolutePath -eq '/done') { $asked.Response.Close(); return }
+                    $says = [Text.Encoding]::UTF8.GetBytes('{"versionCode":1}')
+                    $asked.Response.ContentType = 'application/json'
+                    $asked.Response.OutputStream.Write($says, 0, $says.Length)
+                    $asked.Response.Close()
+                }
+            }
+            Wait-Until "someone else's answers" 60 { Test-Answers }
+            $said = Get-Said 'open'
+            Write-Host $said
+            Check "the Start menu says it's someone else's" ($said -match "(?s)already running on this PC for someone else.*have them uninstall theirs first")
+            try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/done" -TimeoutSec 5 | Out-Null } catch { }
+            Wait-Job $other -Timeout 30 | Remove-Job
+
             # Theirs is over the PC's in what Windows gives a program, and not here.
             [Environment]::SetEnvironmentVariable('RELAYARR_PORT', '8789', 'Machine')
             Set-Content "$data\kept.txt" 'kept'
+            # A library folder they set by hand, written as Relayarr can read it, is the one an update keeps.
+            $moved = "$env:SystemDrive\Elsewhere"
+            New-Item -ItemType Directory $moved | Out-Null
+            (Get-Content "$data\relayarr.env") -replace '^RELAYARR_MEDIA=.*', "RELAYARR_MEDIA = `"$moved`"" | Set-Content "$data\relayarr.env"
             Check 'Setup runs over it' ((Invoke-Exe $Setup $silent) -eq 0)
+            Check 'and keeps the library folder they set' ("$(Get-Library $data)" -eq $moved)
             Assert-RunsAsMe
             Check 'its data is kept' (Test-Path "$data\kept.txt")
             Check 'it stops when asked to' ((Get-Content "$data\logs\relayarr.log" -Raw) -match '\[starter\] Stopped')
@@ -538,7 +623,7 @@ try {
         'port' {
             Install-Old
             Stop-Service Relayarr
-            Add-Content "$oldData\relayarr.env" 'RELAYARR_PORT=8090'
+            Add-Content "$oldData\relayarr.env" 'RELAYARR_PORT = "8090"' # as Relayarr reads it too
             $other = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Any), 8789
             $other.Start()
             $script:port = 8090
@@ -779,7 +864,7 @@ try {
             Check 'still as the service' ((Get-Service Relayarr).Status -eq 'Running')
             Wait-Apps 300
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
-            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content -match 'still a Windows service')
+            Check 'its page says to run Setup' ((Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content -match 'Relayarr needs one update by hand.*releases/latest/download/Relayarr-Setup\.exe')
             Assert-TheirsUntouched
 
             $before = @{}; Get-ChildItem "$oldData\apps" -Directory | ForEach-Object { $before[$_.Name] = $true }
@@ -799,7 +884,7 @@ try {
             Check 'Couchdog is paired with it still' ((Invoke-WebRequest -UseBasicParsing "$page/couchdog/v1/update" -Headers $bearer).StatusCode -eq 200)
             Invoke-WebRequest -UseBasicParsing "$page/sign-in" -Method Post -Body @{ username = 'admin'; password = 'first password' } -SessionVariable session | Out-Null
             $shown = (Invoke-WebRequest -UseBasicParsing "$page/" -WebSession $session).Content
-            Check 'its page says where the old copy is' ($shown -match 'An old copy of Relayarr' -and $shown -notmatch 'still a Windows service')
+            Check 'its page says where the old copy is' ($shown -match 'An old copy of Relayarr' -and $shown -notmatch 'one update by hand')
             Assert-TheirsUntouched
             $server | Remove-Job -Force -ErrorAction SilentlyContinue
         }

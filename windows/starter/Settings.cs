@@ -80,14 +80,7 @@ sealed class Settings
     {
         int port = int.Parse(Text("port")), set;
         if (int.TryParse(Environment.GetEnvironmentVariable(PortName, EnvironmentVariableTarget.Machine), out set)) return set;
-        try
-        {
-            foreach (string line in File.ReadAllLines(file))
-            {
-                int named;
-                if (int.TryParse(Named(line, PortName), out named)) port = named;
-            }
-        }
+        try { if (int.TryParse(Named(File.ReadAllLines(file), PortName), out set)) return set; }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return port;
@@ -109,7 +102,7 @@ sealed class Settings
             string name = Named(e, null);
             host = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine);
             if (string.IsNullOrWhiteSpace(host))
-                try { host = File.ReadAllLines(file).Select(l => Named(l, name)).LastOrDefault(l => l != null); }
+                try { host = Named(File.ReadAllLines(file), name); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
         }
@@ -120,11 +113,19 @@ sealed class Settings
 
     static string Named(XElement e, string otherwise) { return e.Attribute("name") == null ? otherwise : e.Attribute("name").Value; }
 
-    // What LINE of a settings file gives NAME, or null when it's about something else.
-    public static string Named(string line, string name)
+    // What a settings file's lines set NAME to, as the server reads them: the last one, spaces around either side
+    // and quotes around the value taken off. Null where none does.
+    public static string Named(string[] lines, string name)
     {
-        int at = line.IndexOf('=');
-        return at > 0 && line.Substring(0, at).Trim() == name ? line.Substring(at + 1).Trim().Trim('"', '\'') : null;
+        string value = null;
+        foreach (string line in lines)
+        {
+            int at = line.IndexOf('=');
+            if (at < 0 || line.Substring(0, at).Trim() != name) continue;
+            value = line.Substring(at + 1).Trim();
+            if (value.Length >= 2 && value[0] == value[value.Length - 1] && (value[0] == '"' || value[0] == '\'')) value = value.Substring(1, value.Length - 2);
+        }
+        return value;
     }
 
     // The services of other programs here that use the same folders (movedfrom's sharedwith): let in as the person is.
@@ -132,6 +133,8 @@ sealed class Settings
 
     // What Windows shows as someone signs out or shuts down, should it take more than a few seconds.
     public string Saving { get { return Text("saving"); } }
+    // What someone can do who finds another person's on the port, beside having them uninstall it.
+    public string ForTheirs { get { return root.Element("fortheirs") == null ? "" : Text("fortheirs") + " "; } }
     // There while Setup puts files in place (relayarr.iss), so there after it only when it was cut off.
     public string Installing { get { return Path.Combine(Base, "installing"); } }
 

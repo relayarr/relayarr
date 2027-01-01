@@ -1,6 +1,7 @@
 package relayarr
 
 import org.slf4j.LoggerFactory
+import relayarr.server.Ui
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -23,10 +24,15 @@ internal class WindowsInstall(private val env: Map<String, String>) {
         log.info("Relayarr runs as the person who signs in to this PC from now on, not as a Windows service. The old copy of its data is in {}", oldData)
     }
 
-    /** What its sources' health and its page say while it's still a service. */
-    fun said(): String? = if (!stillAService) null else
-        "Relayarr is still a Windows service on its PC. Download the newest Relayarr Setup from ${ReleaseCheck.DOWNLOAD} and run it there: " +
-            "Relayarr then runs as you, and keeps its settings, apps and history."
+    /** What its sources' health says while it's still a service: words alone, so the address is among them. */
+    fun said(): String? = if (stillAService) byHand("download the newest Setup (${ReleaseCheck.WINDOWS_SETUP})") else null
+
+    /** What its page says of how it's installed, as HTML: the same, with a link, or where the old copy of its data is. */
+    fun onPage(): String? =
+        if (stillAService) byHand("""<a href="${ReleaseCheck.WINDOWS_SETUP}">download the newest Setup</a>""") else oldCopy()?.let(Ui::esc)
+
+    private fun byHand(download: String) =
+        "Relayarr needs one update by hand. On its PC, $download, then open it. Your settings, apps and history are kept."
 
     /** What its page says of the service's data, while that's still there: it's never deleted for them. */
     fun oldCopy(): String? = oldData.takeIf { atSignIn && Files.isDirectory(it) }?.let {

@@ -85,7 +85,7 @@ class Admin(
     private val releaseCheckOn: () -> Boolean = { true },
     /** Whether it updates itself (it runs under the launcher, [relayarr.update.SelfUpdate]). */
     private val updatesItself: Boolean = false,
-    /** Something to know of how it's installed here, or null ([relayarr.WindowsInstall]). */
+    /** Something to know of how it's installed here, as HTML, or null ([relayarr.WindowsInstall]). */
     private val aboutInstall: () -> String? = { null },
     /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
     upstream: HttpClient = AppProxy.client(),
@@ -1227,7 +1227,7 @@ $banners
 </div>
 <section class="card" id="quick"><h2>Quick settings</h2><p class="lead">Popular settings Relayarr changes in your apps for you.</p>
 ${appSettings.section(applied) { openHref(it, https) }}</section>
-<section class="card" id="relayarr"><h2>Relayarr</h2>${aboutInstall()?.let { """<p class="lead">${esc(it)}</p>""" }.orEmpty()}
+<section class="card" id="relayarr"><h2>Relayarr</h2>${aboutInstall()?.let { """<p class="lead">$it</p>""" }.orEmpty()}
 <div class="grid3">
 <form method="post" action="/settings/name" novalidate>${Ui.row("Name", "What Couchdog calls it.", """<input type="text" name="name" value="${esc(name ?: s.name ?: runtime().config.name)}" maxlength="${Settings.NAME_MAX}" aria-label="Name"${if (nameProblem != null) " aria-invalid=\"true\"" else ""}><button>Save</button>""")}${nameProblem?.let { """<p class="tested error">${esc(it)}</p>""" } ?: ""}</form>
 <form method="post" action="/settings/releases" novalidate>${Ui.row("Look for updates", updatesHint, Ui.switch("releaseCheck", releaseCheckOn(), "Look for updates", attrs = "data-autosubmit") + """<noscript><button>Save</button></noscript>""")}</form>

@@ -242,13 +242,17 @@ class WindowsTest {
         assertEquals(null, person.oldCopy())
         Files.createDirectory(programData.resolve("Relayarr"))
         assertTrue(programData.resolve("Relayarr").toString() in person.oldCopy()!!)
+        assertEquals(relayarr.server.Ui.esc(person.oldCopy()), person.onPage())
 
         // The service from before, on a version it updated itself to: told what to do, and nothing else of it is touched.
         val service = WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minWindowsRuntime", "ProgramData" to programData.toString()))
         Files.writeString(mark, "seen")
         service.arrived(data)
         assertTrue(Files.exists(mark))
-        assertTrue("Relayarr Setup" in service.said()!!)
+        val address = "https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe"
+        assertEquals("Relayarr needs one update by hand. On its PC, download the newest Setup ($address), then open it. Your settings, apps and history are kept.", service.said())
+        assertEquals("Relayarr needs one update by hand. On its PC, <a href=\"$address\">download the newest Setup</a>, then open it. Your settings, apps and history are kept.", service.onPage())
+        assertTrue(" windows/Relayarr-Setup.exe " in Files.readString(Path.of(".github/workflows/release.yml")), "each release has it at that address")
         assertEquals(null, service.oldCopy())
         // Anywhere else, nothing.
         assertEquals(null, WindowsInstall(mapOf("LAUNCHER_RUNTIME_KEY" to "minMacRuntime")).said())

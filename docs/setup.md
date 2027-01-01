@@ -175,7 +175,8 @@ How each part works, and what isn't done yet:
     Relayarr: another program installed this way brings its own xml.
   - `%LOCALAPPDATA%\Relayarr`: its data, theirs alone as the rest of their profile is, and `logs\relayarr.log`.
   - Two tasks of theirs: `Relayarr-<SID>` runs the starter as they sign in, and looks every five minutes that it runs;
-    `Relayarr-Update-<SID>` runs `update.ps1`, only to put right a Setup that was cut off. The starter runs Relayarr again a
+    `Relayarr-Update-<SID>` runs `update.ps1`, only to put right a Setup that was cut off. Anyone on the PC can take those names
+    first, so Setup makes both anew, for them and administrators alone to change, and says so where Windows refuses. The starter runs Relayarr again a
     few seconds after it ends, keeps what it prints, and at a sign-out or a shutdown has Windows wait while Relayarr stops its
     apps. Only one person's Relayarr runs on a PC: another's says so.
 

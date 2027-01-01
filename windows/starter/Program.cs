@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using System.Windows.Forms;
@@ -15,7 +16,7 @@ using System.Windows.Forms;
 //
 //   run         runs it until they sign out; what its task starts
 //   start, stop, restart, open     restart and open show it in the browser, for the Start menu
-//   register, unregister           the person's own tasks
+//   register FILE, unregister      the person's own tasks; 1 where Windows refuses one, its name in FILE
 //   wait FILE   waits until it answers, and writes this PC's address on its network in FILE, then its port
 //   port FILE   0 when its port is free or its own, 1 when another program has it, 2 when it's someone else's here; FILE: the port
 //   allow, disallow [WINDOW]       Windows Firewall, asking for an administrator in front of WINDOW
@@ -39,7 +40,7 @@ static class Program
             case "stop": return Runner.StopRunning(settings) ? 0 : 1;
             case "restart": Runner.StopRunning(settings); return Open(settings);
             case "open": return Open(settings);
-            case "register": Tasks.Register(settings); return 0;
+            case "register": return Tasks.Register(settings, args[1]) ? 0 : 1;
             case "unregister": Tasks.Unregister(settings); return 0;
             case "port":
                 File.WriteAllText(args[1], settings.Port.ToString());
@@ -63,11 +64,15 @@ static class Program
 
     static int Open(Settings settings)
     {
-        if (!Runner.Healthy(settings))
+        // This install's own, never whatever else answers on the port: someone else's here would open the same.
+        if (!Runner.Answers(settings))
         {
+            if (Runner.PortTaken(settings) != 0) return NotStarted(settings);
             try { Tasks.Start(settings); }
             catch (FileNotFoundException) { return NotStarted(settings); }
-            if (!Runner.WaitUntil(() => Runner.Healthy(settings), 120)) return NotStarted(settings);
+            catch (UnauthorizedAccessException) { return NotStarted(settings); }
+            catch (COMException) { return NotStarted(settings); }
+            if (!Runner.WaitUntil(() => Runner.Answers(settings), 120)) return NotStarted(settings);
         }
         Process.Start(new ProcessStartInfo(settings.Page) { UseShellExecute = true });
         return 0;
@@ -75,7 +80,12 @@ static class Program
 
     static int NotStarted(Settings settings)
     {
-        MessageBox.Show(settings.Id + " didn't start. Restart this PC, then try again.", settings.Id, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        int taken = Runner.PortTaken(settings);
+        string words = taken == 2 ? settings.Id + " is already running on this PC for someone else, so yours can't start.\n\n" +
+                settings.ForTheirs + "To use yours, have them uninstall theirs first."
+            : taken != 0 ? settings.Id + " can't start. Another program on this PC is using its port, " + settings.Port + ".\n\nQuit that program, then try again."
+            : settings.Id + " didn't start. Restart this PC, then try again.";
+        MessageBox.Show(words, settings.Id, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return 1;
     }
 }

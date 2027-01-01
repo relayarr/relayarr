@@ -153,6 +153,7 @@ const
   NoSpace = 4;
   CantUseFolder = 5;
   NothingRuns = 6;
+  TaskRefused = 7; { Setup's own, not the starter's }
   WinlogonKey = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon';
   MoveKey = 'SOFTWARE\Relayarr\Move';
   { Gone with a restart: why one wasn't made. }
@@ -174,6 +175,7 @@ var
   { How the move ended (0: moved) and what stood in its way, and whether other devices are let in. }
   MoveResult: Integer;
   MoveWhy: String;
+  RefusedTask: String;
   LetIn: Boolean;
   Address: String;
   SignInPage: TOutputMsgWizardPage;
@@ -350,7 +352,25 @@ begin
   Result := RemoveBackslashUnlessRoot(Trim(LibraryPage.Values[0]));
 end;
 
-{ KEY's value in relayarr.env, else Default: so an update offers the library folder already in use. }
+{ A line of relayarr.env without a byte order mark (the file saved by Notepad or PowerShell 5.1), read as one character or as
+  its three bytes. }
+function EnvLine(const Line: String): String;
+begin
+  Result := Trim(Line);
+  if Copy(Result, 1, 1) = #$FEFF then
+    Result := Copy(Result, 2, Length(Result))
+  else if Copy(Result, 1, 3) = #$EF#$BB#$BF then
+    Result := Copy(Result, 4, Length(Result));
+end;
+
+{ The setting a line is about, as Relayarr reads it (EnvFile): spaces around it are no part of it. }
+function EnvKey(const Line: String): String;
+begin
+  Result := Trim(Copy(EnvLine(Line), 1, Pos('=', EnvLine(Line)) - 1));
+end;
+
+{ KEY's value in relayarr.env, else Default: so an update offers the library folder already in use. Read as Relayarr does:
+  the last one, without the spaces and double quotes around it. }
 function EnvValue(const Key, Default: String): String;
 var
   Lines: TArrayOfString;
@@ -360,16 +380,13 @@ begin
   Result := Default;
   if LoadStringsFromFile(EnvFile, Lines) then
     for I := 0 to GetArrayLength(Lines) - 1 do
-    begin
-      Line := Trim(Lines[I]);
-      { A byte order mark (the file saved by Notepad or PowerShell 5.1), read as one character or as its three bytes. }
-      if Copy(Line, 1, 1) = #$FEFF then
-        Line := Copy(Line, 2, Length(Line))
-      else if Copy(Line, 1, 3) = #$EF#$BB#$BF then
-        Line := Copy(Line, 4, Length(Line));
-      if Pos(Key + '=', Line) = 1 then
-        Result := Trim(Copy(Line, Length(Key) + 2, Length(Line)));
-    end;
+      if EnvKey(Lines[I]) = Key then
+      begin
+        Line := EnvLine(Lines[I]);
+        Result := Trim(Copy(Line, Pos('=', Line) + 1, Length(Line)));
+        if (Length(Result) >= 2) and (Result[1] = '"') and (Result[Length(Result)] = '"') then
+          Result := Copy(Result, 2, Length(Result) - 2);
+      end;
 end;
 
 function PowerShell: String;
@@ -758,6 +775,7 @@ procedure WriteEnv;
 var
   Lines, Found, Kept: TArrayOfString;
   I, N: Integer;
+  Key: String;
 begin
   if not LoadStringsFromFile(EnvFile, Lines) then
     SetArrayLength(Lines, 0);
@@ -765,8 +783,9 @@ begin
   N := 0;
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
-    if (Pos('SONARR_', Lines[I]) = 1) or (Pos('RADARR_', Lines[I]) = 1) or (Pos('PROWLARR_', Lines[I]) = 1) or (Pos('SABNZBD_', Lines[I]) = 1) or
-       (Pos('RELAYARR_SETUP_CODE=', Lines[I]) = 1) or (Pos('RELAYARR_MEDIA=', Lines[I]) = 1) then
+    Key := EnvKey(Lines[I]);
+    if (Pos('SONARR_', Key) = 1) or (Pos('RADARR_', Key) = 1) or (Pos('PROWLARR_', Key) = 1) or (Pos('SABNZBD_', Key) = 1) or
+       (Key = 'RELAYARR_SETUP_CODE') or (Key = 'RELAYARR_MEDIA') then
       Continue;
     SetArrayLength(Kept, N + 1);
     Kept[N] := Lines[I];
@@ -872,6 +891,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Window: String;
+  Names: TArrayOfString;
 begin
   { Cut off after this, the starter has it all put in place again (Runner.cs). }
   if CurStep = ssInstall then
@@ -882,8 +902,22 @@ begin
   if CurStep <> ssPostInstall then
     Exit;
   Installed := True;
-  Starter('register');
+  if Starter('register "' + ExpandConstant('{tmp}\task.txt') + '"') <> 0 then
+  begin
+    RefusedTask := 'Relayarr-' + GetSidOfMe;
+    if LoadStringsFromFile(ExpandConstant('{tmp}\task.txt'), Names) and (GetArrayLength(Names) > 0) then
+      RefusedTask := Names[0];
+    Log('Windows refused the task ' + RefusedTask);
+  end;
   DeleteFile(ExpandConstant('{app}\installing'));
+  { It can't start by itself, so nothing is moved to it. }
+  if RefusedTask <> '' then
+  begin
+    LetItRun;
+    if ToMove then
+      MoveResult := TaskRefused;
+    Exit;
+  end;
   if ToMove and not Moving then
     SetupLock := OpenMutex(0, False, 'Global\Relayarr-Setup-' + GetSidOfMe);
   LetItRun;
@@ -950,7 +984,13 @@ end;
 { A move that wasn't made is a failure to whoever ran Setup silently. }
 function GetCustomSetupExitCode: Integer;
 begin
-  Result := Ord((MoveResult <> 0) or (Installed and not Moving and not Started));
+  Result := Ord((MoveResult <> 0) or (RefusedTask <> '') or (Installed and not Moving and not Started));
+end;
+
+function AboutTheTask: String;
+begin
+  Result := 'Windows wouldn''t add Relayarr''s task to Task Scheduler. If there''s already a task named ' + RefusedTask +
+    ', ask an administrator to delete it. Then run Setup again.';
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -987,10 +1027,13 @@ begin
       LinkedFolder: Words := Words + MoveWhy + ' is a link to another folder. Replace it with the folder itself, then run Setup again.';
       NoSpace: Words := Words + 'There isn''t enough space. Free up ' + MoveWhy + ', then run Setup again.';
       CantUseFolder: Words := Words + 'Your Windows account can''t change ' + MoveWhy + '. Give it permission to, then run Setup again.';
+      TaskRefused: Words := Words + AboutTheTask;
     else
       Words := Words + 'To see why, open move.log in ' + ExpandConstant('{commonpf}\Relayarr\logs') + '.';
     end;
   end
+  else if RefusedTask <> '' then
+    Words := 'Relayarr is installed, but it can''t start.' + #13#10#13#10 + AboutTheTask
   else if PortTaken = 2 then
     Words := 'Relayarr is already running on this PC for someone else, so yours can''t start.' + #13#10#13#10 +
       'To use yours, have them uninstall theirs first.'

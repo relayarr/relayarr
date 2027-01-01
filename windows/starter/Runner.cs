@@ -227,7 +227,8 @@ static class Runner
     // What answers on the port: nothing, or this install's own (0), another program (1), or the same one for someone else on this PC (2).
     public static int PortTaken(Settings settings)
     {
-        if (Answers(settings)) return 0;
+        var listening = Native.Listening(settings.Port);
+        if (listening.Count > 0 && listening.All(pid => IsFrom(settings.Base, pid))) return 0; // though it may still be starting
         try { using (TcpClient client = new TcpClient()) client.Connect(settings.Host, settings.Port); }
         catch (SocketException) { return 0; }
         return Healthy(settings) ? 2 : 1;
