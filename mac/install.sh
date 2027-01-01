@@ -22,10 +22,35 @@ from=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "$1" >&2; exit 1; }
 loaded() { launchctl print "$session/$label" > /dev/null 2>&1; }
 ask() { curl -q -fsS --max-time 3 "$@" 2> /dev/null; }
-# A setting in relayarr.env, or what it is without one.
+# A setting in relayarr.env as Relayarr reads it (spaces around it and quotes are no part of it), or what it is without one.
 setting() {
-    set_to=$(sed -n "s/^$1=//p" "$settings" 2> /dev/null | tail -n 1)
-    echo "${set_to:-$2}"
+    set_to=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$settings" 2> /dev/null | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' | tail -n 1)
+    printf '%s\n' "${set_to:-$2}"
+}
+# $1's real path, every link in it followed, as far as it exists. Fails for one that can't be known: through a link to nothing,
+# or back out of a folder that isn't there.
+real() {
+    there=$1 rest=''
+    until [ -d "$there" ]; do
+        [ ! -L "$there" ] || return 1
+        rest=/${there##*/}$rest
+        there=${there%/*}
+        there=${there:-/}
+    done
+    case $rest/ in */../* | */./*) return 1 ;; esac
+    there=$(cd "$there" && pwd -P) || return 1
+    there=${there%/}$rest
+    printf '%s' "${there:-/}"
+}
+# Whether $1, a real path, is folder $2 or in it, whatever letter case either is in: the same folder, not the same name.
+inside() {
+    up=$1
+    while :; do
+        [ ! "$up" -ef "$2" ] || return 0
+        [ "$up" != / ] && [ -n "$up" ] || return 1
+        up=${up%/*}
+        up=${up:-/}
+    done
 }
 
 [ "$(id -u)" != 0 ] || fail "Couldn't install Relayarr. Install it again without sudo."
@@ -60,7 +85,27 @@ media_problem() {
             ;;
         /volumes/*) echo "Choose a folder on that drive, not the whole drive, such as $media/Media."; return ;;
     esac
-    if [ -e "$media" ] && [ ! -d "$media" ]; then echo "$media is a file. Choose a folder."; fi
+    if { [ -e "$media" ] || [ -L "$media" ]; } && [ ! -d "$media" ]; then echo "$media isn't a folder. Choose a folder."; return; fi
+    whole=$(real "$media") || { echo "Give the whole path of a folder, such as $HOME/Media."; return; }
+    # The home folder, or one that has it in it, however it's given.
+    if inside "$(real "$HOME")" "$whole"; then echo "Choose a folder just for your library, such as $HOME/Media."; return; fi
+    if [ "$whole" -ef "$HOME/Movies" ]; then echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $HOME/Media."; return; fi
+    if inside "$whole" "$data"; then echo "$media is in Relayarr's own folder. Choose another folder, such as $HOME/Media."; return; fi
+    case $whole in
+        /Volumes/*/*) ;;
+        /Volumes/*) echo "Choose a folder on that drive, not the whole drive, such as $whole/Media."; return ;;
+    esac
+    # Where it would be made, while it isn't there.
+    nearest=$whole
+    until [ -d "$nearest" ]; do nearest=${nearest%/*}; nearest=${nearest:-/}; done
+    if [ ! -w "$nearest" ]; then
+        drive=$(df -P "$nearest" 2> /dev/null | awk 'NR == 2 {print $1}')
+        if [ "${nearest#/Volumes/}" != "$nearest" ] && mount | grep "^$drive on .*read-only" > /dev/null; then
+            echo "This Mac can read that drive but not write to it. Drives formatted for Windows (NTFS) are like that. Choose a folder on another drive."
+        else
+            echo "Can't write in $nearest. Choose another folder, such as $HOME/Media."
+        fi
+    fi
 }
 
 if [ ! -f "$settings" ]; then
@@ -87,15 +132,34 @@ if [ ! -f "$settings" ]; then
         echo
     else
         media=$HOME/Media
+        problem=$(media_problem)
+        [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
+    fi
+    # As it is, where it goes through . or .. (a link is kept: it may be moved on purpose).
+    case $media/ in */./* | */../*) media=$(real "$media") ;; esac
+else
+    # One changed there since. Not whether its drive is connected, which it needn't be to install again.
+    media=$(setting RELAYARR_MEDIA "$HOME/Media")
+    if whole=$(real "$media") && inside "$whole" "$data"; then
+        fail "Couldn't install Relayarr. Your library folder, $media, is in Relayarr's own folder. Choose another in $settings (RELAYARR_MEDIA)."
     fi
 fi
 
-# What an install that swapped it in left behind; without a program there, it's the one to put back.
-[ ! -e "$program" ] || rm -rf "$program.old"
-
-# Whatever ends this early, the Relayarr that was there is back in its place, and running.
+stop() {
+    loaded || return 0
+    launchctl bootout "$session/$label" 2> /dev/null || true
+    waited=0
+    while loaded; do
+        [ $waited -lt 60 ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+# Whatever ends this early, the Relayarr that was there is back in its place, and running. It's there as program.old until the
+# new one answers.
 put_back() {
     if [ -e "$program.old" ]; then
+        stop || true
         rm -rf "$program"
         mv "$program.old" "$program"
         [ ! -f "$program/$label.plist" ] || mv "$program/$label.plist" "$plist"
@@ -103,6 +167,9 @@ put_back() {
     rm -rf "$program.new" "$settings.new"
     [ ! -f "$plist" ] || [ ! -e "$program" ] || loaded || launchctl bootstrap "$session" "$plist" 2> /dev/null || true
 }
+# One that was itself stopped before its new program answered: the one before is what's known to work.
+rm -rf "$program.done"
+[ ! -e "$program.old" ] || put_back
 trap put_back EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -116,54 +183,82 @@ folder=$(printf '%s' "$data" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/[\\&
 sed "s|@DATA@|$folder|g" "$from/$label.plist" > "$program.new/$label.plist"
 
 # Stopped while what it runs is replaced: asked to, so its apps save what they hold.
-if loaded; then
-    launchctl bootout "$session/$label" 2> /dev/null || true
-    waited=0
-    while loaded; do
-        [ $waited -lt 60 ] || fail "Couldn't stop Relayarr. Restart this Mac, then install again."
-        sleep 1
-        waited=$((waited + 1))
-    done
-fi
+stop || fail "Couldn't stop Relayarr. Restart this Mac, then install again."
 
+# Where it listens: every address, unless they've chosen one.
+host=$(setting RELAYARR_HOST 0.0.0.0)
+case $host in
+    0.0.0.0 | ::) host='' ;;
+    \[*) ;;
+    *:*) host="[$host]" ;;
+esac
+at=${host:-127.0.0.1}
 port=$(setting RELAYARR_PORT 8789)
-case $(ask "http://127.0.0.1:$port/health") in
+case $(ask "http://$at:$port/health") in
     # In Docker, or someone else's who is signed in to this Mac too.
     *'"app":"relayarr"'*) fail "Couldn't install Relayarr. Another Relayarr is already running on this Mac. Stop that one, then install again." ;;
 esac
-# Its page's port, and Couchdog's over HTTPS: it can't start without either.
-for one in "$port" "$(setting RELAYARR_HTTPS_PORT 8790)"; do
+# Its page's port, Couchdog's over HTTPS, and each app's own page's, over both: it can't start without any of them.
+four() { case $1 in '' | 0 | *[!0-9]*) ;; *) echo "$1 $(($1 + 1)) $(($1 + 2)) $(($1 + 3))" ;; esac; }
+ports="$port $(four "$(setting RELAYARR_APPS_PORT 8791)")"
+case $(setting RELAYARR_HTTPS on | tr '[:upper:]' '[:lower:]') in
+    off | false | no | none | 0) ;;
+    *)
+        https=$(setting RELAYARR_HTTPS_PORT 8790)
+        case $https in 0 | *[!0-9]*) ;; *) ports="$ports $https $(four "$(setting RELAYARR_APPS_HTTPS_PORT 8795)")" ;; esac
+        ;;
+esac
+bare=${at#\[}
+for one in $ports; do
     case $one in *[!0-9]*) continue ;; esac
-    if nc -z -G 2 127.0.0.1 "$one" 2> /dev/null; then
+    if nc -z -G 2 "${bare%\]}" "$one" 2> /dev/null; then
         fail "Couldn't start Relayarr. Another program on this Mac is using port $one. Quit that program, then install again."
     fi
 done
 
 # -- The apps already running, on a first install -----------------------------------------------------------------------
-# Only one that answers as itself: a settings file alone may be one removed long ago. Its key is read from its own settings.
+# Only one that answers as itself: a settings file alone may be one removed long ago. Its key is read from its own settings, of
+# which there may be two: an older version's too, which the app no longer reads. The one whose key it takes is the one.
+# Given on curl's input, as a command's arguments can be read by anyone on the Mac.
+takes_key() {
+    case $name in
+        SABnzbd) printf 'url = "%s/api?mode=queue&limit=1&output=json&apikey=%s"\n' "$url" "$key" | ask -K - | grep '"queue"' > /dev/null ;;
+        Prowlarr) printf 'url = "%s/api/v1/system/status"\nheader = "X-Api-Key: %s"\n' "$url" "$key" | ask -K - > /dev/null ;;
+        *) printf 'url = "%s/api/v3/system/status"\nheader = "X-Api-Key: %s"\n' "$url" "$key" | ask -K - > /dev/null ;;
+    esac
+}
 find_app() {
     name=$1 usual=$2 upper=$(echo "$1" | tr '[:lower:]' '[:upper:]')
-    at=$usual base='' key=''
-    for file in "$HOME/.config/$name/config.xml" "$HOME/Library/Application Support/$name/config.xml" "$HOME/Library/Application Support/$name/sabnzbd.ini"; do
-        [ -r "$file" ] || continue
-        case $file in
-            *.ini)
-                key=$(sed -n 's/^api_key *= *\([0-9a-zA-Z]*\).*/\1/p' "$file" | head -n 1)
-                at=$(sed -n 's/^port *= *\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
-                ;;
-            *)
-                key=$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' "$file" | head -n 1)
-                at=$(sed -n 's:.*<Port>\([0-9]*\)</Port>.*:\1:p' "$file" | head -n 1)
-                base=$(sed -n 's:.*<UrlBase>/*\([^<]*\)</UrlBase>.*:\1:p' "$file" | head -n 1)
-                ;;
-        esac
-        break
+    found='' found_key=''
+    for file in "$HOME/Library/Application Support/$name/config.xml" "$HOME/.config/$name/config.xml" "$HOME/Library/Application Support/$name/sabnzbd.ini" ''; do
+        port_of='' base='' key=''
+        # The last, without settings that can be read: on its usual port.
+        if [ -n "$file" ]; then
+            [ -r "$file" ] || continue
+            case $file in
+                *.ini)
+                    key=$(sed -n 's/^api_key *= *\([0-9a-zA-Z]*\).*/\1/p' "$file" | head -n 1)
+                    port_of=$(sed -n 's/^port *= *\([0-9][0-9]*\).*/\1/p' "$file" | head -n 1)
+                    ;;
+                *)
+                    key=$(sed -n 's:.*<ApiKey>\([0-9a-zA-Z]*\)</ApiKey>.*:\1:p' "$file" | head -n 1)
+                    port_of=$(sed -n 's:.*<Port>\([0-9]*\)</Port>.*:\1:p' "$file" | head -n 1)
+                    base=$(sed -n 's:.*<UrlBase>/*\([^<"\]*\)</UrlBase>.*:\1:p' "$file" | head -n 1)
+                    ;;
+            esac
+        fi
+        url="http://localhost:${port_of:-$usual}${base:+/$base}"
+        ask -L "$url/" | grep -i "$name" > /dev/null || continue
+        found=${found:-$url}
+        if [ -n "$key" ] && takes_key; then
+            found=$url found_key=$key
+            break
+        fi
     done
-    url="http://localhost:${at:-$usual}${base:+/$base}"
-    ask -L "$url/" | grep -i "$name" > /dev/null || return 0
+    [ -n "$found" ] || return 0
     echo "Found $name on this Mac. Relayarr will offer to use it." >&2
-    echo "${upper}_URL=$url"
-    [ -z "$key" ] || echo "${upper}_API_KEY=$key"
+    echo "${upper}_URL=$found"
+    [ -z "$found_key" ] || echo "${upper}_API_KEY=$found_key"
     echo "${upper}_FOUND=running on this Mac"
 }
 
@@ -192,15 +287,11 @@ mv "$program.new" "$program"
 mv "$program/$label.plist" "$plist"
 launchctl enable "$session/$label"
 launchctl bootstrap "$session" "$plist" 2> /dev/null || fail "Couldn't start Relayarr. Restart this Mac, then install again."
-trap - EXIT HUP INT TERM
-rm -rf "$program.old"
 
 echo "Starting Relayarr"
-# What macOS asks as it starts, on the Mac's screen, which someone may otherwise turn down: the first from macOS 15, the
-# second where its firewall is on, which asks nothing when it blocks everything.
-if [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ]; then
-    echo "For Couchdog to find Relayarr, click Allow if macOS asks to find devices on local networks."
-fi
+# What macOS asks as it starts, on the Mac's screen, which someone may otherwise turn down: the second where its firewall is
+# on, which asks nothing when it blocks everything.
+echo "For Couchdog to find Relayarr, click Allow if macOS asks to find devices on local networks."
 firewall=/usr/libexec/ApplicationFirewall/socketfilterfw
 case $($firewall --getblockall 2> /dev/null)$($firewall --getglobalstate 2> /dev/null) in
     *'blocking all'*)
@@ -209,20 +300,38 @@ case $($firewall --getblockall 2> /dev/null)$($firewall --getglobalstate 2> /dev
         ;;
     *'State = 1'*) echo "For other devices to connect, click Allow if macOS asks to accept incoming network connections." ;;
 esac
-waited=0
+answers() { ask "http://$at:$port/health" | grep '"app":"relayarr"' > /dev/null; }
+# Whether it answers within $1 seconds.
+answers_within() {
+    waited=0
+    until answers; do
+        [ $waited -lt "$1" ] || return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
 # As long as the launcher gives a start (LAUNCHER_HEALTH_TIMEOUT in its plist).
-until ask "http://127.0.0.1:$port/health" | grep '"app":"relayarr"' > /dev/null; do
-    [ $waited -lt 300 ] || fail "Relayarr didn't start. Its log: $data/logs/service.log"
-    sleep 1
-    waited=$((waited + 1))
-done
+wait=300
+if ! answers_within $wait; then
+    trap - EXIT HUP INT TERM
+    log="Its log: $data/logs/service.log"
+    [ -e "$program.old" ] || fail "Relayarr didn't start. $log"
+    echo "The new version didn't start. Going back to the one you had." >&2
+    put_back
+    answers_within $wait || fail "Couldn't update Relayarr. The version you had is back, but it isn't answering either. $log"
+    fail "Couldn't update Relayarr. The version you had is back and running. $log"
+fi
+trap - EXIT HUP INT TERM
+# Renamed first, so one half deleted is never taken for one to put back.
+[ ! -e "$program.old" ] || mv "$program.old" "$program.done"
+rm -rf "$program.done"
 
 echo
 echo "Relayarr is running."
 echo
 # The one-time code that makes its account, there until the account is.
 code=$(cat "$data/setup-code" 2> /dev/null || true)
-page="http://localhost:$port"
+page="http://${host:-localhost}:$port"
 if [ -n "$code" ]; then
     page="$page/welcome?code=$code"
     echo "To set it up, open this on this Mac:"
@@ -232,6 +341,8 @@ fi
 echo "  $page"
 interface=$(route -n get default 2> /dev/null | awk '/interface:/ {print $2}')
 address=$(ipconfig getifaddr "${interface:-en0}" 2> /dev/null || true)
+# One address of their choosing is the one just said.
+[ -z "$host" ] || address=''
 if [ -n "$address" ]; then
     echo "On a phone or computer on the same network:"
     echo "  http://$address:$port${code:+/welcome?code=$code}"

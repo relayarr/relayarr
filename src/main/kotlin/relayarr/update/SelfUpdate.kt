@@ -225,8 +225,8 @@ class SelfUpdate(
                 "and from then on it updates itself again."
         }
         if (launcher.mac) {
-            return "To update to Relayarr ${list.versionName}, install it again on the Mac it runs on. Open Terminal there, paste " +
-                "this and press Return: $MAC_INSTALL Your data and settings are kept."
+            return "To update to Relayarr ${list.versionName}, install it again on the Mac it runs on. Your data and settings are " +
+                "kept. Open Terminal there, paste this and press Return: $MAC_INSTALL"
         }
         return "Relayarr ${list.versionName} needs a newer image than this one. To update, run `git pull` and then " +
             "`./install.sh` in the folder you installed it from: its data and settings are kept, and from then on it " +

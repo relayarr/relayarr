@@ -142,6 +142,7 @@ fun main(args: Array<String>) {
         scope = background,
         trusted = { what -> launcher?.awaitTrusted(what) },
         sharedApps = env["RELAYARR_APPS_DIR"]?.trim()?.ifEmpty { null }?.let { java.nio.file.Path.of(it) },
+        library = bare.media,
     )
     val tls = bare.httpsPort?.let { Tls(data) }
     lateinit var pairings: Pairings

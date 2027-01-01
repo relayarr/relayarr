@@ -131,8 +131,7 @@ jobs:
           if-no-files-found: error
 
   # What installs Relayarr on a Mac, built on one from the build job's jar, bundle.info and launcher (build-package.sh):
-  # Relayarr.app, the launcher on Relayarr's own Java runtime, made with jlink from Temurin of mac/runtime.txt's Java. Then
-  # installed, set up, updated and uninstalled there (install-test.sh).
+  # Relayarr.app, the launcher on Relayarr's own Java runtime, made with jlink from Temurin of mac/runtime.txt's Java.
   mac:
     needs: build
     runs-on: macos-15
@@ -159,10 +158,6 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.name }}
         run: mac/build-package.sh --version "$VERSION" --built built --out out
-      - name: Install it, set it up, update it and uninstall it
-        env:
-          VERSION: ${{ needs.build.outputs.name }}
-        run: mac/install-test.sh "out/relayarr-mac-arm64-$VERSION.tar.gz" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac
@@ -170,8 +165,33 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # That package installed, set up, updated and uninstalled (install-test.sh) on each macOS GitHub has, the oldest first, which
+  # is the oldest Relayarr installs on. In a job of its own, after the package is kept: the test runs other people's programs
+  # (the apps), which must never be able to change what's signed. It holds the whole release back when it fails, as the
+  # install command takes the latest release's package: README's Releasing says what to do then.
+  mac-test:
+    needs: [build, mac]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: out
+      - name: Install it, set it up, update it and uninstall it
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: mac/install-test.sh "out/relayarr-mac-arm64-$VERSION.tar.gz" "$VERSION"
+
   release:
-    needs: [build, windows, mac]
+    needs: [build, windows, mac, mac-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

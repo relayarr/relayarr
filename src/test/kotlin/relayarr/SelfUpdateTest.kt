@@ -603,7 +603,7 @@ class SelfUpdateTest {
             val (switched, said) = updates(macRelease(runtime), launcher = mac).update()
             assertFalse(switched)
             assertNull(checked(said).download)
-            assertTrue(relayarr.update.MAC_INSTALL in said.blocked!!, said.blocked)
+            assertTrue(said.blocked!!.endsWith(": " + relayarr.update.MAC_INSTALL), "the command is last, to copy to the end: ${said.blocked}")
         }
         clear()
         val updates = updates(macRelease(1), launcher = mac)

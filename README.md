@@ -26,7 +26,7 @@ already run, installs Relayarr as a Windows service and gives you the address to
 Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name a Windows folder to it.
 What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
 
-**Mac** with Apple silicon (M1 or newer) and macOS 13 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
+**Mac** with Apple silicon (M1 or newer) and macOS 15 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
 
 **Linux**, with Docker or Podman, in a copy of this repository:
 
@@ -70,10 +70,10 @@ Forgot the password? On the machine Relayarr runs on: `docker compose exec relay
 Windows, Start › Relayarr › Reset password, or on a Mac, as in [Installing it on a Mac](#installing-it-on-a-mac). Everyone signed
 in is signed out.
 
-An app chosen as **Install it** is fetched as you continue (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
-5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
-checked against the sha256 it pins and the tree hash of what it unpacks, its progress shown on the page. Then Relayarr
-runs it: started and stopped with it, started again after a crash, its output kept in its data folder
+An app chosen as **Install it** is fetched as you continue, once (Sonarr, Radarr and Prowlarr about 100 MB each; SABnzbd
+5 MB, or with the Python it runs on about 60 MB on Windows and a Mac). SABnzbd unpacks RAR files with unrar where there's one for
+it (RARLAB's on linux-x64, its own on a Mac), else with 7-Zip. Each download is checked against the sha256 it pins and
+the tree hash of what it unpacks, its progress shown on the page. Then Relayarr runs it: started and stopped with it, started again after a crash, its output kept in its data folder
 (`/relayarr/<app>/relayarr-run.log`, rotated at 10 MB with one older copy). Their pages listen in its container alone,
 and open through Relayarr's page ([Opening the apps](#opening-the-apps)).
 
@@ -99,6 +99,8 @@ them, then runs as them.
 
 ## Installing it on a Mac
 
+You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
+
 1. Open **Terminal**: press Command and Space together, type `Terminal`, and press Return.
 2. Copy this line, paste it into Terminal, and press Return:
 
@@ -108,7 +110,8 @@ them, then runs as them.
 
    It never asks for your password.
 3. Choose the folder your movies and shows go in. Press Return to use `Media` in your home folder, or drag another folder
-   from Finder into Terminal and press Return.
+   from Finder into Terminal and press Return. Relayarr makes four folders in it: `movies`, `tv`, `usenet` (downloads) and
+   `recycle` (what's been deleted). What's already there stays as it is.
 4. Your Mac may ask a question or two. Click **Allow** so Couchdog can find Relayarr and connect to it. If you chose a
    folder on another drive, allow that too.
 5. Terminal says **Relayarr is running** and shows an address. Press Return, and your browser opens it.
@@ -119,6 +122,19 @@ them, then runs as them.
    the page always shows the current one.
 
 To open Relayarr later, go to `http://localhost:8789` on that Mac.
+
+**Already have Sonarr, Radarr, Prowlarr or SABnzbd?** If you let Relayarr install its own, yours and their settings stay as they
+are. macOS keeps the apps Relayarr installs out of other apps' settings.
+
+**To change the library folder**, paste this into Terminal. It opens Relayarr's settings:
+
+```sh
+open -e "$HOME/Library/Application Support/Relayarr/relayarr.env"
+```
+
+On the line that starts with `RELAYARR_MEDIA=`, replace the folder with the one you want, as a whole path such as
+`/Volumes/My Drive/Media`. Save, then run the install command again. Your movies and shows stay in the old folder: move them
+yourself in Finder.
 
 **After a restart**, Relayarr starts when you sign in to the Mac. To have it start with nobody there, turn on automatic
 login: in **System Settings › Users & Groups**, next to **Automatically log in as**, choose your name. Anyone who can get to
@@ -216,12 +232,27 @@ number): a release that needs a newer one says, on Relayarr's page and in Couchd
 **Releasing** (for its maintainers): run the `release` workflow on `main`. It tests and builds the bundle as version
 `0.1.<count of main's commits>`, builds Windows' Setup from that bundle's own jar on a Windows runner
 (`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and the Mac's package
-on a Mac one (`mac/build-package.sh`), where it's installed, updated and uninstalled (`mac/install-test.sh`), signs the
+on a Mac one (`mac/build-package.sh`), which is then installed, updated and uninstalled on each macOS GitHub has
+(`mac/install-test.sh`), signs the
 bundle and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
 checks the signatures against
 `launcher/update-key.pem`, and publishes the bundle, `relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its
 `.sha256`, the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
-the bundle, Setup and the Mac's package (the run's `build`, `windows` and `mac` artifacts), and publishes nothing. The launchers are a relaunch release, pinned: `launcher/relaunch.sh`
+the bundle, Setup and the Mac's package (the run's `build`, `windows` and `mac` artifacts), and publishes nothing.
+
+Nothing is published unless every job passes, for any system: each release has all three installs, as their commands and links
+take the latest one. The Mac's test downloads about 400 MB of apps from GitHub, PyPI and their makers, so it can fail because
+of them. When a job fails, nothing was released, and there's nothing to undo:
+
+- If it's someone else's outage, or a passing fault, choose **Re-run failed jobs** on the run within 7 days (the artifacts are
+  kept that long). Only the failed jobs and `release` run again, with the same build, signed as it was built.
+- If it's Relayarr, fix it on `main` and run the workflow again: that's a new version.
+- Later than 7 days, run the workflow again.
+
+The oldest macOS Relayarr installs on is the oldest that test passes on, and that the apps' .NET supports. When GitHub drops a
+macOS, raise it in `mac/install-mac.sh`, `mac/build-package.sh`, here and in `docs/setup.md`.
+
+The launchers are a relaunch release, pinned: `launcher/relaunch.sh`
 and `launcher/relaunch.SHA256SUMS` are its files unchanged (`WindowsLauncherTest` checks them against the release), and the
 build downloads its `relaunch.jar` and checks it against those sums. A newer relaunch is taken by replacing both files
 and the release and sum in `WindowsLauncherTest`; a new launcher is part of the runtime, so it reaches installs with a

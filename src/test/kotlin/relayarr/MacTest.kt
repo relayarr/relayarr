@@ -1,5 +1,7 @@
 package relayarr
 
+import relayarr.apps.Launch
+import relayarr.apps.MacApart
 import relayarr.apps.Manifest
 import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
@@ -60,6 +62,56 @@ class MacTest {
         }
         assertNull(usual.puid)
         assertNull(usual.pgid)
+    }
+
+    @Test
+    fun `an app it runs has a home of its own, and is refused the person's settings, but not its data or the library`() {
+        val dir = Files.createTempDirectory("relayarr-apart").toRealPath()
+        val home = Files.createDirectories(dir.resolve("some.one"))
+        val data = Files.createDirectories(home.resolve("Library/Application Support/Relayarr"))
+        val library = home.resolve("Library/CloudStorage/Films \"HD\"".takeUnless { Manifest.windows } ?: "Library/CloudStorage/Films")
+        fun quoted(path: Path) = "\"" + path.toString().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        val lines = MacApart(listOf(home, home), listOf(data, library, home.resolve("Media"))).profile().lines()
+        assertEquals("(deny file-read* file-write* (subpath ${quoted(home.resolve("Library"))}))", lines[2])
+        assertTrue(lines[3].startsWith("(deny file-read* file-write* (regex ") && lines[3].endsWith("some\\\\.one/\\\\.\"))"), lines[3])
+        // The last rule that fits counts, so what's left to it comes after.
+        val allowed = lines.filter { it.startsWith("(allow file-read* file-write* ") }
+        assertEquals(listOf(data, library).map { "(allow file-read* file-write* (subpath ${quoted(it)}))" }, allowed, "Media isn't refused, so has no rule")
+        assertTrue("(allow file-read-metadata (literal ${quoted(home.resolve("Library"))}))" in lines)
+        assertTrue(lines.indexOf(allowed.first()) > lines.indexOfLast { it.startsWith("(deny") })
+        // A library that holds everyone's settings doesn't open them.
+        for (wide in listOf("Library", "Library/Application Support", ".config")) {
+            assertEquals(emptyList(), MacApart(listOf(home), listOf(home.resolve(wide))).profile().lines().filter { it.startsWith("(allow file") }, wide)
+        }
+
+        val appData = data.resolve("radarr")
+        val launch = MacApart(listOf(home), listOf(data)).of(Launch(listOf("/apps/Radarr", "-nobrowser"), appData, mapOf("A" to "b"), appData.resolve("log")), appData)
+        assertEquals(listOf("/usr/bin/sandbox-exec", "-f", appData.resolve("relayarr.sb").toString(), "/apps/Radarr", "-nobrowser"), launch.command)
+        assertEquals(mapOf("A" to "b", "HOME" to "$appData${File.separator}home", "CFFIXED_USER_HOME" to "$appData${File.separator}home"), launch.env)
+        assertTrue(Files.isDirectory(appData.resolve("home")) && "(version 1)" in Files.readString(appData.resolve("relayarr.sb")))
+    }
+
+    @Test
+    fun `a library that can be read but not written to is said as that`() {
+        if (Manifest.windows || System.getProperty("user.name") == "root") return
+        val media = Files.createTempDirectory("relayarr-library")
+        val tv = Files.createDirectory(media.resolve("tv"))
+        val library = MacLibrary()
+        fun writable(path: Path, can: Boolean) = assertTrue(path.toFile().setWritable(can, can))
+        writable(media, false)
+        // Its folders can be: a shared drive's root often can't.
+        library.prepare(media, listOf(tv)) {}
+        assertNull(library.problem)
+        writable(tv, false)
+        library.prepare(media, listOf(tv)) {}
+        assertEquals(MacLibrary.saidCantWrite(media), library.problem)
+        library.prepare(media, listOf(tv)) { Files.createDirectory(media.resolve("movies")) }
+        assertEquals(MacLibrary.saidCantWrite(media), library.problem)
+        writable(tv, true)
+        library.prepare(media, listOf(tv)) {}
+        assertNull(library.problem)
+        assertEquals(emptyList(), Files.list(tv).use { it.toList() }, "nothing is left in it")
+        writable(media, true)
     }
 
     private val plist = File("mac/io.github.relayarr.relayarr.plist").readText()

@@ -85,6 +85,9 @@ class OwnApps(
     private val trusted: suspend (what: String) -> Unit = {},
     /** Where the apps' builds are fetched (`RELAYARR_APPS_DIR`), when it's a folder shared with other Relayarrs; else `apps/` in [data]. */
     sharedApps: Path? = null,
+    /** On a Mac, what keeps the apps from the person's own copies of them, given the library's folder ([MacApart]). */
+    library: Path? = null,
+    private val apart: MacApart? = MacApart.here(listOfNotNull(data, sharedApps, library)),
 ) {
     /** The apps Relayarr runs now: changed with [update] (on its page) and started or stopped at once. */
     @Volatile
@@ -368,7 +371,7 @@ class OwnApps(
     private suspend fun launchFor(app: OwnApp): Launch {
         val build = startingBuild(app)
         if (app == OwnApp.SABNZBD) unrar?.let { checked(it) }
-        val launch = launch(app, build)
+        val launch = launch(app, build).let { apart?.of(it, it.workDir) ?: it }
         started(app)
         return launch
     }

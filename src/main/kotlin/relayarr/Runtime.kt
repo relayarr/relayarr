@@ -109,7 +109,7 @@ class Runtime(
     val libraryProblem: String? get() = library.problem?.takeIf { own.chosen.isNotEmpty() }
 
     private fun prepareLibrary(config: Config) {
-        if (own.chosen.isNotEmpty()) library.prepare(config.media) { prepareOwn(config, own, null) }
+        if (own.chosen.isNotEmpty()) library.prepare(config.media, listOf(config.tvFolder, config.moviesFolder, config.usenetFolder, config.recycleFolder).map { java.nio.file.Path.of(it) }) { prepareOwn(config, own, null) }
     }
 
     /** Looks again now and then whether a Mac's library can be used, and sets the apps up again once it can. */

@@ -77,7 +77,7 @@ iconutil -c icns "$work/icon.iconset" -o "$work/icon.icns"
     --java-options -Xmx64m --java-options -XX:+UseSerialGC --dest "$stage"
 info_plist="$stage/Relayarr.app/Contents/Info.plist"
 plutil -replace LSUIElement -bool true "$info_plist" # never in the Dock
-plutil -replace LSMinimumSystemVersion -string 13.0 "$info_plist"
+plutil -replace LSMinimumSystemVersion -string 15.0 "$info_plist"
 plutil -remove NSMicrophoneUsageDescription "$info_plist" # jpackage's, for every app
 # What macOS says under its question, as it asks whether Relayarr may use each.
 for what in NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSDesktopFolderUsageDescription \

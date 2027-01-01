@@ -1,8 +1,11 @@
 #!/bin/bash
 # Installs Relayarr on this Mac as install-mac.sh would, from the package given, sets it up with the apps it installs
 # itself, updates it over itself and by itself, and uninstalls it, checking each. Everything it installs is in a home folder
-# of its own, whose name has what a path may (a space, an &); only launchd's service has Relayarr's own name, so it refuses a
-# Mac where that's running. The address the script downloads from and the key it checks with are the test's own, as the
+# of its own, whose name has what a path may (a space, an &). But launchd starts it, and so the apps, with the real home folder
+# of whoever runs this, as it does for everyone: that's where the apps would look for a Sonarr, Radarr, Prowlarr or SABnzbd of
+# theirs. So the test puts made-up settings there, and checks that nothing reads, changes or deletes them. It refuses to run
+# where there are real ones, and where Relayarr is running (launchd's service has Relayarr's own name). The test's own home is
+# in the real one's Library, as Relayarr's data is for everyone: among what the apps are refused. The address the script downloads from and the key it checks with are the test's own, as the
 # package isn't signed or published yet. It needs someone signed in at the Mac, as Relayarr does, and downloads the apps.
 #
 #   mac/install-test.sh <relayarr-mac-arm64-….tar.gz> <its version>
@@ -28,8 +31,19 @@ step() { echo "== $1 (${SECONDS} s)"; }
 
 if launchctl print "$service" > /dev/null 2>&1; then echo "Relayarr is on this Mac already" >&2; exit 2; fi
 
-# Its whole path, as processes and launchd say it (/var is a link).
-work=$(cd "$(mktemp -d)" && pwd -P)
+account=$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: //p')
+[ -d "$account" ] || fail "this account has no home folder"
+account=$(cd "$account" && pwd -P)
+# Where the apps keep their settings, in the real home folder: a real one there is never put at risk.
+theirs=()
+for app in Sonarr Radarr Prowlarr SABnzbd; do theirs+=("$account/.config/$app" "$account/Library/Application Support/$app"); done
+for folder in "${theirs[@]}" "$account/.sabnzbd" "$account/.local/share/"{Sonarr,Radarr,Prowlarr}; do
+    if [ -e "$folder" ] || [ -L "$folder" ]; then echo "This account has real settings in $folder. Run this test on a Mac, or an account, without them." >&2; exit 2; fi
+done
+
+# Its whole path, as processes and launchd say it.
+mkdir -p "$account/Library/Application Support"
+work=$(cd "$(mktemp -d "$account/Library/Application Support/relayarr-install-test.XXXXXX")" && pwd -P)
 export HOME="$work/a home & <more>"
 mkdir "$HOME"
 data="$HOME/Library/Application Support/Relayarr"
@@ -40,7 +54,7 @@ export RELAYARR_MEDIA="$library"
 # Relayarr's own process, never the launcher's, whose command line ends with Relayarr's.
 relayarr_pid() { pgrep -f "^$program/Relayarr.app/Contents/runtime/Contents/Home/bin/java .*jar relayarr.jar\$"; }
 
-served='' other=''
+served='' other='' made=() made_config=''
 cleanup() {
     status=$?
     if [ $status -ne 0 ] && [ -d "$data/logs" ]; then
@@ -52,11 +66,35 @@ cleanup() {
         done
     fi
     for one in $served $other; do kill "$one" 2> /dev/null || true; done
+    [ -z "${drive:-}" ] || hdiutil detach -quiet -force "$drive" || true
     [ ! -x "$program/uninstall.sh" ] || "$program/uninstall.sh" --data || true
+    # The made-up ones, made below and only while there were none.
+    for folder in ${made[@]+"${made[@]}"}; do rm -rf "$folder"; done
+    [ -z "$made_config" ] || rmdir "$account/.config" 2> /dev/null || true
     chmod -R u+w "$work"
     rm -rf "$work"
 }
 trap cleanup EXIT
+
+# Made-up settings where each app looks for its own, on a port nothing uses.
+[ -d "$account/.config" ] || made_config=1
+for folder in "${theirs[@]}"; do
+    made+=("$folder")
+    mkdir -p "$folder/Backups"
+    printf '<Config>\n  <Port>18989</Port>\n  <ApiKey>11111111111111111111111111111111</ApiKey>\n</Config>\n' > "$folder/config.xml"
+    echo 'made up by mac/install-test.sh' > "$folder/made-up.txt"
+    echo 'made up by mac/install-test.sh' > "$folder/Backups/made-up.txt"
+done
+# Each folder and file there: its name, its times of change, its permissions, its size and what's in it.
+state_of_theirs() {
+    find "${theirs[@]}" -exec stat -f '%N %i %m %c %Sp %z' {} + 2>&1 | sort
+    find "${theirs[@]}" -type f -exec shasum -a 256 {} + 2>&1 | sort
+}
+before_any=$(state_of_theirs)
+theirs_untouched() {
+    [ "$(state_of_theirs)" = "$before_any" ] || fail "the settings of their own apps were changed: $(diff <(echo "$before_any") <(state_of_theirs) || true)"
+    [ ! -d "$data" ] || [ -z "$(find "$data" -name 'made-up*')" ] || fail "the settings of their own apps were copied: $(find "$data" -name 'made-up*')"
+}
 
 # A release of the test's own, signed with a key of its own, which the package it installs trusts too.
 mkdir "$work/site" "$work/made"
@@ -115,6 +153,26 @@ refused /Volumes/Nowhere/ "not the whole drive"
 refused "$HOME/movies" "The Mac's TV app keeps its own folder in Movies."
 refused '~' "Choose a folder just for your library"
 refused Media "Give the whole path"
+refused "$HOME/." "Choose a folder just for your library"
+refused "$HOME/Media/.." "Give the whole path"
+refused "$account" "Choose a folder just for your library"
+refused /Users "Choose a folder just for your library"
+refused /System/Media "Can't write in /System."
+# In Relayarr's own data folder, however it's given.
+ln -s "$data" "$work/link"
+ln -s "$data/Media" "$work/link to nothing"
+for folder in "$data" "$data/Media/Films" "$work/link/Media" "$data/../relayarr/Media" "$HOME/LIBRARY/application support/RELAYARR/Media"; do
+    refused "$folder" "is in Relayarr's own folder"
+done
+refused "$work/link to nothing" "isn't a folder"
+# A drive macOS only reads, as one formatted for Windows is.
+mkdir "$work/drive"
+hdiutil create -quiet -size 8m -fs HFS+ -volname "Relayarr Test Drive" -srcfolder "$work/drive" -format UDRO "$work/drive.dmg"
+drive=$(hdiutil attach -nobrowse -readonly "$work/drive.dmg" | sed -n 's:.*\(/Volumes/.*\)$:\1:p')
+[ -d "$drive" ] || fail "the test's drive isn't there"
+refused "$drive/Media" "This Mac can read that drive but not write to it."
+ln -s "$drive" "$work/whole drive"
+refused "$work/whole drive" "not the whole drive"
 mkdir "$work/port"
 printf '{"app":"relayarr","versionCode":1}' > "$work/port/health"
 python3 -m http.server 8789 --bind 127.0.0.1 --directory "$work/port" > /dev/null 2>&1 &
@@ -127,14 +185,34 @@ if said=$(as_whoever 2>&1); then fail "installed with its port taken"; fi
 has "$said" "is using port 8789" || fail "it doesn't say its port is taken: $said"
 kill "$other"
 wait "$other" 2> /dev/null || true
+# One of the apps' own pages'.
+python3 -m http.server 8797 --bind 127.0.0.1 --directory "$work/port" > /dev/null 2>&1 &
+other=$!
+curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8797/ 2> /dev/null || fail "nothing has port 8797"
+if said=$(as_whoever 2>&1); then fail "installed with a port of its apps' pages taken"; fi
+has "$said" "is using port 8797" || fail "it doesn't say an app's port is taken: $said"
+kill "$other"
+wait "$other" 2> /dev/null || true
 other=''
 [ ! -e "$program" ] && [ ! -e "$program.new" ] && [ ! -e "$plist" ] && [ ! -e "$data/relayarr.env" ] || fail "an install that was refused left something"
 
 step "Installed, over what one stopped half way left, beside a Prowlarr of their own"
-mkdir -p "$program.new/app" "$HOME/.config/Prowlarr" "$work/theirs/prowl"
-printf '<Config>\n  <Port>19696</Port>\n  <UrlBase>/prowl</UrlBase>\n  <ApiKey>0123456789abcdef</ApiKey>\n</Config>\n' > "$HOME/.config/Prowlarr/config.xml"
-echo '<title>Prowlarr</title>' > "$work/theirs/prowl/index.html"
-python3 -m http.server 19696 --bind 127.0.0.1 --directory "$work/theirs" > /dev/null 2>&1 &
+# Its settings, and an older version's, which has the same port and a key it no longer takes.
+mkdir -p "$program.new/app" "$HOME/.config/Prowlarr" "$HOME/Library/Application Support/Prowlarr"
+prowlarr_config() { printf '<Config>\n  <Port>19696</Port>\n  <UrlBase>/prowl</UrlBase>\n  <ApiKey>%s</ApiKey>\n</Config>\n' "$1"; }
+prowlarr_config fedcba9876543210 > "$HOME/Library/Application Support/Prowlarr/config.xml"
+prowlarr_config 0123456789abcdef > "$HOME/.config/Prowlarr/config.xml"
+cat > "$work/prowlarr.py" <<'PY'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class Prowlarr(BaseHTTPRequestHandler):
+    def do_GET(self):
+        good = self.path == "/prowl/" or self.path == "/prowl/api/v1/system/status" and self.headers["X-Api-Key"] == "0123456789abcdef"
+        self.send_response(200 if good else 401)
+        self.end_headers()
+        self.wfile.write(b"<title>Prowlarr</title>")
+HTTPServer(("127.0.0.1", 19696), Prowlarr).serve_forever()
+PY
+python3 "$work/prowlarr.py" > /dev/null 2>&1 &
 other=$!
 until_so 20 curl -fsS -o /dev/null http://127.0.0.1:19696/prowl/ 2> /dev/null || fail "nothing stands in for their Prowlarr"
 said=$(as_whoever 2>&1) || fail "it didn't install: $said"
@@ -174,13 +252,44 @@ if said=$(as_whoever 2>&1); then fail "installed one that can't start"; fi
 has "$said" "Couldn't start Relayarr." || fail "it doesn't say it can't start: $said"
 until_so 60 healthy > /dev/null || fail "the one there isn't running after one that couldn't start"
 [ ! -e "$program.old" ] && [ ! -e "$program.new" ] && [ ! -e "$program/$label.plist" ] || fail "one that couldn't start left something"
+
+step "One that starts and never answers puts the one there back, running"
+cp "$work/made/relayarr/$label.plist" "$work/broken/relayarr/"
+echo 'not Relayarr' > "$work/broken/relayarr/app/relayarr.jar"
+# Given up on sooner than it is for everyone.
+sed -i '' 's/^wait=300$/wait=25/' "$work/broken/relayarr/install.sh"
+grep -q '^wait=25$' "$work/broken/relayarr/install.sh" || fail "the test's installer waits as long as everyone's"
+pack "$work/broken"
+list "$(sign "$work/site/package.tar.gz")"
+as_whoever > "$work/never.log" 2>&1 &
+other=$!
+swapped() { [ -e "$program.old" ] && grep -q 'not Relayarr' "$program/app/relayarr.jar"; }
+until_so 60 swapped || fail "the one there isn't kept while the new one starts: $(cat "$work/never.log")"
+if wait "$other"; then fail "installed one that never answers"; fi
+other=''
+said=$(cat "$work/never.log")
+has "$said" "The version you had is back and running." || fail "it doesn't say the one there is back: $said"
+healthy > /dev/null && relayarr_pid > /dev/null || fail "the one there isn't running after one that never answered"
+cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one there isn't back"
+for left in "$program.old" "$program.new" "$program.done" "$program/$label.plist"; do [ ! -e "$left" ] || fail "one that never answered left $left"; done
+
+step "One whose install was cut short before it answered is put back first"
+cp -R "$program" "$program.old"
+cp "$plist" "$program.old/"
+echo 'not Relayarr' > "$program/app/relayarr.jar"
+rm "$work/broken/relayarr/uninstall.sh"
+pack "$work/broken"
+list "$(sign "$work/site/package.tar.gz")"
+if as_whoever > /dev/null 2>&1; then fail "installed a package with a file missing"; fi
+until_so 60 healthy > /dev/null || fail "the one known to work isn't running"
+[ ! -e "$program.old" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one known to work isn't back"
 rm -rf "$work/broken"
 
 step "Installed again over itself, keeping its settings"
 pack "$work/made"
 list "$(sign "$work/site/package.tar.gz")"
 # A test's Relayarr never announces itself, and looks for its own new releases at the test's own address.
-printf 'RELAYARR_MDNS=false\nLAUNCHER_RELEASES=http://127.0.0.1:8799/next/relayarr.json\n' >> "$data/relayarr.env"
+printf 'RELAYARR_MDNS=false\nRELAYARR_PORT = "8789" \nLAUNCHER_RELEASES=http://127.0.0.1:8799/next/relayarr.json\n' >> "$data/relayarr.env"
 said=$(RELAYARR_MEDIA="$work/another" as_whoever 2>&1) || fail "it didn't install again: $said"
 has "$(cat "$data/relayarr.env")" "RELAYARR_MEDIA=$library" && has "$said" "  $library" || fail "installing again changed its library folder"
 [ "$(cat "$data/setup-code")" = "$code" ] || fail "installing again changed its setup code"
@@ -217,6 +326,30 @@ has "$("$sab_folder/par2/par2" -V)" par2 || fail "its par2 doesn't run"
 has "$("$sab_folder/unrar/arm64/unrar" 2>&1 || true)" UNRAR || fail "its unrar doesn't run"
 has "$("$sab_folder/7zip/7zz" 2>&1 || true)" 7-Zip || fail "its 7-Zip doesn't run"
 ! has "$(lsappinfo list 2> /dev/null || true)" python || fail "SABnzbd put itself in the menu bar or the Dock"
+
+step "Their own apps' settings are as they were, and out of its apps' reach"
+theirs_untouched
+# As any version of an app would be, whatever it tried there: what Relayarr runs each with, around other programs.
+for app in sonarr radarr prowlarr sabnzbd; do
+    has "$(ps -Eww -o command= -p "$(pgrep -f "^$data/apps/$app-" | head -n 1)")" " HOME=$data/$app/home" || fail "$app has the real home folder"
+    as_app() { /usr/bin/sandbox-exec -f "$data/$app/relayarr.sb" "$@"; }
+    as_app /usr/bin/true || fail "nothing runs as $app does"
+    for folder in "${theirs[@]}"; do
+        if as_app /bin/cat "$folder/made-up.txt" > /dev/null 2>&1; then fail "$app can read $folder"; fi
+        if as_app /bin/ls "$folder" > /dev/null 2>&1; then fail "$app can list $folder"; fi
+        if as_app /bin/cp -R "$folder" "$data/$app/taken" 2> /dev/null; then fail "$app can copy $folder"; fi
+        if as_app /bin/mv "$folder" "$data/$app/taken" 2> /dev/null; then fail "$app can move $folder"; fi
+        if as_app /bin/rm -rf "$folder" 2> /dev/null && [ ! -e "$folder" ]; then fail "$app can delete $folder"; fi
+        if as_app /usr/bin/touch "$folder/new" 2> /dev/null; then fail "$app can write in $folder"; fi
+    done
+    for folder in "$account/.config" "$account/Library/Application Support"; do
+        if as_app /bin/mv "$folder" "$folder.moved" 2> /dev/null; then mv "$folder.moved" "$folder"; fail "$app can move $folder"; fi
+    done
+    rm -rf "$data/$app/taken"
+    as_app /usr/bin/touch "$data/$app/new" "$library/tv/new" || fail "$app can't write in its data or the library"
+    rm "$data/$app/new" "$library/tv/new"
+done
+theirs_untouched
 
 step "Its library gone, and back"
 mv "$library" "$work/away"
@@ -285,6 +418,20 @@ signs_in() { [ "$(sign_in 'second password')" = 302 ]; }
 until_so 30 signs_in || fail "the new password doesn't sign in"
 [ "$(sign_in 'first password')" = 401 ] || fail "the old password still signs in"
 
+step "Its data isn't deleted while the library is in it"
+cp "$data/relayarr.env" "$work/relayarr.env"
+mkdir -p "$data/Films/movies"
+for folder in "$data/Films" "$work/link/films"; do
+    printf 'RELAYARR_MEDIA = "%s"\n' "$folder" >> "$data/relayarr.env"
+    if said=$(sh "$work/install.sh" uninstall --data 2>&1); then fail "deleted its data with the library in it"; fi
+    has "$said" "Your library folder, $folder, is in it." || fail "it doesn't say the library is in its data: $said"
+    [ -d "$data/Films/movies" ] && healthy > /dev/null || fail "it changed something before refusing"
+    if said=$(as_whoever 2>&1); then fail "installed again with the library in its data"; fi
+    has "$said" "is in Relayarr's own folder" || fail "it doesn't say where the library is: $said"
+done
+rm -r "$data/Films"
+cp "$work/relayarr.env" "$data/relayarr.env"
+
 step "Uninstalled, keeping what it keeps"
 sh "$work/install.sh" uninstall
 if launchctl print "$service" > /dev/null 2>&1 || pgrep -f "$data" > /dev/null; then fail "it's still running: $(pgrep -lf "$data")"; fi
@@ -293,7 +440,11 @@ for path in relayarr.env settings.json apps/keys.json sonarr/sonarr.db; do [ -f 
 has "$(sh "$work/install.sh" uninstall --data 2>&1 || true)" "rm -rf '$data'" || fail "uninstalling again doesn't say how to delete its data"
 
 step "Installed over what it kept, then all of it deleted"
+# At one address of this Mac's alone, where it has one.
+address=$(ipconfig getifaddr "$(route -n get default 2> /dev/null | awk '/interface:/ {print $2}')" 2> /dev/null || true)
+[ -z "$address" ] || { echo "RELAYARR_HOST=$address" >> "$data/relayarr.env"; page=http://$address:8789; }
 said=$(as_whoever 2>&1) || fail "it didn't install over its data: $said"
+has "$said" "  ${page/127.0.0.1/localhost}" || fail "it doesn't give its address, $page: $said"
 ! has "$said" "welcome?code=" || fail "it asks to be set up again"
 [ "$(sign_in 'second password')" = 302 ] || fail "installing over its data lost its account"
 # As a power cut leaves it, between the program going and the new one coming.
@@ -302,17 +453,21 @@ sh "$work/install.sh" uninstall --data
 [ ! -e "$data" ] && [ ! -e "$plist" ] || fail "its data is still there"
 [ -d "$library/movies" ] || fail "uninstalling touched the library"
 
+theirs_untouched
+
 step "Installed in Terminal, which asks for the library folder"
 # A folder dragged from Finder comes with a backslash before each space, and a space after it.
+dragged=$(sed 's/ /\\ /g' <<< "$library")
 /usr/bin/expect > "$work/expect.log" 2>&1 <<EXPECT || { cat "$work/expect.log"; fail "it doesn't install in Terminal"; }
 set timeout 120
 spawn env -u RELAYARR_MEDIA sh -c "cat '$work/install.sh' | sh"
 expect "Folder: " { send "/Volumes\r" } timeout { exit 1 }
 expect "Choose a folder just for your library" {} timeout { exit 1 }
-expect "Folder: " { send -- {$work/the\ library }; send "\r" } timeout { exit 1 }
+expect "Folder: " { send -- {$dragged }; send "\r" } timeout { exit 1 }
 expect "Press Return to set up Relayarr in your browser." {} timeout { exit 1 }
 close
 EXPECT
 has "$(cat "$data/relayarr.env")" "RELAYARR_MEDIA=$library" || fail "the folder chosen isn't its library: $(cat "$data/relayarr.env")"
 sh "$work/install.sh" uninstall --data
+theirs_untouched
 echo "PASSED (${SECONDS} s)"

@@ -36,7 +36,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NO_WHEEL = {"sgmllib3k"}
 # Each system's name in its lock file, how the lock's first line says it, and the wheels it takes (a Mac's: those for
-# macOS 13, the oldest Relayarr installs on, or older).
+# macOS 13 or older: older than the oldest Relayarr installs on, 15).
 SYSTEMS = {"win32": ("windows", "on Windows", "win_amd64"), "darwin": ("macos", "on a Mac", "macosx_13_0_arm64")}
 
 

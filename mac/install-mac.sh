@@ -32,6 +32,14 @@ main() {
             [ ! -x "$data/$program/relayarr" ] || exec "$data/$program/relayarr" "$@"
         done
         if [ "$1" = uninstall ] && [ -d "$data" ]; then
+            # Never said with their library in it, by name or by link (uninstall.sh refuses that one too).
+            media=$(sed -n 's/^[[:space:]]*RELAYARR_MEDIA[[:space:]]*=[[:space:]]*//p' "$data/relayarr.env" 2> /dev/null | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' | tail -n 1)
+            if [ -n "$media" ] && media=$(cd "$media" 2> /dev/null && pwd -P); then
+                while [ -n "$media" ]; do
+                    [ ! "$media" -ef "$data" ] || fail "Relayarr is uninstalled. Your data is still in $data, and so is your library."
+                    media=${media%/*}
+                done
+            fi
             fail "Relayarr is uninstalled. Your data is still in $data. To delete it too: rm -rf '$data'"
         fi
         fail "Relayarr isn't installed for $(id -un) on this Mac."
@@ -39,8 +47,8 @@ main() {
 
     [ "$(sysctl -n hw.optional.arm64 2> /dev/null || echo 0)" = 1 ] ||
         fail "Relayarr needs a Mac with Apple silicon (M1 or newer). For other computers: https://github.com/relayarr/relayarr#running-it"
-    [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] ||
-        fail "Relayarr needs macOS 13 or newer. To update, go to System Preferences > Software Update."
+    [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] ||
+        fail "Relayarr needs macOS 15 or newer. Update this Mac in Software Update, then try again."
 
     site=https://github.com
     work=$(mktemp -d)

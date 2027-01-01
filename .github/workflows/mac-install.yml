@@ -1,8 +1,8 @@
 name: mac-install
 
 # What installs Relayarr on a Mac, built and tried on one when it changes, or what it installs does: installed as
-# install-mac.sh does, set up with the apps Relayarr installs itself, updated and uninstalled (mac/install-test.sh). The
-# release workflow does the same with what it publishes.
+# install-mac.sh does, set up with the apps Relayarr installs itself, updated and uninstalled (mac/install-test.sh), on each macOS
+# GitHub has. The release workflow does the same with what it publishes. Any of Relayarr's own code, as all of it runs there.
 on:
   pull_request:
     paths:
@@ -10,9 +10,9 @@ on:
       - 'launcher/**'
       - 'src/main/resources/apps.json'
       - 'src/main/resources/sabnzbd/**'
-      - 'src/main/kotlin/relayarr/apps/**'
-      - 'src/main/kotlin/relayarr/update/**'
+      - 'src/main/kotlin/**'
       - 'build.gradle.kts'
+      - 'gradle/**'
       - '.github/workflows/mac-install.yml'
 
 permissions:
@@ -24,7 +24,11 @@ concurrency:
 
 jobs:
   install:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
