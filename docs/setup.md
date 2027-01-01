@@ -1,9 +1,9 @@
 # How Relayarr is set up
 
-How Relayarr is installed and set up on Linux and Windows, how it works with apps a household already runs, and how
+How Relayarr is installed and set up on Linux, Windows and a Mac, how it works with apps a household already runs, and how
 Couchdog connects to it.
 
-## One model on Linux and Windows
+## One model on Linux, Windows and a Mac
 
 - **Relayarr runs the apps itself.** It fetches upstream's own release builds of Sonarr, Radarr, Prowlarr and SABnzbd,
   pinned with their sha256 in a manifest that moves forward with Relayarr's releases, and runs them as child processes
@@ -13,14 +13,16 @@ Couchdog connects to it.
 - **On Windows, one service** (`Relayarr-Setup.exe`, as Couchdog's own Windows installer: Inno Setup, a service under
   its own account, its own Java, data in `C:\ProgramData\Relayarr`, a firewall rule). No Docker. The apps are
   upstream's own Windows builds, pinned in the same manifest.
-- The supervisor, the setup recipes, events and actions are the same code on both; only finding apps and starting
+- **On a Mac, one app run by a launch agent** ([below](#on-a-mac)), in the person's own Library. No Docker, no
+  password. The apps are upstream's own Mac builds, pinned in the same manifest.
+- The supervisor, the setup recipes, events and actions are the same code on all three; only finding apps and starting
   processes differ.
 
 ## Installing
 
 - **The installer only installs Relayarr and records what's already there.** `install.sh` on Linux, the setup wizard
-  on Windows. It finds Sonarr, Radarr, Prowlarr and SABnzbd already running (Docker or Podman `inspect`, Windows
-  services, the usual folders and ports) and reads each one's API key from its own config (`config.xml`,
+  on Windows, `install-mac.sh` on a Mac. It finds Sonarr, Radarr, Prowlarr and SABnzbd already running (Docker or Podman
+  `inspect`, Windows services, the usual folders and ports) and reads each one's API key from its own config (`config.xml`,
   `sabnzbd.ini`). It downloads no apps.
 - Its last lines are the link to open, with a one-time setup code in it (`http://<host>:8789/welcome?code=…`):
   everything else happens in the browser. Relayarr logs the same link at every start until the account exists.
@@ -183,7 +185,7 @@ How each part works, and what isn't done yet:
   parts (`Download.parts`, `lock`, `files` in `apps.json`), each checked by its sha256 and the whole by its tree hash.
   The parts are python.org's embeddable Python (its `._pth` naming SABnzbd's folder), SABnzbd's requirements as binary
   wheels from PyPI pinned in `src/main/resources/sabnzbd/windows-<version>.lock` (made by
-  `tools/lock-sabnzbd-windows.py`, which pip can check with `--require-hashes`; feedparser's sgmllib3k, which has no
+  `tools/lock-sabnzbd.py`, which pip can check with `--require-hashes`; feedparser's sgmllib3k, which has no
   wheel, is its one file of Python from its pinned sdist), and par2, UnRAR and 7-Zip from SABnzbd's own Windows zip,
   where SABnzbd looks for them (`win/` beside `SABnzbd.py`). `relayarr tree-of <app> <platform>` works out a new
   pin's tree hash. The apps are
@@ -199,3 +201,39 @@ How each part works, and what isn't done yet:
   uninstaller end any Java left running from the runtime. Setup is the runtime (its number in `relayarr-service.xml`,
   its Java and modules in `runtime.txt`), run again only for a release that needs a newer one, or once to bring the
   launcher to an install from before it: the service is stopped, replaced and started, `relayarr.env` kept.
+- <a id="on-a-mac"></a>**On a Mac** (`mac/`), with Apple silicon and macOS 15 or newer, for whoever runs the install command, with
+  no password: each release publishes `install-mac.sh`, which downloads that release's `relayarr-mac-arm64-<version>.tar.gz`,
+  checks its sha256 and its signature (Relayarr's update key is in the script) and runs the `install.sh` in it. All of it
+  is in `~/Library/Application Support/Relayarr`, theirs alone:
+  - `program/`: `Relayarr.app` (relaunch's launcher, its release unchanged, on a Java runtime of Relayarr's own made with
+    `jlink` and `jpackage`, signed ad hoc), and the Relayarr it came with in `app/`; `launcher/`, the versions it updated
+    itself to;
+  - `relayarr.env`, its settings: written on the first install, never changed by a later one. `RELAYARR_MEDIA` is the
+    library folder chosen then (`~/Media` unless they say, or `RELAYARR_MEDIA` in the command's environment), and the
+    apps found running on the Mac are in it as on Linux. To change one, edit it and run the install command again;
+  - each app's data in `<app>/`, its program in `apps/`, and the log in `logs/service.log`.
+
+  A launch agent (`~/Library/LaunchAgents/io.github.relayarr.relayarr.plist`) starts it when they sign in and again if it
+  ends, and never as a daemon: macOS lets no background service use a drive that can be unplugged, while it asks whoever
+  is at the Mac whether an app of theirs may. `/usr/bin/caffeinate` keeps the Mac awake while it's plugged in. If the
+  library's drive isn't there, or macOS doesn't let Relayarr use it, Relayarr runs all the same, says so on its page and
+  in its health, and looks again every 30 seconds.
+
+  The apps are upstream's own Mac builds, run as its children, an app whose port is taken refused as on Windows. They never
+  touch the person's own copies of them: each has a home folder of its own (`<app>/home`), and macOS refuses it
+  everything in the real home folder's `Library` and hidden folders but Relayarr's data and the library (`sandbox-exec`, by
+  `<app>/relayarr.sb`, written at each start). So an app can't use a folder in those, such as one in iCloud Drive, unless it's in the
+  library folder. Left to themselves, Radarr 7 and Prowlarr 3 move `~/.config/Radarr` and `~/.config/Prowlarr` into their
+  data folder on their first start, and delete the originals. SABnzbd
+  is its source, as on Linux, because its Mac app puts an icon in the menu bar and expects someone to click it: on a standalone Python
+  (python-build-standalone), with its requirements as pinned wheels (`src/main/resources/sabnzbd/macos-<version>.lock`,
+  made by `tools/lock-sabnzbd.py` on a Mac) and the par2, UnRAR and 7-Zip its own repository has for a Mac.
+  `run-sabnzbd.py`, in `apps.json`, starts it without the icon.
+
+  Updates are as on Windows, by the Mac runtime each bundle needs (`minMacRuntime`; `mac/runtime.txt`). Uninstalling
+  (`install-mac.sh` with `uninstall`) removes the program, the launch agent and the apps' programs, and keeps the rest;
+  with `--data`, all of it goes. The library folder is never touched: it can't be in Relayarr's data folder, and `--data` is
+  refused if it is. An install over another keeps the old program until the new one answers (`/health`), and puts it back,
+  running, if it doesn't within 5 minutes. Until then the new one moves no app's data to a newer version, which the old one
+  couldn't run. `mac/install-test.sh` tries all of that on a Mac
+  with no Relayarr on it. It puts made-up settings where the apps look for theirs, so it refuses an account with real ones.

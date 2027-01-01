@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -95,11 +96,34 @@ class Runtime(
         val bare = Config(env)
         own.update(bare.run, householdOf(env, bare.run))
         val config = Config(env + ownSettings(env, own))
-        if (own.chosen.isNotEmpty()) prepareOwn(config, own, null)
+        if (config.mac) prepareLibrary(config) else if (own.chosen.isNotEmpty()) prepareOwn(config, own, null)
         core = coreOf(config)
         return core
     }
 
+
+    /** A Mac's library, which may come later ([relayarr.setup.MacLibrary]). */
+    private val library = relayarr.setup.MacLibrary()
+
+    /** Why the library's folder can't be used now, or null. Only a Mac's: elsewhere Relayarr stops without it. */
+    val libraryProblem: String? get() = library.problem?.takeIf { own.chosen.isNotEmpty() }
+
+    private fun prepareLibrary(config: Config) {
+        if (own.chosen.isNotEmpty()) library.prepare(config.media, listOf(config.tvFolder, config.moviesFolder, config.usenetFolder, config.recycleFolder).map { java.nio.file.Path.of(it) }) { prepareOwn(config, own, null) }
+    }
+
+    /** Looks again now and then whether a Mac's library can be used, and sets the apps up again once it can. */
+    suspend fun watchLibrary() {
+        while (true) {
+            delay(LIBRARY_EVERY)
+            if (own.chosen.isEmpty()) continue
+            val before = libraryProblem
+            val config = core.config
+            if (before == null && java.nio.file.Files.isDirectory(config.media)) continue
+            prepareLibrary(config)
+            if (before != null && libraryProblem == null) retry()
+        }
+    }
 
     /** Starts the core built last. */
     fun start() {
@@ -186,3 +210,6 @@ class Runtime(
 
 /** How often the apps are read again as setup does, so what was removed in one shows as needing a repair. */
 private val RECHECK_EVERY = 10.minutes
+
+/** How often a Mac's library folder is looked for while it can't be used. */
+private val LIBRARY_EVERY = 30.seconds

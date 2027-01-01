@@ -4,14 +4,16 @@ name: release
 # only grows). It publishes the app bundle the launcher runs (relayarr-<version>.tar.gz: bundle.info first, then
 # relayarr.jar), signed with Relayarr's update key, relayarr.json, the update list Relayarr reads from its latest
 # release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
-# and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime). The same
-# bundle updates the image and Windows' installs, each against its own runtime (minRuntime, minWindowsRuntime), and
-# Setup carries that bundle's own jar and bundle.info, built once. The key's private half is a secret of the `release`
-# environment alone, which only main may use; its public half is launcher/update-key.pem, in the image and in Setup.
+# and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
+# installs Relayarr on a Mac: its package (relayarr-mac-arm64-<version>.tar.gz), signed with the same key and named in
+# relayarr.json's `mac`, and install-mac.sh, the script people paste the address of. The same bundle updates the image,
+# Windows' and Macs' installs, each against its own runtime (minRuntime, minWindowsRuntime, minMacRuntime), and Setup and
+# the Mac package carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
+# `release` environment alone, which only main may use; its public half is launcher/update-key.pem, in all of them.
 #
 # The jobs that build can only read; the one that can write checks out only launcher/ and builds nothing: it signs what
-# they made and publishes it. Run on any other branch, only the build and Setup run, to try them: nothing is signed or
-# published. Actions are pinned by commit, the tag beside each.
+# they made and publishes it. Run on any other branch, only the build, Setup and the Mac package run, to try them: nothing is
+# signed or published. Actions are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 
@@ -23,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The tests, the bundle, and the launcher Setup installs (relaunch's jar, checked against launcher/relaunch.SHA256SUMS).
+  # The tests, the bundle, and the launcher Setup and a Mac install (relaunch's jar, checked against launcher/relaunch.SHA256SUMS).
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,8 +50,9 @@ jobs:
           code=$(git rev-list --count HEAD)
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "name=0.1.$code" >> "$GITHUB_OUTPUT"
-      # checkWindowsRuntime: Windows' launcher takes this same bundle, on the runtime Setup installed (windows/runtime.txt).
-      - run: ./gradlew test bundle relaunchJar checkWindowsRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
+      # checkWindowsRuntime, checkMacRuntime: their launchers take this same bundle, on the runtime each installed
+      # (windows/runtime.txt, mac/runtime.txt).
+      - run: ./gradlew test bundle relaunchJar checkWindowsRuntime checkMacRuntime -Prelayarr.code=${{ steps.version.outputs.code }}
       - name: The bundle starts with bundle.info and holds the jar Setup gets
         env:
           VERSION: ${{ steps.version.outputs.name }}
@@ -127,8 +130,68 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # What installs Relayarr on a Mac, built on one from the build job's jar, bundle.info and launcher (build-package.sh):
+  # Relayarr.app, the launcher on Relayarr's own Java runtime, made with jlink from Temurin of mac/runtime.txt's Java.
+  mac:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: built
+      - name: The runtime's Java
+        id: runtime
+        run: |
+          java=$(sed -n 's/^java=//p' mac/runtime.txt)
+          [ -n "$java" ]
+          echo "java=$java" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.runtime.outputs.java }}
+      - name: Build the package
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: mac/build-package.sh --version "$VERSION" --built built --out out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: out/relayarr-mac-arm64-${{ needs.build.outputs.name }}.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+
+  # That package installed, set up, updated and uninstalled (install-test.sh) on each macOS GitHub has, the oldest first, which
+  # is the oldest Relayarr installs on. In a job of its own, after the package is kept: the test runs other people's programs
+  # (the apps), which must never be able to change what's signed. It holds the whole release back when it fails, as the
+  # install command takes the latest release's package: README's Releasing says what to do then.
+  mac-test:
+    needs: [build, mac]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: out
+      - name: Install it, set it up, update it and uninstall it
+        env:
+          VERSION: ${{ needs.build.outputs.name }}
+        run: mac/install-test.sh "out/relayarr-mac-arm64-$VERSION.tar.gz" "$VERSION"
+
   release:
-    needs: [build, windows]
+    needs: [build, windows, mac, mac-test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -136,11 +199,13 @@ jobs:
     permissions:
       contents: write # create the release
     steps:
-      # Only the key the image and Setup trust, to check the signature against.
+      # Only the key the installs trust, to check the signatures against, and the Mac's install script.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: launcher
+          sparse-checkout: |
+            launcher
+            mac
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build
@@ -149,7 +214,11 @@ jobs:
         with:
           name: windows
           path: windows
-      - name: Sign the bundle and write its list entry
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac
+          path: package
+      - name: Sign the bundle and the Mac package, and write their list
         env:
           UPDATE_KEY: ${{ secrets.RELAYARR_UPDATE_KEY }}
           CODE: ${{ needs.build.outputs.code }}
@@ -157,22 +226,29 @@ jobs:
         run: |
           set -eu
           bundle="build/relayarr-$VERSION.tar.gz"
+          package="package/relayarr-mac-arm64-$VERSION.tar.gz"
           (cd windows && sha256sum -c "Relayarr-Setup-$VERSION.exe.sha256")
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$UPDATE_KEY" > "$key"
           openssl dgst -sha256 -sign "$key" -out bundle.sig.bin "$bundle"
-          # Signed with the key the image trusts, or not released at all.
+          openssl dgst -sha256 -sign "$key" -out package.sig.bin "$package"
+          # Signed with the key the installs trust, install-mac.sh among them, or not released at all.
           openssl dgst -sha256 -verify launcher/update-key.pem -signature bundle.sig.bin "$bundle"
+          sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' mac/install-mac.sh > mac-key.pem
+          openssl dgst -sha256 -verify mac-key.pem -signature package.sig.bin "$package"
           signature=$(base64 -w0 bundle.sig.bin)
           size=$(stat -c %s "$bundle")
           sha=$(sha256sum "$bundle" | cut -d' ' -f1)
           min=$(sed -n 's/^minRuntime=//p' build/bundle.info)
           windows=$(sed -n 's/^minWindowsRuntime=//p' build/bundle.info)
-          path="/${GITHUB_REPOSITORY}/releases/download/v$VERSION/relayarr-$VERSION.tar.gz"
-          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s}}\n' \
-            "$CODE" "$VERSION" "$path" "$size" "$sha" "$signature" "$min" "$windows" > relayarr.json
+          mac=$(sed -n 's/^minMacRuntime=//p' build/bundle.info)
+          at="/${GITHUB_REPOSITORY}/releases/download/v$VERSION"
+          printf '{"versionCode":%s,"versionName":"%s","linux":{"path":"%s","size":%s,"sha256":"%s","signature":"%s","minRuntime":%s,"minWindowsRuntime":%s,"minMacRuntime":%s},"mac":{"path":"%s","size":%s,"sha256":"%s","signature":"%s"}}\n' \
+            "$CODE" "$VERSION" "$at/relayarr-$VERSION.tar.gz" "$size" "$sha" "$signature" "$min" "$windows" "$mac" \
+            "$at/relayarr-mac-arm64-$VERSION.tar.gz" "$(stat -c %s "$package")" "$(sha256sum "$package" | cut -d' ' -f1)" "$(base64 -w0 package.sig.bin)" > relayarr.json
+          jq -e '.linux.signature and .mac.signature' relayarr.json > /dev/null
           cat relayarr.json
       - name: Publish it
         env:
@@ -181,4 +257,5 @@ jobs:
         run: |
           gh release create "v$VERSION" "build/relayarr-$VERSION.tar.gz" relayarr.json \
             "windows/Relayarr-Setup-$VERSION.exe" "windows/Relayarr-Setup-$VERSION.exe.sha256" \
+            "package/relayarr-mac-arm64-$VERSION.tar.gz" mac/install-mac.sh \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Relayarr $VERSION" --generate-notes

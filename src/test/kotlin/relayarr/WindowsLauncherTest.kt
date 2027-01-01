@@ -136,7 +136,7 @@ class WindowsLauncherTest {
         val env = mapOf("LAUNCHER_APP_DIR" to "C:\\ProgramData\\Relayarr\\launcher\\run\\1\\app")
 
         val stopped = CountDownLatch(1)
-        assertTrue(stopWithLauncher(env, windows = true, parent = briefProcess().toHandle()) { stopped.countDown() })
+        assertTrue(stopWithLauncher(env, jar = true, parent = briefProcess().toHandle()) { stopped.countDown() })
         assertTrue(stopped.await(30, TimeUnit.SECONDS), "stopped once its launcher ended")
 
         // Asked by the launcher: its input ends. Once, though the launcher then ends too.
@@ -145,15 +145,15 @@ class WindowsLauncherTest {
         var stops = 0
         val asked = CountDownLatch(1)
         val launcher = briefProcess()
-        assertTrue(stopWithLauncher(env + ("LAUNCHER_STOP" to "stdin"), windows = true, parent = launcher.toHandle(), input = input) { stops++; asked.countDown() })
+        assertTrue(stopWithLauncher(env + ("LAUNCHER_STOP" to "stdin"), jar = true, parent = launcher.toHandle(), input = input) { stops++; asked.countDown() })
         pipe.write("anything the launcher writes is no stop\n".toByteArray())
         pipe.close()
         assertTrue(asked.await(30, TimeUnit.SECONDS), "stopped once its input ended")
         launcher.toHandle().onExit().get(30, TimeUnit.SECONDS)
         assertEquals(1, stops, "stopped once")
 
-        assertFalse(stopWithLauncher(env, windows = false, parent = ProcessHandle.current()) { error("not in the image") })
-        assertFalse(stopWithLauncher(emptyMap(), windows = true, parent = ProcessHandle.current()) { error("not without a launcher") })
+        assertFalse(stopWithLauncher(env, jar = false, parent = ProcessHandle.current()) { error("not in the image") })
+        assertFalse(stopWithLauncher(emptyMap(), jar = true, parent = ProcessHandle.current()) { error("not without a launcher") })
     }
 
     /** A real process: its input, a pipe from this one, closed as the launcher closes it; it stops through its shutdown. */

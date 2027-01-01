@@ -1,0 +1,27 @@
+#!/bin/sh
+# What install-mac.sh runs for anything but installing, on a Mac Relayarr is installed on: `relayarr uninstall [--data]`,
+# or `relayarr reset-password`, a new password for its page's account, typed here.
+set -eu
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+program=$(cd "$(dirname "$0")" && pwd)
+data=$(dirname "$program")
+case ${1:-} in
+    uninstall)
+        shift
+        exec "$program/uninstall.sh" "$@"
+        ;;
+    reset-password)
+        # Asked at the terminal: what this was piped into has the script as its input.
+        (: < /dev/tty) 2> /dev/null || { echo "Couldn't reset the password. Run this in Terminal." >&2; exit 1; }
+        # The version the launcher runs now when Relayarr updated itself to it, else what was installed.
+        jar="$program/app/relayarr.jar"
+        for unpacked in "$data"/launcher/run/*/app/relayarr.jar; do [ ! -f "$unpacked" ] || jar=$unpacked; done
+        RELAYARR_DATA=$data exec "$program/Relayarr.app/Contents/runtime/Contents/Home/bin/java" -jar "$jar" reset-password < /dev/tty
+        ;;
+    *)
+        echo "Usage: curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-mac.sh | sh -s -- reset-password, or uninstall [--data]" >&2
+        exit 2
+        ;;
+esac

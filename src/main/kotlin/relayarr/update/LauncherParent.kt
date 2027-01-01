@@ -5,7 +5,7 @@ import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Under the launcher on Windows (the same rules as Couchdog's own): Relayarr stops, cleanly, when the
+ * Under the launcher on Windows and on a Mac, relaunch.jar (the same rules as Couchdog's own): Relayarr stops, cleanly, when the
  * launcher asks or is gone.
  * - **Asks**: the launcher runs it with its standard input a pipe (`LAUNCHER_STOP=stdin`) and closes it to ask it to
  *   stop, then waits for it. That pipe also closes when the launcher ends any other way (killed, crashed).
@@ -18,12 +18,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal fun stopWithLauncher(
     env: Map<String, String>,
-    windows: Boolean,
+    /** Whether the launcher is relaunch.jar (Windows, a Mac), not the image's relaunch.sh, which only sends signals. */
+    jar: Boolean,
     parent: ProcessHandle? = ProcessHandle.current().parent().orElse(null),
     input: InputStream = System.`in`,
     stop: () -> Unit = { Thread({ Runtime.getRuntime().exit(0) }, "launcher-gone").start() },
 ): Boolean {
-    if (!windows || env["LAUNCHER_APP_DIR"].isNullOrBlank()) return false
+    if (!jar || env["LAUNCHER_APP_DIR"].isNullOrBlank()) return false
     val stopped = AtomicBoolean(false)
     fun stopOnce(why: String) {
         if (stopped.compareAndSet(false, true)) {

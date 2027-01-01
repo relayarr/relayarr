@@ -595,6 +595,25 @@ class SelfUpdateTest {
     }
 
     @Test
+    fun `under a Mac's launcher, a release that needs a newer Mac runtime, or doesn't say, asks for the install command again`() = runBlocking {
+        val mac = launcher().copy(runtimeKey = Launcher.MIN_MAC_RUNTIME)
+        fun macRelease(runtime: Int?) = published().apply { list = list!!.copy(linux = list!!.linux!!.copy(minRuntime = 5, minMacRuntime = runtime)) }
+        for (runtime in listOf(null, 2)) {
+            clear()
+            val (switched, said) = updates(macRelease(runtime), launcher = mac).update()
+            assertFalse(switched)
+            assertNull(checked(said).download)
+            assertTrue(said.blocked!!.endsWith(": " + relayarr.update.MAC_INSTALL), "the command is last, to copy to the end: ${said.blocked}")
+        }
+        clear()
+        val updates = updates(macRelease(1), launcher = mac)
+        updates.update()
+        updates.awaitDownload()
+        assertNull(checked(updates.state()).blocked)
+        assertEquals(SelfUpdate.Download("ready"), updates.state().download)
+    }
+
+    @Test
     fun `unpaired, it gets the update and switches to it by itself once a night, while looking for releases is on`() {
         fun night(paired: Boolean = false, looking: Boolean = true, at: String = "2026-12-15T04:00:00Z", outcome: String? = null): Int {
             clear()

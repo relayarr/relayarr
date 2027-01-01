@@ -1,5 +1,5 @@
 # SABnzbd 5.1.3's requirements on Windows (CPython 3.14, win_amd64), binary wheels only.
-# Made by tools/lock-sabnzbd-windows.py: don't edit by hand. sgmllib3k is in apps.json (no wheel).
+# Made by tools/lock-sabnzbd.py: don't edit by hand. sgmllib3k is in apps.json (no wheel).
 apprise @ https://files.pythonhosted.org/packages/d3/e9/acfea54abdd66a059ff82995d3703eca3a27df3dc1bdc6afaf8a30a854fe/apprise-1.12.0-py3-none-any.whl --hash=sha256:28edabfec5a9d5dbcd9aa28bdfd8928ecb68764e40214b6e648eab6d974b5a93  # size: 1797824
 babelfish @ https://files.pythonhosted.org/packages/95/a1/bd4f759db13cd8beb9c9f68682aced5d966781b9d7380cf514a306f56762/babelfish-0.6.1-py3-none-any.whl --hash=sha256:512f1501d4c8f7d38f0921f48660be7542de1a7b24abb6a6a65324a670150293  # size: 94231
 blinker @ https://files.pythonhosted.org/packages/10/cb/f2ad4230dc2eb1a74edf38f1a38b9b52277f75bef262d8908e60d957e13c/blinker-1.9.0-py3-none-any.whl --hash=sha256:ba0efaa9080b619ff2f3459d1d500c57bddea4a6b424b60a91141db6fd2f08bc  # size: 8458

@@ -11,7 +11,7 @@ object StdinStopProbe {
     @JvmStatic
     fun main(args: Array<String>) {
         java.lang.Runtime.getRuntime().addShutdownHook(Thread { println("stopped cleanly") })
-        println(if (stopWithLauncher(System.getenv(), windows = true)) "watching" else "not watching")
+        println(if (stopWithLauncher(System.getenv(), jar = true)) "watching" else "not watching")
         Thread.sleep(60_000)
         println("never asked")
     }

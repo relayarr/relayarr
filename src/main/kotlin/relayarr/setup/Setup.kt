@@ -167,18 +167,22 @@ class Setup(
         coroutineScope { start(this) }
     }
 
-    /** Starts every app's run in [scope], as [run] does, without waiting for any: what a loop calls, so none holds it up. */
-    fun start(scope: kotlinx.coroutines.CoroutineScope) {
+    /**
+     * Starts every app's run in [scope], as [run] does, without waiting for any: what a loop calls, so none holds it up.
+     * Returns the runs started, by app: one whose last is still under way has none.
+     */
+    fun start(scope: kotlinx.coroutines.CoroutineScope): Map<String, kotlinx.coroutines.Job> = buildMap {
         for (recipe in recipes) {
             val lock = locks.computeIfAbsent(recipe.app) { Mutex() }
             if (!lock.tryLock()) continue
-            scope.launch {
+            val run = scope.launch {
                 try {
                     runLocked(recipe, repairing = false, tries = attempts)
                 } finally {
                     lock.unlock()
                 }
             }
+            put(recipe.app, run)
         }
     }
 

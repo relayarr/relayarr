@@ -21,8 +21,8 @@ data class AppBuild(
     val previous: AppBuild? = null,
 ) {
     /**
-     * The build for [platform], else the one that runs anywhere (`any`: SABnzbd's source, run by Python): on Windows
-     * SABnzbd's own Windows build, which brings its Python, unrar and par2 with it.
+     * The build for [platform], else the one that runs anywhere (`any`: SABnzbd's source, run by the machine's Python):
+     * on Windows and a Mac, SABnzbd's source with a Python, unrar and par2 of its own.
      */
     fun forPlatform(platform: String?): Download? = platform?.let { builds[it] } ?: builds["any"]
 }
@@ -43,7 +43,7 @@ data class Download(
     val licence: String? = null,
     /**
      * The Python in this build that runs [run], where the build brings its own (SABnzbd on Windows: python.org's
-     * embeddable Python, `python/python.exe`), rather than the machine's.
+     * embeddable Python, `python/python.exe`; on a Mac, a standalone one), rather than the machine's.
      */
     val python: String? = null,
     /** More archives this build is made of, each checked as this one is and put where it says, in order. */
@@ -60,7 +60,8 @@ data class Download(
 /**
  * One more archive a build is made of: the first of [urls] that has it whole, [size] bytes with this [sha256]; unpacked
  * into [into] (a folder in the build), all of it, or only the file or folder at [take] in it (kept by its own name).
- * [what] is how it's named on the page while it's fetched.
+ * [what] is how it's named on the page while it's fetched. One that isn't an archive has [file]: kept as it is in [into], by
+ * that name, runnable.
  */
 @Serializable
 data class Part(
@@ -70,6 +71,7 @@ data class Part(
     val into: String = "",
     val take: String? = null,
     val what: String? = null,
+    val file: String? = null,
 )
 
 /** A lock file of wheels in Relayarr's jar ([file], under `/`), each unpacked into [into]; [what] names them on the page. */
@@ -77,7 +79,7 @@ data class Part(
 data class Lock(val file: String, val into: String, val what: String? = null)
 
 /**
- * A lock file as `tools/lock-sabnzbd-windows.py` writes it, and as pip reads it with `--require-hashes`: one wheel a line,
+ * A lock file as `tools/lock-sabnzbd.py` writes it, and as pip reads it with `--require-hashes`: one wheel a line,
  * `name @ <url> --hash=sha256:<hex>  # size: <bytes>`; `#` lines are notes.
  */
 object LockFile {
@@ -99,10 +101,13 @@ object Manifest {
 
     fun parse(text: String): Map<String, AppBuild> = ProtocolJson.decodeFromString(MapSerializer(String.serializer(), AppBuild.serializer()), text)
 
-    /** This machine's name in the builds (`linux-x64`, `linux-arm64`), or null for one with no build of its own. */
     /** Whether Relayarr runs on Windows. */
     val windows: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
+    /** Whether Relayarr runs on a Mac (`mac/`: installed for whoever runs it, with no container). */
+    val mac: Boolean = System.getProperty("os.name").startsWith("Mac", ignoreCase = true)
+
+    /** This machine's name in the builds (`linux-x64`, `macos-arm64`), or null for one with no build of its own. */
     fun platformOf(osName: String = System.getProperty("os.name"), osArch: String = System.getProperty("os.arch")): String? {
         val arch = when (osArch.lowercase()) {
             "amd64", "x86_64" -> "x64"
@@ -112,6 +117,7 @@ object Manifest {
         return when {
             osName.startsWith("Linux", ignoreCase = true) -> "linux-$arch"
             osName.startsWith("Windows", ignoreCase = true) -> "windows-$arch"
+            osName.startsWith("Mac", ignoreCase = true) -> "macos-$arch"
             else -> null
         }
     }

@@ -167,12 +167,17 @@ class Config(env: Map<String, String>) {
     /** Whether Relayarr runs on Windows, where the apps' paths are Windows' own (`RELAYARR_WINDOWS` says so in tests). */
     val windows: Boolean = env["RELAYARR_WINDOWS"]?.isNotBlank() == true || relayarr.apps.Manifest.windows
 
+    /** Whether Relayarr runs on a Mac (`RELAYARR_MAC` says so in tests). */
+    val mac: Boolean = env["RELAYARR_MAC"]?.isNotBlank() == true || relayarr.apps.Manifest.mac
+
     /**
-     * The library's folder as the apps see it: `/data` in the container (the media folder's mount); on Windows the
-     * media folder itself, as the apps run beside Relayarr on the same disks (`RELAYARR_MEDIA`, `C:\Media` by default).
+     * The library's folder as the apps see it: `/data` in the container (the media folder's mount); on Windows and a Mac
+     * the media folder itself, as the apps run beside Relayarr on the same disks (`RELAYARR_MEDIA`; by default `C:\Media`,
+     * and on a Mac `Media` in the home folder of whoever runs it).
      */
     val appMedia: String = env["RELAYARR_APP_MEDIA"]?.takeIf { it.isNotBlank() }
-        ?: if (windows) (env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: DEFAULT_WINDOWS_MEDIA).replace('/', '\\').trimEnd('\\') else "/data"
+        ?: if (windows) (env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: DEFAULT_WINDOWS_MEDIA).replace('/', '\\').trimEnd('\\')
+        else if (mac) macMedia(env) else "/data"
 
     /** [child] in the apps' folder [base], as the apps write paths (`\` on Windows). */
     fun join(base: String, child: String): String = if (windows) base.trimEnd('\\', '/') + "\\" + child else base.trimEnd('/') + "/" + child
@@ -211,9 +216,11 @@ class Config(env: Map<String, String>) {
     val mdns: Boolean = env["RELAYARR_MDNS"]?.takeIf { it.isNotBlank() }?.toBooleanStrict() ?: true
 
     val sabnzbdConfig: Path = Path.of(env["RELAYARR_SABNZBD_CONFIG"] ?: "/sabnzbd")
-    val media: Path = Path.of(env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: if (windows) DEFAULT_WINDOWS_MEDIA else "/data")
-    val puid: Int = env["PUID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
-    val pgid: Int = env["PGID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
+    val media: Path = Path.of(env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() } ?: if (windows) DEFAULT_WINDOWS_MEDIA else if (mac) macMedia(env) else "/data")
+
+    /** Whom what it makes for the apps is given to; null on a Mac, where it all runs as one person, whose it already is. */
+    val puid: Int? = if (mac) null else env["PUID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
+    val pgid: Int? = if (mac) null else env["PGID"]?.takeIf { it.isNotBlank() }?.toInt() ?: DEFAULT_ID
 
     /** The apps given by their address without a key (found, but whose key couldn't be read): not used until it's given. */
     val keyless: List<relayarr.apps.OwnApp> = relayarr.apps.OwnApp.entries.filter { a ->
@@ -246,6 +253,14 @@ class Config(env: Map<String, String>) {
         }
         private const val MAX_PORT = 65535
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
+        /** A Mac's library folder: the one given, else `Media` in the home folder, where Couchdog's own is by default. One that isn't
+         * a whole path would be a folder in Relayarr's own program, which an update or an uninstall deletes. */
+        private fun macMedia(env: Map<String, String>): String =
+            env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() }?.let { given ->
+                require(given.startsWith("/")) { "RELAYARR_MEDIA: \"$given\" isn't a whole path (such as ${System.getProperty("user.home")}/Media)" }
+                given.trimEnd('/').ifEmpty { "/" }
+            } ?: "${System.getProperty("user.home")}/Media"
+
         private val OFF = setOf("off", "false", "0", "none", "no")
 
         /** Each app's profile setting, by the app's name (`SONARR`): only Sonarr and Radarr have profiles. */
