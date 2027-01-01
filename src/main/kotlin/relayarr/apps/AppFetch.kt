@@ -213,12 +213,18 @@ class AppFetch(
 
     /**
      * Part [index] ([archive]) unpacked into the build ([root]): its own archive (0) as it always was; another, by its
-     * kind (a zip or wheel, else a `.tar.gz`), into its [Part.into], all of it or only its [Part.take].
+     * kind (a zip or wheel, else a `.tar.gz`), into its [Part.into], all of it or only its [Part.take]; a [Part.file] as it is.
      */
     private fun unpackPart(index: Int, part: Part, archive: Path, root: Path) {
         if (index == 0) return unpacker(archive, root)
         val into = inside(root, part.into)
         Files.createDirectories(into)
+        if (part.file != null) {
+            val file = inside(into, part.file)
+            Files.copy(archive, file, StandardCopyOption.REPLACE_EXISTING)
+            file.toFile().setExecutable(true, false)
+            return
+        }
         val url = part.urls.first().lowercase()
         val unpack: (Path, Path) -> Unit = if (url.endsWith(".zip") || url.endsWith(".whl")) ::unzip else ::untar
         val take = part.take ?: return unpack(archive, into)

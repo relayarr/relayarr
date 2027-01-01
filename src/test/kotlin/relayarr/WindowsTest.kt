@@ -174,7 +174,7 @@ class WindowsTest {
         assertEquals(
             "Port 8080 on this PC is in use by another program, so Relayarr's SABnzbd can't start. Close that program, " +
                 "or choose I have one for SABnzbd if it's your own SABnzbd.",
-            relayarr.apps.OwnApps.portRefusal(relayarr.apps.OwnApp.SABNZBD),
+            relayarr.apps.OwnApps.portRefusal(relayarr.apps.OwnApp.SABNZBD, mac = false),
         )
     }
 

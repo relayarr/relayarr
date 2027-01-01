@@ -26,6 +26,8 @@ already run, installs Relayarr as a Windows service and gives you the address to
 Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name a Windows folder to it.
 What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
 
+**Mac** with Apple silicon (M1 or newer) and macOS 13 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
+
 **Linux**, with Docker or Podman, in a copy of this repository:
 
 ```sh
@@ -65,7 +67,8 @@ A saved key or password is never shown again, and is kept, when its box is left 
 saved with: change an app's or indexer's address (or the provider's server) and give its key again.
 
 Forgot the password? On the machine Relayarr runs on: `docker compose exec relayarr relayarr reset-password`, or on
-Windows, Start › Relayarr › Reset password. Everyone signed in is signed out.
+Windows, Start › Relayarr › Reset password, or on a Mac, as in [Installing it on a Mac](#installing-it-on-a-mac). Everyone signed
+in is signed out.
 
 An app chosen as **Install it** is fetched as you continue (Sonarr, Radarr and Prowlarr about 100 MB each, SABnzbd
 5 MB, once), with RARLAB's unrar for SABnzbd where RARLAB builds it (linux-x64; elsewhere SABnzbd uses 7-Zip), each
@@ -93,6 +96,52 @@ Radarr reach Relayarr's webhooks there too, unless `RELAYARR_HOOKS_URL` says oth
 
 Relayarr and the apps run as `PUID`:`PGID` (1000 by default): the container starts as root only to give `/relayarr` to
 them, then runs as them.
+
+## Installing it on a Mac
+
+1. Open **Terminal**: press Command and Space together, type `Terminal`, and press Return.
+2. Copy this line, paste it into Terminal, and press Return:
+
+   ```sh
+   curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-mac.sh | sh
+   ```
+
+   It never asks for your password.
+3. Choose the folder your movies and shows go in. Press Return to use `Media` in your home folder, or drag another folder
+   from Finder into Terminal and press Return.
+4. Your Mac may ask a question or two. Click **Allow** so Couchdog can find Relayarr and connect to it. If you chose a
+   folder on another drive, allow that too.
+5. Terminal says **Relayarr is running** and shows an address. Press Return, and your browser opens it.
+6. In your browser, make a username and password, then choose which apps Relayarr installs for you. If you already run
+   Sonarr, Radarr, Prowlarr or SABnzbd on this Mac, Relayarr offers to use them.
+7. Add your Usenet provider and an indexer. You can skip this and do it later.
+8. The **Couchdog** step shows a **pairing code**. In Couchdog, add Relayarr and enter that code. It changes every 10 minutes:
+   the page always shows the current one.
+
+To open Relayarr later, go to `http://localhost:8789` on that Mac.
+
+**After a restart**, Relayarr starts when you sign in to the Mac. To have it start with nobody there, turn on automatic
+login: in **System Settings › Users & Groups**, next to **Automatically log in as**, choose your name. Anyone who can get to
+the Mac can then use it without your password. A Mac with FileVault on can't do this, so sign in after each restart.
+Relayarr keeps the Mac awake while it's plugged in. The screen still turns off.
+
+**Updates** install automatically. Running the same command again also updates Relayarr, and keeps your settings.
+
+**Forgot Relayarr's password?** Paste this into Terminal:
+
+```sh
+curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-mac.sh | sh -s -- reset-password
+```
+
+**To uninstall Relayarr**, paste this into Terminal. Your movies, shows and settings are kept:
+
+```sh
+curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-mac.sh | sh -s -- uninstall
+```
+
+To delete its settings and its apps' data too, add ` --data` to the end. Your movies and shows are still kept.
+
+What it puts where, and how it runs, is in [docs/setup.md](docs/setup.md#on-a-mac).
 
 ## How the Windows Setup works
 
@@ -160,19 +209,26 @@ Windows runtime (`windows/runtime.txt`: its Java and exactly its modules), which
 running it keeps the data, the settings and the versions kept. An install from before this updates once by running
 the new Setup over it.
 
+**On a Mac**, it's the same as on Windows: the same signed bundles, and the same launcher, in
+`~/Library/Application Support/Relayarr`. What the installer puts there is the runtime (`mac/runtime.txt`, its own
+number): a release that needs a newer one says, on Relayarr's page and in Couchdog, to run the install command again.
+
 **Releasing** (for its maintainers): run the `release` workflow on `main`. It tests and builds the bundle as version
 `0.1.<count of main's commits>`, builds Windows' Setup from that bundle's own jar on a Windows runner
-(`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), signs the bundle with
-the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it), checks the signature against
-`launcher/update-key.pem`, and publishes the bundle, `relayarr.json` and `Relayarr-Setup-0.1.<n>.exe` with its
-`.sha256` as release `v0.1.<n>`. Run on another branch, it only builds and tests the bundle and Setup (the run's `build`
-and `windows` artifacts), and publishes nothing. The launchers are a relaunch release, pinned: `launcher/relaunch.sh`
+(`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and the Mac's package
+on a Mac one (`mac/build-package.sh`), where it's installed, updated and uninstalled (`mac/install-test.sh`), signs the
+bundle and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
+checks the signatures against
+`launcher/update-key.pem`, and publishes the bundle, `relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its
+`.sha256`, the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
+the bundle, Setup and the Mac's package (the run's `build`, `windows` and `mac` artifacts), and publishes nothing. The launchers are a relaunch release, pinned: `launcher/relaunch.sh`
 and `launcher/relaunch.SHA256SUMS` are its files unchanged (`WindowsLauncherTest` checks them against the release), and the
 build downloads its `relaunch.jar` and checks it against those sums. A newer relaunch is taken by replacing both files
 and the release and sum in `WindowsLauncherTest`; a new launcher is part of the runtime, so it reaches installs with a
 new image or Setup. When Setup's Windows runtime gains something a release needs, raise
 `LAUNCHER_RUNTIME` in `windows/relayarr-service.xml` and `runtime` in `windows/runtime.txt` together: each bundle says
-it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr that needs a module the runtime hasn't. When the image gains something a release's bundle needs, raise `LAUNCHER_RUNTIME` in the
+it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr that needs a module the runtime hasn't. A Mac's is the same, with
+`mac/io.github.relayarr.relayarr.plist`, `mac/runtime.txt`, `minMacRuntime` and `checkMacRuntime`. When the image gains something a release's bundle needs, raise `LAUNCHER_RUNTIME` in the
 `Dockerfile` and `minRuntime` in `build.gradle.kts` together; never remove from the image what an older bundle uses.
 
 ## How it sets the apps up
@@ -314,7 +370,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_RUN` | Where the apps Relayarr runs itself start, before they're chosen on its page: some of `sonarr`, `radarr`, `prowlarr`, `sabnzbd`, or `all`; unset, none. Its page's choice wins. |
 | `RELAYARR_NAME` | Its name, as Couchdog shows it (at most 40 characters; "Relayarr" by default). Also set on its page, which wins. |
 | `RELAYARR_MDNS` | `false` to stop it advertising itself on the network by mDNS (`_couchdog-source._tcp`, with its name), which it does by default. In a container it's heard beyond the machine only on the host's network. |
-| `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows install). |
+| `RELAYARR_ADDRESS` | Where your own apps reach Relayarr's apps, when you mix them: `relayarr`, its compose service's name, by default in a container; `127.0.0.1` run on the machine itself (the Windows and Mac installs). |
 | `SONARR_URL`, `SONARR_API_KEY`, `SONARR_FOUND` | Your own Sonarr, as the installer found it (and how): its page presets "I have one" from these. With no Sonarr, there's no show source. |
 | `RADARR_URL`, `RADARR_API_KEY` | Your own Radarr: the movie source. |
 | `PROWLARR_URL`, `PROWLARR_API_KEY` | Your own Prowlarr, which pushes indexers to both. |

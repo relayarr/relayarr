@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory
  * when Relayarr's process ends, however it ends (a crash, Task Manager, the service killed after its stop timeout).
  * The apps it starts, and what they start in turn (SABnzbd's par2 and unrar), are in the job from their first
  * instruction, so none is left running, holding its port and database, when Relayarr isn't. On Linux the container
- * does this. Elsewhere nothing happens.
+ * does this, and on a Mac launchd, which ends what's left of its job's process group. Nothing happens here on either.
  */
 object EndWithRelayarr {
     private val log = LoggerFactory.getLogger(EndWithRelayarr::class.java)

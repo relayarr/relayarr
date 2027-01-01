@@ -377,12 +377,13 @@ class OwnApps(
         // Whole, as a leftover in a shared folder is known by it (its arguments name this Relayarr's data).
         val appData = data.resolve(app.key).toAbsolutePath().normalize()
         val log = appData.resolve("relayarr-run.log")
-        val check: suspend () -> String? = { versionCheck(app, build) ?: if (Manifest.windows) portCheck(app) else null }
+        val check: suspend () -> String? = { versionCheck(app, build) ?: if (Manifest.windows || Manifest.mac) portCheck(app) else null }
         if (app == OwnApp.SABNZBD) {
             writeSabnzbd(appData)
             val bind = if (app in outside) "0.0.0.0" else "127.0.0.1"
             // Its source, on Python: the build's own where it brings one (on Windows, python.org's embeddable Python, as
-            // SABnzbd's frozen Windows build exits when started under a service), else the machine's.
+            // SABnzbd's frozen Windows build exits when started under a service; on a Mac, a standalone one, as macOS has
+            // none), else the machine's.
             val runs = sabnzbdCommand(build.python?.toString() ?: python, build.run.toString())
             return Launch(
                 runs + listOf("--browser", "0", "--config-file", appData.resolve("sabnzbd.ini").toString(), "--server", "$bind:${app.port}"),
@@ -433,7 +434,7 @@ class OwnApps(
     }
 
     /**
-     * On Windows the apps share the PC's ports with everything else on it (in the container each has its own): one
+     * On Windows and a Mac the apps share the computer's ports with everything else on it (in the container each has its own): one
      * whose port another program has is refused with that said, rather than started to fail while Relayarr talks to
      * the other program there. (Relayarr's own leftovers are ended before this, so they don't count.)
      */
@@ -480,7 +481,7 @@ class OwnApps(
 
         /**
          * Where the household's apps reach Relayarr's unless `RELAYARR_ADDRESS` says: in a container, by its compose
-         * service's name; run on the machine itself (the Windows install), on that machine, where it finds the
+         * service's name; run on the machine itself (the Windows and Mac installs), on that machine, where it finds the
          * household's apps.
          */
         fun defaultAddress(inContainer: Boolean): String = if (inContainer) DEFAULT_ADDRESS else "127.0.0.1"
@@ -495,8 +496,8 @@ class OwnApps(
         }
 
         /** Why [app] isn't started when another program has its port. */
-        fun portRefusal(app: OwnApp): String =
-            "Port ${app.port} on this PC is in use by another program, so Relayarr's ${app.title} can't start. Close that " +
+        fun portRefusal(app: OwnApp, mac: Boolean = Manifest.mac): String =
+            "Port ${app.port} on this ${if (mac) "Mac" else "PC"} is in use by another program, so Relayarr's ${app.title} can't start. Close that " +
                 "program, or choose I have one for ${app.title} if it's your own ${app.title}."
 
         private const val PORT_CHECK_MS = 500

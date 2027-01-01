@@ -122,10 +122,12 @@ fun main(args: Array<String>) {
     // Relayarr's own new releases, looked for once a day unless the page's setting or RELAYARR_RELEASE_CHECK says not.
     val releaseCheckOn = { settings.get().releaseCheck ?: (env["RELAYARR_RELEASE_CHECK"]?.trim()?.lowercase() !in setOf("off", "false", "no", "0")) }
     val releases = ReleaseCheck(http, ReleaseCheck.thisVersion, releaseCheckOn, env["RELAYARR_RELEASE_REPO"]?.trim()?.ifEmpty { null } ?: ReleaseCheck.REPO, code = ReleaseCheck.thisCode, listUrl = env["LAUNCHER_RELEASES"])
-    // The launcher it runs under (relaunch: launcher/relaunch.sh in its container, relaunch.jar under Windows' service),
-    // through which it updates itself. On Windows it stops when the launcher asks (its input ends), or is gone.
+    // The launcher it runs under (relaunch: launcher/relaunch.sh in its container, relaunch.jar under Windows' service
+    // and a Mac's launch agent), through which it updates itself. Under the jar it stops when the launcher asks (its
+    // input ends), or is gone.
     val launcher = relayarr.update.Launcher.fromEnv(env)
-    relayarr.update.stopWithLauncher(env, relayarr.apps.Manifest.windows)
+    relayarr.update.stopWithLauncher(env, jar = relayarr.apps.Manifest.windows || relayarr.apps.Manifest.mac)
+    if (relayarr.apps.Manifest.mac && launcher != null) relayarr.update.keepMacAwake()
     val supervisor = Supervisor(background)
     val bare = Config(effective())
     // Fetching takes longer than a read: its own client, no overall limit, only one on waiting for bytes.
@@ -134,7 +136,7 @@ fun main(args: Array<String>) {
     lateinit var own: OwnApps
     own = OwnApps(
         bare.run, data, fetching, supervisor, bare.python,
-        writeSabnzbd = { folder -> prepareOwn(runtime.core.config, own, folder) },
+        writeSabnzbd = { folder -> prepareOwn(runtime.core.config, own, folder, library = !runtime.core.config.mac) },
         household = Runtime.householdOf(effective(), bare.run),
         address = env["RELAYARR_ADDRESS"]?.takeIf { it.isNotBlank() } ?: OwnApps.defaultAddress(relayarr.pairing.Forwarding.runningInContainer()),
         scope = background,
@@ -166,7 +168,7 @@ fun main(args: Array<String>) {
     val connector = Connector(
         pairings, emptyList(), tls?.check,
         pairingPage = relayarr.server.Admin.PAIRING_PAGE,
-        setupProblems = { source -> own.problemsFor(source.key) + runtime.core.setup.problemsFor(source.key) + runtime.core.catchUp.problemsFor(source.key) },
+        setupProblems = { source -> listOfNotNull(runtime.libraryProblem) + own.problemsFor(source.key) + runtime.core.setup.problemsFor(source.key) + runtime.core.catchUp.problemsFor(source.key) },
         needsSetup = { runtime.core.missing },
         streams = Streams(eventLog, delivery) { runtime.core.events },
         idempotency = Idempotency(data),
@@ -207,11 +209,12 @@ fun main(args: Array<String>) {
     }
     val admin = Admin(
         settings, connector, own, env, http, runtime = { runtime.core },
-        platform = if (config.windows) Admin.Platform.WINDOWS else Admin.Platform.CONTAINER,
+        platform = if (config.windows) Admin.Platform.WINDOWS else if (config.mac) Admin.Platform.MAC else Admin.Platform.CONTAINER,
         setupCode = setupCode,
         retry = runtime::retry,
         recheck = runtime::recheck,
         lastFailure = { runtime.lastFailure },
+        libraryProblem = { runtime.libraryProblem },
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
@@ -242,9 +245,11 @@ fun main(args: Array<String>) {
         // The apps set up as they come up, on every start, while the protocol already answers.
         runtime.whenSetUp = { app -> admin.applyWaiting(app) }
         runtime.start()
+        if (config.mac) launch(Dispatchers.IO) { runtime.watchLibrary() }
         launch { admin.applyWaiting() }
         launch {
             while (true) {
+                if (relayarr.apps.Manifest.mac && launcher != null) relayarr.update.startMacLogAfresh(data)
                 delay(PRUNE_EVERY)
                 eventLog.prune()
             }
@@ -389,15 +394,15 @@ internal fun ownSettings(env: Map<String, String>, own: OwnApps): Map<String, St
 
 /**
  * Before Relayarr's own apps start: the library's folders on its disk, and SABnzbd's settings file in [sabnzbdFolder]
- * (its own data folder) when it's one of them.
+ * (its own data folder) when it's one of them. Without [library], only that file (a Mac's, [relayarr.setup.MacLibrary]).
  */
-internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?) {
+internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?, library: Boolean = true) {
     val usenet = config.usenetFolder
     val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) sabnzbdFileOf(config, own) else null
     Prepare(
         media = config.media,
         appMedia = config.appMedia,
-        folders = listOf(config.tvFolder, config.moviesFolder, config.join(usenet, "incomplete"), config.join(usenet, "complete"), config.join(config.recycleFolder, "tv"), config.join(config.recycleFolder, "movies")),
+        folders = if (!library) emptyList() else listOf(config.tvFolder, config.moviesFolder, config.join(usenet, "incomplete"), config.join(usenet, "complete"), config.join(config.recycleFolder, "tv"), config.join(config.recycleFolder, "movies")),
         sabnzbdConfig = sabnzbdFolder,
         sabnzbd = sabnzbd,
         uid = config.puid,

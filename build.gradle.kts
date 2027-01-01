@@ -27,6 +27,12 @@ val minWindowsRuntime: String = Regex("<env name=\"LAUNCHER_RUNTIME\" value=\"([
     .find(file("windows/relayarr-service.xml").readText())?.groupValues?.get(1)
     ?: error("windows/relayarr-service.xml says no LAUNCHER_RUNTIME")
 
+// The oldest Mac runtime (what mac/install.sh puts there: mac/runtime.txt) this build runs on, a number of its own too.
+// The launch agent (mac/io.github.relayarr.relayarr.plist) says it.
+val minMacRuntime: String = Regex("<key>LAUNCHER_RUNTIME</key>\\s*<string>([0-9]+)</string>")
+    .find(file("mac/io.github.relayarr.relayarr.plist").readText())?.groupValues?.get(1)
+    ?: error("mac/io.github.relayarr.relayarr.plist says no LAUNCHER_RUNTIME")
+
 application {
     mainClass = "relayarr.MainKt"
 }
@@ -83,13 +89,13 @@ tasks.processResources {
     filesMatching("relayarr.properties") { expand("version" to project.version, "code" to releaseCode) }
 }
 
-// The app bundle the launcher runs (relaunch: launcher/relaunch.sh, and Windows' relaunch.jar): bundle.info and
-// relayarr.jar, in build/bundle/ (the image's /app, and Setup's app\) and as build/relayarr-<version>.tar.gz,
+// The app bundle the launcher runs (relaunch: launcher/relaunch.sh, and relaunch.jar on Windows and a Mac): bundle.info and
+// relayarr.jar, in build/bundle/ (the image's /app, Setup's app\ and a Mac package's app/) and as build/relayarr-<version>.tar.gz,
 // bundle.info first so it's read without unpacking the rest (the file order is by name). The release workflow signs and
-// publishes the tar. One bundle for both: each launcher reads the runtime it needs under its own key.
+// publishes the tar. One bundle for all: each launcher reads the runtime it needs under its own key.
 val bundleInfo by tasks.registering {
     val out = layout.buildDirectory.file("bundle-info/bundle.info")
-    val info = "name=relayarr\ncode=$releaseCode\nversion=${project.version}\nminRuntime=$minRuntime\nminWindowsRuntime=$minWindowsRuntime\n"
+    val info = "name=relayarr\ncode=$releaseCode\nversion=${project.version}\nminRuntime=$minRuntime\nminWindowsRuntime=$minWindowsRuntime\nminMacRuntime=$minMacRuntime\n"
     inputs.property("info", info)
     outputs.file(out)
     doLast { out.get().asFile.writeText(info) }
@@ -111,7 +117,7 @@ tasks.register<Tar>("bundle") {
     from(tasks.named("shadowJar"))
 }
 
-// The launcher Windows' service runs (windows/relayarr-service.xml): relaunch's jar (https://github.com/couchdog-tv/relaunch),
+// The launcher Windows' service (windows/relayarr-service.xml) and a Mac's launch agent run: relaunch's jar (https://github.com/couchdog-tv/relaunch),
 // the release launcher/relaunch.sh says on its second line, downloaded from that release and checked against its
 // SHA256SUMS, committed as launcher/relaunch.SHA256SUMS (WindowsLauncherTest checks both files are that release's). Part
 // of what Setup installs in Program Files, never of an app bundle, as it's what checks those.
@@ -157,9 +163,10 @@ tasks.register<JavaExec>("kitTarget") {
     mainClass = "relayarr.KitTarget"
 }
 
-tasks.register("checkWindowsRuntime") {
+// Windows' and a Mac's, each with its own runtime.txt.
+for ((system, folder) in listOf("Windows" to "windows", "Mac" to "mac")) tasks.register("check${system}Runtime") {
     dependsOn("shadowJar", relaunchJar)
-    val runtimeFile = layout.projectDirectory.file("windows/runtime.txt")
+    val runtimeFile = layout.projectDirectory.file("$folder/runtime.txt")
     val jars = listOf(layout.buildDirectory.file("libs/relayarr.jar"), layout.buildDirectory.file("relaunch/relaunch.jar"))
     // The JDK Gradle runs on, as Relayarr is built with it.
     val jdeps = File(System.getProperty("java.home"), if (System.getProperty("os.name").startsWith("Windows")) "bin/jdeps.exe" else "bin/jdeps").path
@@ -169,7 +176,7 @@ tasks.register("checkWindowsRuntime") {
             .associate { it.substringBefore('=') to it.substringAfter('=').trim() }
         val java = settings.getValue("java").toInt()
         val modules = settings.getValue("modules").split(',').toSet()
-        check(21 <= java) { "Relayarr is built for Java 21, and Windows runtime ${settings["runtime"]} has Java $java: a new runtime (windows/runtime.txt)" }
+        check(21 <= java) { "Relayarr is built for Java 21, and $system runtime ${settings["runtime"]} has Java $java: a new runtime ($folder/runtime.txt)" }
         for (jar in jars.map { it.get().asFile }) {
             // As the runtime's Java reads a multi-release jar, as far as this JDK's jdeps can.
             val release = minOf(java, JavaVersion.current().majorVersion.toInt())
@@ -178,7 +185,7 @@ tasks.register("checkWindowsRuntime") {
             val said = process.inputStream.bufferedReader().readText().trim()
             check(process.waitFor() == 0) { "jdeps failed on ${jar.name}: $said" }
             val missing = said.lines().last().split(',').map { it.trim() }.filter { it.isNotEmpty() && it !in modules }
-            check(missing.isEmpty()) { "${jar.name} needs ${missing.joinToString()}, which Windows runtime ${settings["runtime"]} doesn't have: a new runtime (windows/runtime.txt)" }
+            check(missing.isEmpty()) { "${jar.name} needs ${missing.joinToString()}, which $system runtime ${settings["runtime"]} doesn't have: a new runtime ($folder/runtime.txt)" }
         }
     }
 }

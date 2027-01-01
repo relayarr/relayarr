@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Relayarr on a Mac: launchd runs Relayarr's launcher (Relayarr.app: relaunch.jar, https://github.com/couchdog-tv/relaunch,
+  on Relayarr's own Java runtime) as the person who installed it, from when they sign in; the launcher runs Relayarr's
+  newest good version, from the same signed bundles Linux takes. A launch agent, never a daemon: macOS lets no background
+  service read a drive that can be unplugged, and asks whoever is at the Mac whether an app of theirs may. install.sh puts
+  this in ~/Library/LaunchAgents, with their data folder for @DATA@.
+
+  This file is the runtime's: what install.sh installed. LAUNCHER_RUNTIME below is its number, which each bundle.info says
+  as minMacRuntime (build.gradle.kts reads it from here): raise it when what's installed changes in a way Relayarr needs
+  (Java's version, a module, the launcher, a setting here), and runtime.txt's runtime with it.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.github.relayarr.relayarr</string>
+    <!-- The app itself, never a shell around it: what macOS asks about, and remembers, is the program launchd runs. Then
+         Relayarr's command, which the launcher runs. Headless, so Java is never in the Dock. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>@DATA@/program/Relayarr.app/Contents/MacOS/Relayarr</string>
+        <string>@DATA@/program/Relayarr.app/Contents/runtime/Contents/Home/bin/java</string>
+        <string>-Djava.awt.headless=true</string>
+        <string>-XX:ErrorFile=@DATA@/logs/hs_err_pid%p.log</string>
+        <string>-jar</string>
+        <string>relayarr.jar</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@DATA@/program</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <!-- Its data, and the settings install.sh wrote (relayarr.env there): theirs alone. -->
+        <key>RELAYARR_DATA</key>
+        <string>@DATA@</string>
+        <key>LAUNCHER_RUNTIME</key>
+        <string>1</string>
+        <key>LAUNCHER_APP</key>
+        <string>relayarr</string>
+        <!-- The versions it updated itself to, kept as their signed bundles, and where each start unpacks one, afresh. -->
+        <key>LAUNCHER_HOME</key>
+        <string>@DATA@/launcher</string>
+        <key>LAUNCHER_RUN</key>
+        <string>@DATA@/launcher/run</string>
+        <!-- What was installed, run in place, and the key bundles are checked with. -->
+        <key>LAUNCHER_BUNDLED</key>
+        <string>@DATA@/program/app</string>
+        <key>LAUNCHER_PUBLIC_KEY</key>
+        <string>@DATA@/program/update-key.pem</string>
+        <key>LAUNCHER_RUNTIME_KEY</key>
+        <string>minMacRuntime</string>
+        <!-- Its page's port, where relayarr.env sets another. -->
+        <key>LAUNCHER_HEALTH_URL</key>
+        <string>http://${RELAYARR_HOST:-127.0.0.1}:${RELAYARR_PORT:-8789}/health</string>
+        <key>LAUNCHER_ENV_FILE</key>
+        <string>@DATA@/relayarr.env</string>
+        <key>LAUNCHER_HEALTH_CODE_FIELD</key>
+        <string>versionCode</string>
+        <key>LAUNCHER_HEALTH_TIMEOUT</key>
+        <string>300</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- Started again whenever it ends, at most every 10 s (launchd's own limit). -->
+    <key>KeepAlive</key>
+    <true/>
+    <!-- macOS otherwise slows what runs in the background: a download being unpacked would take far longer. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <!-- Told to stop, the launcher asks Relayarr to, which stops its apps; ended after this if it hasn't. -->
+    <key>ExitTimeOut</key>
+    <integer>40</integer>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>65536</integer>
+    </dict>
+    <!-- Relayarr's log, the launcher's lines among it; Relayarr starts a big one afresh. -->
+    <key>StandardOutPath</key>
+    <string>@DATA@/logs/service.log</string>
+    <key>StandardErrorPath</key>
+    <string>@DATA@/logs/service.log</string>
+</dict>
+</plist>

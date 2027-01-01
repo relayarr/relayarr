@@ -13,6 +13,8 @@ release. Each app's source for the exact version is at its tag.
 | SABnzbd 5.1.3 | `SABnzbd-5.1.3-src.tar.gz` | GPL-2.0-or-later (`SABnzbd-5.1.3/LICENSE.txt`) | https://github.com/sabnzbd/sabnzbd/tree/5.1.3 |
 | On Windows, the same versions' Windows builds | `Sonarr.main.4.0.20.3014.win-x64.zip`, `Radarr.master.7.0.3.10918.windows-core-x64.zip`, `Prowlarr.master.3.1.0.5799.windows-core-x64.zip`, and SABnzbd's source as on Linux | as above | as above |
 | On Windows, for SABnzbd's source | Python 3.14.6's embeddable package (`python-3.14.6-embed-amd64.zip`, https://www.python.org/ftp/python/3.14.6/); SABnzbd's requirements as PyPI's own binary wheels, each pinned in `src/main/resources/sabnzbd/windows-5.1.3.lock`, and sgmllib3k's one file from its sdist; and `win/` (par2, UnRAR, 7-Zip) from `SABnzbd-5.1.3-win64-bin.zip` | Python: PSF-2.0 (`LICENSE.txt` in its folder); each wheel under its own licence (MIT, BSD, Apache-2.0, LGPL, PSF, MPL-2.0 or PSF-based, in its `.dist-info`); par2: GPL-2.0; UnRAR: RARLAB's freeware licence; 7-Zip: LGPL-2.1 with the unRAR restriction | https://github.com/python/cpython/tree/v3.14.6; each wheel's project on PyPI; SABnzbd's at its tag |
+| On a Mac, the same versions' Mac builds | `Sonarr.main.4.0.20.3014.osx-arm64.tar.gz`, `Radarr.master.7.0.3.10918.osx-core-arm64.tar.gz`, `Prowlarr.master.3.1.0.5799.osx-core-arm64.tar.gz`, and SABnzbd's source as on Linux | as above | as above |
+| On a Mac, for SABnzbd's source | Python 3.14.11 (`cpython-3.14.11+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz`, https://github.com/astral-sh/python-build-standalone); SABnzbd's requirements as PyPI's own wheels, each pinned in `src/main/resources/sabnzbd/macos-5.1.3.lock`, and sgmllib3k's one file from its sdist; and par2, UnRAR and 7-Zip from `macos/` in SABnzbd's repository at its tag | Python: PSF-2.0, and its libraries' own; each wheel under its own licence (in its `.dist-info`); par2: GPL-2.0; UnRAR: RARLAB's freeware licence (`license.txt` beside it); 7-Zip: LGPL-2.1 with the unRAR restriction (`License.txt` beside it) | https://github.com/python/cpython/tree/v3.14.11; each wheel's project on PyPI; SABnzbd's at its tag |
 | unrar 7.30 (RARLAB), beside SABnzbd | `rarlinux-x64-730.tar.gz` from https://www.rarlab.com/rar/ (linux-x64 only) | RARLAB's own licence: the unRAR utility is freeware (`rar/license.txt`) | not open source |
 
 Each is its current stable release. GPL-3.0's text is `LICENSE` in this repository.
@@ -35,6 +37,10 @@ JDK (GPL-2.0 with the Classpath Exception) and WinSW 2.12.0 (https://github.com/
 (`relaunch.jar`) is relaunch's (https://github.com/couchdog-tv/relaunch, MIT, `licenses\relaunch.txt`), its release
 unchanged, with Kotlin's standard library (Apache-2.0) in its jar. The image's launcher, `relaunch.sh`, is the same
 release's, unchanged (MIT, the same licence).
+
+On a Mac, the package (`relayarr-mac-arm64-<version>.tar.gz`) has, beside Relayarr's jar, `Relayarr.app`: that same
+`relaunch.jar` (`licenses/relaunch.txt`) on a Java runtime made with `jlink` from Eclipse Temurin's JDK (GPL-2.0 with the
+Classpath Exception), started by `jpackage`'s own launcher from the same JDK.
 
 The libraries in the adapter's own jar:
 

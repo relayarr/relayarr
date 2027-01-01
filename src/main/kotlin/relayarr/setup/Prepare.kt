@@ -23,8 +23,9 @@ class Prepare(
     private val folders: List<String>,
     private val sabnzbdConfig: Path?,
     private val sabnzbd: SabnzbdFile?,
-    private val uid: Int,
-    private val gid: Int,
+    /** The apps' user and group; null where they're whoever runs Relayarr (a Mac). */
+    private val uid: Int?,
+    private val gid: Int?,
     private val record: SetUpRecord? = null,
 ) {
     fun run() {
@@ -80,6 +81,7 @@ class Prepare(
      * it can't (a mount without owners, NFS with root squashed): the apps then may not be able to write there.
      */
     private fun own(path: Path) {
+        if (uid == null || gid == null) return
         try {
             Files.setAttribute(path, "unix:uid", uid, LinkOption.NOFOLLOW_LINKS)
             Files.setAttribute(path, "unix:gid", gid, LinkOption.NOFOLLOW_LINKS)

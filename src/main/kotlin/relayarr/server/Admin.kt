@@ -78,6 +78,8 @@ class Admin(
     private val recheck: suspend () -> Unit = {},
     /** Why the last change on the page couldn't be applied, or null. */
     private val lastFailure: () -> String? = { null },
+    /** Why the library's folder can't be used now, or null ([relayarr.Runtime.libraryProblem]). */
+    private val libraryProblem: () -> String? = { null },
     /** Relayarr's own new release, while there's one ([relayarr.ReleaseCheck]); and whether it's looked for. */
     private val release: () -> relayarr.ReleaseCheck.Release? = { null },
     private val releaseCheckOn: () -> Boolean = { true },
@@ -86,7 +88,7 @@ class Admin(
     /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
     upstream: HttpClient = AppProxy.client(),
 ) {
-    enum class Platform { CONTAINER, WINDOWS }
+    enum class Platform { CONTAINER, WINDOWS, MAC }
 
     private val checks = Checks(http)
     private val httpClient = http
@@ -557,7 +559,8 @@ class Admin(
         a?.trim()?.trimEnd('/')?.lowercase().orEmpty() == b?.trim()?.trimEnd('/')?.lowercase().orEmpty()
 
     /** The last change on the page that couldn't be applied, said at the top of each page until one is. */
-    private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Relayarr couldn't apply your last change, so it carries on as before: $it") } ?: ""
+    private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Relayarr couldn't apply your last change, so it carries on as before: $it") }.orEmpty() +
+        libraryProblem()?.let { Ui.notice("error", it) }.orEmpty()
 
     /** Who's asking: the address the connection came from (never a header it could set itself). */
     private fun RoutingContext.client(): String = call.request.local.remoteAddress
@@ -585,6 +588,7 @@ class Admin(
     private fun logHelp(): String = when (platform) {
         Platform.CONTAINER -> """Run <code>docker compose logs relayarr</code> on the computer Relayarr runs on."""
         Platform.WINDOWS -> """Open the Start menu and choose Relayarr › Show log."""
+        Platform.MAC -> """On the Mac Relayarr runs on, open Terminal, paste this and press Return: <code>open ~/Library/Application\ Support/Relayarr/logs/service.log</code>"""
     }
 
     /** The first step: the setup code, which shows only where Relayarr runs, so no one else on the network makes the account first. */
@@ -631,6 +635,8 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
     /** How to reset the password where Relayarr runs: only this platform's way. */
     private fun resetHelp(): String = when (platform) {
         Platform.WINDOWS -> """<p>Open the Start menu and choose Relayarr › Reset password. Allow it to make changes, then type a new password. Come back here and sign in with it.</p>"""
+        Platform.MAC -> """<p>A password can only be reset on the Mac Relayarr runs on. Open Terminal there, paste this and press Return, then sign in with the new password:</p>
+<div class="copy"><code id="reset">${relayarr.update.macCommand("reset-password")}</code><button type="button" data-copy="reset">Copy</button></div>"""
         Platform.CONTAINER -> """<p>A password can only be reset on the computer Relayarr runs on. Run this there, then sign in with the new password:</p>
 <div class="copy"><code id="reset">docker compose exec relayarr relayarr reset-password</code><button type="button" data-copy="reset">Copy</button></div>"""
     }

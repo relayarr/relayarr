@@ -214,7 +214,7 @@ class SelfUpdate(
     private fun outcomeVersion(outcome: Launcher.Outcome): String? =
         outcome.version.takeIf { it.isNotBlank() } ?: launcher?.home?.resolve(SWITCHED)?.let(::readInfo)?.get("version")
 
-    /** When [list]'s release needs a newer runtime than this image (or Windows' Setup) has: what to do instead. */
+    /** When [list]'s release needs a newer runtime than this image (or Windows' Setup, or a Mac's install) has: what to do instead. */
     private fun blocked(list: UpdateList): String? {
         val launcher = launcher ?: return null
         val bundle = list.linux ?: return null
@@ -223,6 +223,10 @@ class SelfUpdate(
             return "Relayarr ${list.versionName} needs a newer Relayarr Setup than the one installed on this PC. To " +
                 "update, run Relayarr-Setup-${list.versionName}.exe from its release: its data and settings are kept, " +
                 "and from then on it updates itself again."
+        }
+        if (launcher.mac) {
+            return "To update to Relayarr ${list.versionName}, install it again on the Mac it runs on. Open Terminal there, paste " +
+                "this and press Return: $MAC_INSTALL Your data and settings are kept."
         }
         return "Relayarr ${list.versionName} needs a newer image than this one. To update, run `git pull` and then " +
             "`./install.sh` in the folder you installed it from: its data and settings are kept, and from then on it " +
@@ -616,7 +620,7 @@ class SelfUpdate(
         try {
             Files.move(file, made.resolve(BUNDLE))
             Files.writeString(made.resolve(SIGNATURE), g.bundle.signature)
-            // The runtime it needs here: the image's, or Windows' Setup's.
+            // The runtime it needs here: the image's, Windows' Setup's or a Mac's.
             val its = Ready(g.list.versionCode, g.bundle.sha256.lowercase(), g.list.versionName, launcher.needs(g.bundle))
             Files.writeString(made.resolve(INFO), "code=${its.code}\nsha256=${its.sha256}\nversion=${its.version}\nminRuntime=${its.minRuntime}\n")
             dropReady()

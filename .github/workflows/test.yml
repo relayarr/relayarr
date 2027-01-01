@@ -15,14 +15,17 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      # checkWindowsRuntime: Relayarr and Windows' launcher need no module Setup's runtime lacks (windows/runtime.txt).
-      - run: ./gradlew test buildFatJar bundle checkWindowsRuntime
+      # checkWindowsRuntime, checkMacRuntime: Relayarr and the launcher need no module Setup's runtime or a Mac's lacks
+      # (windows/runtime.txt, mac/runtime.txt).
+      - run: ./gradlew test buildFatJar bundle checkWindowsRuntime checkMacRuntime
       - name: The bundle starts with bundle.info and holds the jar, and the scripts read
         run: |
           [ "$(tar -tzf build/relayarr-0.1.0.tar.gz | head -n 1)" = bundle.info ]
           tar -tzf build/relayarr-0.1.0.tar.gz | grep -qx relayarr.jar
           tar -xzOf build/relayarr-0.1.0.tar.gz bundle.info | grep -qx 'minWindowsRuntime=[0-9]*'
-          for script in launcher/relaunch.sh entrypoint.sh bin/relayarr; do sh -n "$script"; done
+          tar -xzOf build/relayarr-0.1.0.tar.gz bundle.info | grep -qx 'minMacRuntime=[0-9]*'
+          for script in launcher/relaunch.sh entrypoint.sh bin/relayarr mac/install-mac.sh mac/install.sh mac/uninstall.sh mac/relayarr; do sh -n "$script"; done
+          for script in mac/build-package.sh mac/install-test.sh; do bash -n "$script"; done
       - name: The compose file reads
         run: |
           cp .env.example .env

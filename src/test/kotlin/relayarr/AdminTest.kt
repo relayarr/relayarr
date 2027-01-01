@@ -367,6 +367,13 @@ class AdminTest {
             assertTrue("Open the Start menu and choose Relayarr › Reset password" in page)
             assertTrue("docker" !in page)
         }
+        withPage(platform = Admin.Platform.MAC) {
+            post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
+            cookie = null
+            val page = get("/sign-in").bodyAsText()
+            assertTrue("install-mac.sh | sh -s -- reset-password" in page)
+            assertTrue("docker" !in page && "Start menu" !in page)
+        }
     }
 
     @Test

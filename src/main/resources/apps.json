@@ -29,6 +29,14 @@
         "size": 137125149,
         "tree": "9b7ee58f9394ebdcfc08796bac5a517c0e0bf77d6af784743b97b40f16eed56a",
         "run": "Sonarr/Sonarr.Console.exe"
+      },
+      "macos-arm64": {
+        "urls": [
+          "https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.osx-arm64.tar.gz"
+        ],
+        "sha256": "68116c7e4dc2acaa57878d2dae3db8eede42479fa0796af276bab0738b310eea",
+        "size": 96910953,
+        "tree": "407becb08c5ac9d098b930db9a64c54dea8906811ecd5697bed6c305ebd3191f"
       }
     }
   },
@@ -62,6 +70,14 @@
         "size": 129863635,
         "tree": "f557fee951d77aa574cacb9811c2c88a79eeeca97f4bdc384ffe01659a89b349",
         "run": "Radarr/Radarr.Console.exe"
+      },
+      "macos-arm64": {
+        "urls": [
+          "https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.osx-core-arm64.tar.gz"
+        ],
+        "sha256": "e77f93c2e29a94703c727dca3c1dd98bb26c5f53ba5737d3f89100f96ea08fac",
+        "size": 106330222,
+        "tree": "7362461a7ab6ca6f70c615998570a117158a31c5abf5213a43180d7f57215635"
       }
     }
   },
@@ -95,6 +111,14 @@
         "size": 119394556,
         "tree": "30f293b83f721b8959fa3c0a4f8de546818afb1e7a6f0aff82676f0125f98878",
         "run": "Prowlarr/Prowlarr.Console.exe"
+      },
+      "macos-arm64": {
+        "urls": [
+          "https://github.com/Prowlarr/Prowlarr/releases/download/v3.1.0.5799/Prowlarr.master.3.1.0.5799.osx-core-arm64.tar.gz"
+        ],
+        "sha256": "f1eadaafe636fc04a8d95ecb1efc2a26ecef06e39efd87862f3f1d99b8c353b3",
+        "size": 96829878,
+        "tree": "5f7def91f6a717fc655163a4ea6238887dc2808a833cc39e4c125e33211080c7"
       }
     }
   },
@@ -158,6 +182,94 @@
         },
         "files": {
           "python/python314._pth": "python314.zip\r\n.\r\nLib\\site-packages\r\n..\\SABnzbd-5.1.3\r\nimport site\r\n"
+        }
+      },
+      "macos-arm64": {
+        "urls": [
+          "https://github.com/sabnzbd/sabnzbd/releases/download/5.1.3/SABnzbd-5.1.3-src.tar.gz"
+        ],
+        "sha256": "12a01e30ce166297a375ffc3a761f98bf7d93260e040391497f643f8a3525fed",
+        "size": 5432583,
+        "tree": "f34b1fb14fde3ccd4271abf4c4abc8c30a6a7375fef39c98b24855526225f652",
+        "run": "run-sabnzbd.py",
+        "python": "python/bin/python3.14",
+        "parts": [
+          {
+            "urls": [
+              "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.14.11%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz"
+            ],
+            "sha256": "31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c",
+            "size": 24151264,
+            "what": "Python 3.14.11"
+          },
+          {
+            "urls": [
+              "https://raw.githubusercontent.com/sabnzbd/sabnzbd/a647f73426cb70ad60ae7964b96c2d5e939b4727/macos/par2/par2"
+            ],
+            "sha256": "5a46ab211a1b9edd5cdd50cf0b9a04cd521f10cab41c4d7570347d0ed6e5b227",
+            "size": 1623656,
+            "into": "SABnzbd-5.1.3/macos/par2",
+            "file": "par2",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://raw.githubusercontent.com/sabnzbd/sabnzbd/a647f73426cb70ad60ae7964b96c2d5e939b4727/macos/unrar/arm64/unrar"
+            ],
+            "sha256": "99720d63484b8db77db43477db095f198d52b34515938d4ee7b165c59fa1cbe9",
+            "size": 393992,
+            "into": "SABnzbd-5.1.3/macos/unrar/arm64",
+            "file": "unrar",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://raw.githubusercontent.com/sabnzbd/sabnzbd/a647f73426cb70ad60ae7964b96c2d5e939b4727/macos/unrar/license.txt"
+            ],
+            "sha256": "0420a0c2cd464466c13ddac80c2efd083163ca82c193fa59df068d8386c3f141",
+            "size": 6753,
+            "into": "SABnzbd-5.1.3/macos/unrar",
+            "file": "license.txt",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://raw.githubusercontent.com/sabnzbd/sabnzbd/a647f73426cb70ad60ae7964b96c2d5e939b4727/macos/7zip/7zz"
+            ],
+            "sha256": "74b0910e50ea44d9760a57fada2192cfd530ba8bffbe7b47c412a464b796cabf",
+            "size": 6069184,
+            "into": "SABnzbd-5.1.3/macos/7zip",
+            "file": "7zz",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://raw.githubusercontent.com/sabnzbd/sabnzbd/a647f73426cb70ad60ae7964b96c2d5e939b4727/macos/7zip/License.txt"
+            ],
+            "sha256": "ae9e9e0a670c9ff38a6b6e5e3065f756b17f97ded8a773f6d5176e1ed7295911",
+            "size": 5885,
+            "into": "SABnzbd-5.1.3/macos/7zip",
+            "file": "License.txt",
+            "what": "par2, UnRAR and 7-Zip"
+          },
+          {
+            "urls": [
+              "https://files.pythonhosted.org/packages/9e/bd/3704a8c3e0942d711c1299ebf7b9091930adae6675d7c8f476a7ce48653c/sgmllib3k-1.0.0.tar.gz"
+            ],
+            "sha256": "7868fb1c8bfa764c1ac563d3cf369c381d1325d36124933a726f29fcdaa812e9",
+            "size": 5750,
+            "into": "python/lib/python3.14/site-packages",
+            "take": "sgmllib3k-1.0.0/sgmllib.py",
+            "what": "SABnzbd's libraries"
+          }
+        ],
+        "lock": {
+          "file": "sabnzbd/macos-5.1.3.lock",
+          "into": "python/lib/python3.14/site-packages",
+          "what": "SABnzbd's libraries"
+        },
+        "files": {
+          "run-sabnzbd.py": "# Starts SABnzbd as it starts on Linux. Run itself on a Mac, SABnzbd.py puts an icon and a menu in the menu bar, as it\n# finds the Mac's own libraries (FOUNDATION), which it needs anyway. This says there are none, then runs it unchanged.\nimport os\nimport sys\n\nfolder = os.path.join(os.path.dirname(os.path.abspath(__file__)), \"SABnzbd-5.1.3\")\nscript = os.path.join(folder, \"SABnzbd.py\")\nsys.path.insert(0, folder)\n\nimport sabnzbd\n\nsabnzbd.FOUNDATION = False\n__file__ = script\nwith open(script, encoding=\"utf-8\") as source:\n    exec(compile(source.read(), script, \"exec\"))\n"
         }
       }
     }
