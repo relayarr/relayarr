@@ -32,9 +32,8 @@ as above.
 
 On Windows, Setup (`Relayarr-Setup-<version>.exe`, made with Inno Setup, whose own licence lets it be used to make
 installers of any software) installs, beside Relayarr's jar, a Java runtime made with `jlink` from Eclipse Temurin's
-JDK (GPL-2.0 with the Classpath Exception) and WinSW 2.12.0 (https://github.com/winsw/winsw, MIT,
-`licenses\WinSW.txt`), which runs Relayarr as a Windows service. Each is unchanged. The launcher the service runs
-(`relaunch.jar`) is relaunch's (https://github.com/couchdog-tv/relaunch, MIT, `licenses\relaunch.txt`), its release
+JDK (GPL-2.0 with the Classpath Exception), unchanged. What starts it, `Relayarr.exe`, is Relayarr's own
+(`windows/starter`). The launcher that runs (`relaunch.jar`) is relaunch's (https://github.com/couchdog-tv/relaunch, MIT, `licenses\relaunch.txt`), its release
 unchanged, with Kotlin's standard library (Apache-2.0) in its jar. The image's launcher, `relaunch.sh`, is the same
 release's, unchanged (MIT, the same licence).
 

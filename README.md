@@ -22,8 +22,10 @@ How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/
 
 **Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest) from the latest
 release (`Relayarr-Setup-<version>.exe`) and run it. It asks which folder your library goes in, finds the apps you
-already run, installs Relayarr as a Windows service and gives you the address to open. Windows uses Setup, not Docker:
-Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name a Windows folder to it.
+already run, and gives you the address to open. Relayarr and its apps then run in the background while you're signed in to
+the PC. After a restart they're off until you sign in, so Setup also says how to have Windows sign you in by itself.
+Windows uses Setup, not Docker: Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name
+a Windows folder to it.
 What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
 
 **Mac** with Apple silicon (M1 or newer) and macOS 15 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
@@ -161,22 +163,52 @@ What it puts where, and how it runs, is in [docs/setup.md](docs/setup.md#on-a-ma
 
 ## How the Windows Setup works
 
-Setup (`Relayarr-Setup-<version>.exe`, from a release; `windows/build-installer.ps1` builds it) looks for Sonarr, Radarr, Prowlarr and SABnzbd already on the PC (their Windows services, their config in
-`C:\ProgramData`, their usual ports), reads each one's key from its own config, records what it found in
-`C:\ProgramData\Relayarr\relayarr.env`, and installs Relayarr as a Windows service (its own Java inside; running as
-`NT SERVICE\Relayarr`; started with Windows, before anyone signs in). Its **Library folder** page asks where movies and
-shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it): a folder it makes is the
-service's to write and the PC's users' to read, while one that's already there keeps its own permissions, with the
-service's write added (on a PC several people sign in to, make sure they can't change it). A whole drive isn't
-taken (a folder on it is), nor a mapped network drive (the service can't see those: give the share's own address,
-`\\server\share\Media`); a share is, once you've confirmed it lets the PC's own account (`<PC name>$`) read and
-write. Windows Firewall lets devices on private and work networks (never public ones) reach Relayarr's page and HTTPS ports, and find it by mDNS.
-Its last page is the address to open, with the setup code Relayarr made in it. It downloads no apps: an app chosen as
-**Install it** is upstream's own Windows build, fetched by Relayarr and run as its child, as on Linux. SABnzbd is
-its source, as on Linux, on python.org's embeddable Python with its requirements as pinned wheels from PyPI (its own
-frozen Windows build won't run under a service), and par2, UnRAR and 7-Zip from its Windows release. One whose port
-another program on the PC has isn't started, and its card says so. If Relayarr's process ends without stopping
-them, Windows ends them with it. The Start menu has **Relayarr › Open**, **Show log** and **Reset password**.
+Setup (`Relayarr-Setup-<version>.exe`, from a release; `windows/build-installer.ps1` builds it) installs Relayarr for the
+person who opens it, in `%LOCALAPPDATA%\Programs\Relayarr`, with its data in `%LOCALAPPDATA%\Relayarr`. It runs as them,
+with no window, from when they sign in until they sign out, and starts again if it ends. It isn't a Windows service, and
+only one person's Relayarr runs on a PC.
+
+Setup asks Windows for an administrator's permission once, to let other devices reach Relayarr through Windows Firewall. The
+rule is for Relayarr's own Java alone, on every kind of network: Windows calls a home network Public unless someone changes
+that, and other devices couldn't find Relayarr there otherwise. Everything Relayarr answers needs a sign-in or a pairing.
+Without the permission it works on that PC alone.
+
+Its pages:
+
+- **Library folder**, where movies and shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it).
+  A folder Setup makes is yours to change and the PC's other users' to read. One that's already there keeps its own
+  permissions. A whole drive isn't taken (a folder on it is). A network share is, if your account can change it: a folder on
+  a mapped drive is kept as the share's own address. Where an older Couchdog runs on the PC as a Windows service, it's let in
+  too, as it reads and changes the same folder.
+- **Ready to install**, with the apps it found on the PC: Sonarr, Radarr, Prowlarr and SABnzbd, by their Windows services,
+  their config in `C:\ProgramData` or your profile, and their usual ports. It reads each one's key from its own config, and
+  records what it found in `relayarr.env` in the data folder.
+- **Sign in automatically**, which says how, and what it means. Setup never turns it on. It's left out where Windows already
+  does.
+- The last, with the address to open and the setup code Relayarr made in it.
+
+Setup downloads no apps. One chosen as **Install it** is upstream's own Windows build, fetched by Relayarr and run as its
+child, as on Linux. SABnzbd is its source, as on Linux, on python.org's embeddable Python with its requirements as pinned
+wheels from PyPI, and par2, UnRAR and 7-Zip from its Windows release. They keep everything in Relayarr's data folder and
+never read or change the settings of apps you installed yourself. One whose port another program on the PC has isn't started,
+and its card says so. If Relayarr's process ends without stopping them, Windows ends them with it.
+
+The Start menu has **Relayarr › Open**, **Restart**, **Show log** and **Reset password**. Uninstalling keeps the data and the
+library.
+
+### If Relayarr is a Windows service on your PC
+
+It was, up to version 0.1.24. Download the newest Setup and run it on that PC, signed in as whoever will use it. Setup moves
+Relayarr to run as you, with its settings, apps, download history, library folder and pairing with Couchdog. The service
+runs on until the new one answers, and if that can't be done, it stays as it was and Setup says why.
+
+- The old data stays in `C:\ProgramData\Relayarr`, for administrators alone to open. When everything looks right, you can
+  delete that folder. Setup and Relayarr's page say so too.
+- Relayarr and its apps then run only while you're signed in. Downloads wait until you are.
+- A service goes on updating itself, but can't make this move by itself, as Windows needs an administrator's permission for
+  it. Its page and Couchdog say to run Setup.
+- If Couchdog is on the same PC, either can be moved first. Until Relayarr is moved, a Couchdog that runs as you can play
+  from a library folder Relayarr's Setup made, but not change what's in it.
 
 ## Updating
 
@@ -214,16 +246,16 @@ instead of it, and one built from older source doesn't take Relayarr back. A sha
 runs only until Relayarr has updated itself.
 
 **On Windows**, Relayarr updates itself the same way, from the same signed bundles. Setup installs the runtime:
-Relayarr's own Java, the service (WinSW), the launcher and the key bundles are checked with, in
-`C:\Program Files\Relayarr`, with the Relayarr it came with in `app\`. The service runs the launcher
+Relayarr's own Java, the starter (`windows/starter`, which runs it as you), the launcher and the key bundles are checked
+with, in `%LOCALAPPDATA%\Programs\Relayarr`, with the Relayarr it came with in `app\`. The starter runs the launcher
 (`relaunch.jar`: relaunch's Windows launcher, its release unchanged), which runs the
-newest good version, keeps the versions Relayarr updated itself to in `C:\ProgramData\Relayarr\launcher` (as their
+newest good version, keeps the versions Relayarr updated itself to in `%LOCALAPPDATA%\Relayarr\launcher` (as their
 signed bundles, checked again and unpacked afresh at every start), and goes back from one that doesn't answer
-`/health` with its own version within 5 minutes. Stopping the service asks Relayarr to stop through its input and
+`/health` with its own version within 5 minutes. Signing out asks Relayarr to stop through its input and
 waits for it, so the apps finish what they're writing. Setup is needed again only for a release that needs a newer
 Windows runtime (`windows/runtime.txt`: its Java and exactly its modules), which Relayarr's page and Couchdog say;
-running it keeps the data, the settings and the versions kept. An install from before this updates once by running
-the new Setup over it.
+running it keeps the data, the settings and the versions kept. A Setup that was cut off, by a power cut say, is
+put right as Relayarr next starts (`windows/update.ps1`).
 
 **On a Mac**, it's the same as on Windows: the same signed bundles, and the same launcher, in
 `~/Library/Application Support/Relayarr`. What the installer puts there is the runtime (`mac/runtime.txt`, its own
@@ -233,8 +265,9 @@ number): a release that needs a newer one says, on Relayarr's page and in Couchd
 `0.1.<count of main's commits>`, builds Windows' Setup from that bundle's own jar on a Windows runner
 (`windows/build-installer.ps1`, with Temurin of `windows/runtime.txt`'s Java and Inno Setup 7), and the Mac's package
 on a Mac one (`mac/build-package.sh`), which is then installed, updated and uninstalled on each macOS GitHub has
-(`mac/install-test.sh`), signs the
-bundle and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
+(`mac/install-test.sh`). Setup is tried on Windows PCs of GitHub's side by side, one for each thing that can happen
+(`windows/install-test.ps1`): new, moved from the service, cut off at every step of that. It signs the
+bundle, Setup and that package with the `RELAYARR_UPDATE_KEY` secret of the `release` environment (only `main` may use it),
 checks the signatures against
 `launcher/update-key.pem`, and publishes the bundle, `relayarr.json`, `Relayarr-Setup-0.1.<n>.exe` with its
 `.sha256`, the Mac's package and `install-mac.sh` as release `v0.1.<n>`. Run on another branch, it only builds and tests
@@ -257,7 +290,7 @@ and `launcher/relaunch.SHA256SUMS` are its files unchanged (`WindowsLauncherTest
 build downloads its `relaunch.jar` and checks it against those sums. A newer relaunch is taken by replacing both files
 and the release and sum in `WindowsLauncherTest`; a new launcher is part of the runtime, so it reaches installs with a
 new image or Setup. When Setup's Windows runtime gains something a release needs, raise
-`LAUNCHER_RUNTIME` in `windows/relayarr-service.xml` and `runtime` in `windows/runtime.txt` together: each bundle says
+`LAUNCHER_RUNTIME` in `windows/relayarr.xml` and `runtime` in `windows/runtime.txt` together: each bundle says
 it as `minWindowsRuntime`, and `./gradlew checkWindowsRuntime` fails a Relayarr that needs a module the runtime hasn't. A Mac's is the same, with
 `mac/io.github.relayarr.relayarr.plist`, `mac/runtime.txt`, `minMacRuntime` and `checkMacRuntime`. When the image gains something a release's bundle needs, raise `LAUNCHER_RUNTIME` in the
 `Dockerfile` and `minRuntime` in `build.gradle.kts` together; never remove from the image what an older bundle uses.
@@ -513,7 +546,8 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 ./gradlew buildFatJar     # build/libs/relayarr.jar; run it with java -jar
 ./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
 windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
-windows/test-run.ps1      # on Windows: checks how Setup runs its commands (exit codes, folder names, the wizard left movable)
+windows/test-run.ps1      # on Windows: checks how Setup runs its commands and treats the library folder
+windows/starter-test.ps1  # on Windows: checks the starter's own parts
 ```
 
 The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r10`'s. Its conformance kit (the

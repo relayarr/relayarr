@@ -89,6 +89,8 @@ begin
   Check('library on a share', LibraryPermissions('\\nas\media', 'S-1-5-21-1', True, True) = '', '');
   // One they can change, there or not yet, and one they can't.
   Check('a folder of theirs', CanChange(Folder) and CanChange(Folder + '\a\b') and not DirExists(Folder + '\a'), '');
-  Check('a folder that isn''t', not CanChange(ExpandConstant('{sys}\config\Media')), '');
+  ForceDirectories(Folder + '\denied');
+  Run(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '\denied" /deny *S-1-1-0:(WD,AD)');
+  Check('a folder that isn''t', not CanChange(Folder + '\denied') and not CanChange(Folder + '\denied\a'), '');
   SaveStringsToFile(ExpandConstant('{param:result}'), Results, False);
 end;

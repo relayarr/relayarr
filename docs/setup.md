@@ -10,9 +10,9 @@ Couchdog connects to it.
   in its data folder: started and stopped with Relayarr, restarted on a crash, their logs kept. Never rebuilt or
   patched; their licences sit beside them and `THIRD-PARTY.md` points to their sources.
 - **On Linux, one container**: Relayarr with the apps inside it (Python for SABnzbd in the image). No Docker socket.
-- **On Windows, one service** (`Relayarr-Setup.exe`, as Couchdog's own Windows installer: Inno Setup, a service under
-  its own account, its own Java, data in `C:\ProgramData\Relayarr`, a firewall rule). No Docker. The apps are
-  upstream's own Windows builds, pinned in the same manifest.
+- **On Windows, one program that runs as the person who installed it** (`Relayarr-Setup.exe`, as Couchdog's own Windows
+  installer: Inno Setup, a task of theirs that starts it as they sign in, its own Java, its data in their profile, a
+  firewall rule). No service, no Docker. The apps are upstream's own Windows builds, pinned in the same manifest.
 - **On a Mac, one app run by a launch agent** ([below](#on-a-mac)), in the person's own Library. No Docker, no
   password. The apps are upstream's own Mac builds, pinned in the same manifest.
 - The supervisor, the setup recipes, events and actions are the same code on all three; only finding apps and starting
@@ -167,40 +167,77 @@ How each part works, and what isn't done yet:
   checks translated where they matter, kept in full on the page and in the log.
 - **Not yet:** a found app that isn't published on the host's network is recorded by its container's name, and
   Relayarr's container must be put on its network by hand. Discovery of apps on other machines isn't tried.
-- **On Windows** (`windows/`): `Relayarr-Setup-<version>.exe` (Inno Setup 7, light or dark as Windows is),
-  with a Java runtime of Relayarr's own (`jlink`) and WinSW running it as the service `Relayarr`, as
-  `NT SERVICE\Relayarr`, started with Windows (delayed), restarted after a failure, its log in
-  `C:\ProgramData\Relayarr\logs`. `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
+- <a id="on-windows"></a>**On Windows** (`windows/`): `Relayarr-Setup-<version>.exe` (Inno Setup 7, light or dark as Windows
+  is), for whoever opens it, with an administrator's permission for the firewall rule alone:
+  - `%LOCALAPPDATA%\Programs\Relayarr`: a Java runtime of Relayarr's own (`jlink`), the launcher, the Relayarr it came with
+    in `app\`, and **the starter** (`Relayarr.exe`, built from `windows/starter` by the C# compiler Windows comes with), which
+    runs what `Relayarr.xml` beside it says. It's the same starter Couchdog's Windows install has, so nothing in it names
+    Relayarr: another program installed this way brings its own xml.
+  - `%LOCALAPPDATA%\Relayarr`: its data, theirs alone as the rest of their profile is, and `logs\relayarr.log`.
+  - Two tasks of theirs: `Relayarr-<SID>` runs the starter as they sign in, and looks every five minutes that it runs;
+    `Relayarr-Update-<SID>` runs `update.ps1`, only to put right a Setup that was cut off. The starter runs Relayarr again a
+    few seconds after it ends, keeps what it prints, and at a sign-out or a shutdown has Windows wait while Relayarr stops its
+    apps. Only one person's Relayarr runs on a PC: another's says so.
+
+  `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
   `sabnzbd.ini` in their usual folders, their ports) and writes `relayarr.env` in the data folder, which Relayarr
-  reads at start (`EnvFile`; the process's own environment wins). The data folder is the service's and
-  Administrators' alone. The library is the one chosen on Setup's Library folder page (the library folder already in use, else a `Media` folder that exists on a local drive, else `C:\Media`, which Couchdog finds by itself;
-  `RELAYARR_MEDIA` in `relayarr.env`), the apps' folders given as Windows paths; a library folder Setup makes gets its
-  own permissions (the service writes, users read). The firewall rules are for private and work networks only: TCP
-  on the page's and HTTPS ports, UDP 5353 for mDNS. The setup code is Relayarr's own (`setup-code` in the data
+  reads at start (`EnvFile`; the process's own environment wins). The library is the one chosen on Setup's Library folder page
+  (the library folder already in use, else a `Media` folder that exists on a local drive, else `C:\Media`, which Couchdog
+  finds by itself; `RELAYARR_MEDIA` in `relayarr.env`), the apps' folders given as Windows paths. A library folder Setup makes
+  gets its own permissions (they change it, the PC's users read it), and Couchdog's service is let change it where there is
+  one (`library.iss`). The firewall rule is for Relayarr's `java.exe`, on every network profile, as Windows calls a home
+  network Public unless told otherwise. The setup code is Relayarr's own (`setup-code` in the data
   folder), read by Setup for its link. Relayarr's process is in a kill-on-close Job object, so the apps end with it
   however it ends, and leftovers running from an app's own install are ended before it starts; an app whose port
   another program has is refused with that said. The arrs Relayarr runs are their Windows builds (zip, unpacked
-  without leaving their folder). SABnzbd is its source, as on Linux, because its frozen Windows build takes any start
-  in session 0 (where a service's children are) for being started by the service manager, and exits: one build made of
+  without leaving their folder). SABnzbd is its source, as on Linux: one build made of
   parts (`Download.parts`, `lock`, `files` in `apps.json`), each checked by its sha256 and the whole by its tree hash.
+  (Its frozen Windows build would take a start by a Windows service for its own, and exit: a Relayarr that is a service still
+  runs the same one.)
   The parts are python.org's embeddable Python (its `._pth` naming SABnzbd's folder), SABnzbd's requirements as binary
   wheels from PyPI pinned in `src/main/resources/sabnzbd/windows-<version>.lock` (made by
   `tools/lock-sabnzbd.py`, which pip can check with `--require-hashes`; feedparser's sgmllib3k, which has no
   wheel, is its one file of Python from its pinned sdist), and par2, UnRAR and 7-Zip from SABnzbd's own Windows zip,
   where SABnzbd looks for them (`win/` beside `SABnzbd.py`). `relayarr tree-of <app> <platform>` works out a new
   pin's tree hash. The apps are
-  stopped through their own API (SABnzbd's shutdown, the arrs' `system/shutdown`) before being ended. Start menu:
-  Open, Show log and Reset password (`relayarr reset-password --window`, elevated: a small window that sets a new
-  password, which the running service takes at once; the jar Setup installed, which keeps what a newer version has in
+  stopped through their own API (SABnzbd's shutdown, the arrs' `system/shutdown`) before being ended.
+
+  The apps run beside any the person installed themselves, and leave those alone. Each is given its own data folder
+  (`-data`, `--config-file`), and listens on this PC alone. SABnzbd on Windows also writes its address in the person's registry,
+  and one that's starting hands over to the one it finds there and ends: Relayarr's is started by
+  `src/main/resources/sabnzbd/run-windows.py`, which has it do neither, and it shows no icon by the clock and sends no
+  notifications.
+
+  Start menu: Open, Restart, Show log and Reset password (`relayarr reset-password --window`, a small window that sets a new
+  password, which the running Relayarr takes at once; by the jar Setup installed, which keeps what a newer version has in
   `settings.json`). It updates itself
-  as Couchdog's Windows install does: the service runs relaunch's Windows launcher (`relaunch.jar`,
+  as Couchdog's Windows install does: the starter runs relaunch's Windows launcher (`relaunch.jar`,
   https://github.com/couchdog-tv/relaunch, its release unchanged), which runs the newest good version from Relayarr's signed bundles (the same as
   Linux's), checks each again at every start, and goes back from one that doesn't become healthy (`/health` naming its
   own code). It asks Relayarr to stop by closing its input (`LAUNCHER_STOP=stdin`), and Relayarr also stops when its
-  launcher is gone, as the launcher does when the service's WinSW is; one launcher per data folder; Setup and the
-  uninstaller end any Java left running from the runtime. Setup is the runtime (its number in `relayarr-service.xml`,
-  its Java and modules in `runtime.txt`), run again only for a release that needs a newer one, or once to bring the
-  launcher to an install from before it: the service is stopped, replaced and started, `relayarr.env` kept.
+  launcher is gone; one launcher per data folder. Setup is the runtime (its number in `relayarr.xml`,
+  its Java and modules in `runtime.txt`), run again only for a release that needs a newer one: Relayarr is stopped, replaced
+  and started.
+- <a id="moving-from-the-service"></a>**Moving from the service** (`windows/starter/Mover.cs`). Until 0.1.24 Setup installed a
+  Windows service, `Relayarr`, in `C:\Program Files\Relayarr` with its data in `C:\ProgramData\Relayarr`. The newest Setup, run
+  on that PC, puts the new program and its tasks in place, then asks for an administrator's permission for its own file, held
+  so nothing can change it. That makes the move a task of Windows' own account, `Relayarr-Move`, which writes each step down in
+  `HKLM\SOFTWARE\Relayarr\Move` first, so that one cut off anywhere, by a power cut too, is undone or finished:
+  1. It checks that the move can be made: enough space, no links in the data, and that the person can use the library folder as
+     the service can. A library folder Setup made names the service as the one that may change it, so the person is added there
+     first, and Couchdog's service where there is one (`Library.cs`). Otherwise nothing has changed yet.
+  2. The service is stopped, and its data copied to the person's profile, written as them. What was there before is set aside.
+  3. The new Relayarr is started on the copy. It has moved once that answers, and has taken the file `moved-to-sign-in` from its
+     data.
+  4. Then the service, its program, its Start menu and its firewall rules go. Its data stays, for administrators alone to read.
+
+  If the new one doesn't answer, the service is started again, and what Setup put in place goes once the service answers. If
+  neither does, both stay, and Setup says to restart the PC. Run as Windows' own account (a PC managed from elsewhere), Setup
+  moves it for the person who installed it, if they're signed in, and otherwise leaves it as it is.
+
+  The service itself updates in place still, as its runtime is the same number (1), but can't make this move: it runs as an
+  account that can't change what's installed. So its page, and its sources' health in Couchdog, say to run Setup
+  (`WindowsInstall.kt`).
 - <a id="on-a-mac"></a>**On a Mac** (`mac/`), with Apple silicon and macOS 15 or newer, for whoever runs the install command, with
   no password: each release publishes `install-mac.sh`, which downloads that release's `relayarr-mac-arm64-<version>.tar.gz`,
   checks its sha256 and its signature (Relayarr's update key is in the script) and runs the `install.sh` in it. All of it
