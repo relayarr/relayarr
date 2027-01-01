@@ -6,14 +6,14 @@ name: release
 # release (src/main/kotlin/relayarr/update/UpdateList.kt), and Relayarr's Windows Setup (Relayarr-Setup-<version>.exe
 # and its .sha256), the runtime Windows installs need again when a release raises it (minWindowsRuntime), and what
 # installs Relayarr on a Mac: its package (relayarr-mac-arm64-<version>.tar.gz), signed with the same key and named in
-# relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of. The same bundle updates the image,
-# Windows' and Macs' installs, each against its own runtime (minRuntime, minWindowsRuntime, minMacRuntime), and Setup and
-# the Mac package carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
+# relayarr.json's `mac` (Setup's the same, in its `windows`), and install-mac.sh, the script people paste the address of.
+# The same bundle updates the image, Windows' and Macs' installs, each against its own runtime (minRuntime,
+# minWindowsRuntime, minMacRuntime), and Setup and the Mac package carry that bundle's own jar and bundle.info, built once. The key's private half is a secret of the
 # `release` environment alone, which only main may use; its public half is launcher/update-key.pem, in all of them.
 #
 # The jobs that build can only read; the one that can write checks out only launcher/ and builds nothing: it signs what
-# they made and publishes it. Run on any other branch, only the build, Setup and the Mac package run, to try them: nothing is
-# signed or published. Actions are pinned by commit, the tag beside each.
+# they made and publishes it. Run on any other branch, only the build, Setup, the Mac package and their tests run, to
+# try them: nothing is signed or published. Actions are pinned by commit, the tag beside each.
 on:
   workflow_dispatch:
 

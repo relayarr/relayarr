@@ -392,7 +392,8 @@ class Probe : System.ServiceProcess.ServiceBase
     sc.exe config $Service binPath= "$dir\probe.exe" | Out-Null
     sc.exe start $Service | Out-String | Write-Host
     for ($i = 0; $i -lt 60 -and -not (Test-Path "$dir\said.txt"); $i++) { Start-Sleep -Milliseconds 500 }
-    Stop-Service $Service -ErrorAction SilentlyContinue
+    # It may say it's starting a moment longer, and can't be stopped until then.
+    Wait-Until "the service that tried it has stopped" 60 { Stop-Service $Service -ErrorAction SilentlyContinue; (Get-Service $Service).Status -eq 'Stopped' }
     Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$Service" ImagePath $was
     Get-Content "$dir\why.txt" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
     if (-not (Test-Path "$dir\said.txt")) { sc.exe qc $Service | Write-Host; Get-WinEvent -LogName System -MaxEvents 8 | Format-List TimeCreated, Message | Out-String | Write-Host; throw "FAILED: $Service tries $File" }
