@@ -3,9 +3,13 @@ package relayarr.update
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -46,9 +50,15 @@ data class Launcher(
 
     /**
      * Whether this version has proved itself here: it wasn't on trial as it started, or the launcher has since marked it
-     * good (`versions/<code>/.good`, written once its health check passed).
+     * good (`versions/<code>/.good`, written once its health check passed). On a Mac, one just installed over another isn't
+     * on trial, but its installer may go back from it too, and keeps the one before as `program.old` until this one answers
+     * (`mac/install.sh`). It does that within 5 minutes or never: [INSTALL_OVER] after this started ([upFor]), what's there was
+     * left by an install cut short, and holds nothing up.
      */
-    fun trusted(): Boolean = !onTrial || appCode == null || Files.exists(home.resolve("versions").resolve(appCode.toString()).resolve(".good"))
+    fun trusted(upFor: Duration = ManagementFactory.getRuntimeMXBean().uptime.milliseconds): Boolean =
+        !(mac && upFor < INSTALL_OVER && Files.exists(home.resolveSibling("program.old"))) && provedToLauncher()
+
+    private fun provedToLauncher(): Boolean = !onTrial || appCode == null || Files.exists(home.resolve("versions").resolve(appCode.toString()).resolve(".good"))
 
     /**
      * Waits until [trusted]: before a change an older Relayarr couldn't live with (an app's data moved to a newer
@@ -56,7 +66,7 @@ data class Launcher(
      */
     suspend fun awaitTrusted(what: String) {
         if (trusted()) return
-        log.info("{} waits until this Relayarr has started well (the launcher may still go back from it)", what)
+        log.info("{} waits until this Relayarr has started well (the launcher, or a Mac's installer, may still go back from it)", what)
         while (!trusted()) delay(TRUST_LOOK)
     }
 
@@ -80,6 +90,7 @@ data class Launcher(
     companion object {
         private val log = LoggerFactory.getLogger(Launcher::class.java)
         private val TRUST_LOOK = 2.seconds
+        private val INSTALL_OVER = 10.minutes
 
         /** This app's name in its bundles' `bundle.info`, and the launcher's `LAUNCHER_APP`. */
         const val APP = "relayarr"

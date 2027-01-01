@@ -28,8 +28,9 @@ setting() {
     printf '%s\n' "${set_to:-$2}"
 }
 # $1's real path, every link in it followed, as far as it exists. Fails for one that can't be known: through a link to nothing,
-# or back out of a folder that isn't there.
+# or back out of a folder that isn't there, or one that isn't a whole path.
 real() {
+    case $1 in /*) ;; *) return 1 ;; esac
     there=$1 rest=''
     until [ -d "$there" ]; do
         [ ! -L "$there" ] || return 1
@@ -71,13 +72,20 @@ tidy_media() {
     case $media in '~') media=$HOME ;; '~/'*) media=$HOME/${media#??} ;; esac
     while [ "$media" != / ] && [ "${media%/}" != "$media" ]; do media=${media%/}; done
 }
+# Whether $whole, a real path, is or has in it a folder programs keep their settings in.
+holds_settings() {
+    for kept in "$HOME/Library/Application Support" "$HOME/Library/Preferences" "$HOME/.config"; do
+        [ ! -d "$kept" ] || ! inside "$(real "$kept")" "$whole" || return 0
+    done
+    return 1
+}
 # Why $media can't be the library folder; nothing when it can.
 media_problem() {
     case $media in /*) ;; *) echo "Give the whole path of a folder, such as $HOME/Media."; return ;; esac
     lower=$(printf '%s' "$media" | tr '[:upper:]' '[:lower:]')
     home=$(printf '%s' "$HOME" | tr '[:upper:]' '[:lower:]')
     case $lower in
-        / | /volumes | "$home") echo "Choose a folder just for your library, such as $HOME/Media."; return ;;
+        / | /volumes | "$home" | "$home/library" | "$home/.config") echo "Choose a folder just for your library, such as $HOME/Media."; return ;;
         "$home/movies") echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $HOME/Media."; return ;;
         /volumes/*/*)
             volume=${media#/*/}
@@ -89,6 +97,8 @@ media_problem() {
     whole=$(real "$media") || { echo "Give the whole path of a folder, such as $HOME/Media."; return; }
     # The home folder, or one that has it in it, however it's given.
     if inside "$(real "$HOME")" "$whole"; then echo "Choose a folder just for your library, such as $HOME/Media."; return; fi
+    # Nor one that has other programs' settings in it, which the apps are never let into (MacApart).
+    if holds_settings; then echo "Choose a folder just for your library, such as $HOME/Media."; return; fi
     if [ "$whole" -ef "$HOME/Movies" ]; then echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $HOME/Media."; return; fi
     if inside "$whole" "$data"; then echo "$media is in Relayarr's own folder. Choose another folder, such as $HOME/Media."; return; fi
     case $whole in
@@ -140,8 +150,21 @@ if [ ! -f "$settings" ]; then
 else
     # One changed there since. Not whether its drive is connected, which it needn't be to install again.
     media=$(setting RELAYARR_MEDIA "$HOME/Media")
-    if whole=$(real "$media") && inside "$whole" "$data"; then
-        fail "Couldn't install Relayarr. Your library folder, $media, is in Relayarr's own folder. Choose another in $settings (RELAYARR_MEDIA)."
+    case $media in
+        /*) ;;
+        *)
+            given=$media
+            tidy_media
+            case $media in /*) ;; *) media=$HOME/Media ;; esac
+            fail "Couldn't install Relayarr. Your library folder in $settings is $given, which isn't a whole path. Write the whole path there, such as RELAYARR_MEDIA=$media, then install again."
+            ;;
+    esac
+    if whole=$(real "$media"); then
+        if inside "$whole" "$data"; then
+            fail "Couldn't install Relayarr. Your library folder, $media, is in Relayarr's own folder. Choose another in $settings (RELAYARR_MEDIA)."
+        elif holds_settings; then
+            fail "Couldn't install Relayarr. Your library folder, $media, has other programs' settings in it. Choose another in $settings (RELAYARR_MEDIA)."
+        fi
     fi
 fi
 
@@ -156,7 +179,8 @@ stop() {
     done
 }
 # Whatever ends this early, the Relayarr that was there is back in its place, and running. It's there as program.old until the
-# new one answers.
+# new one answers, and while it is, Relayarr moves no app's data to a newer version (Launcher.trusted), which the one put back
+# couldn't run.
 put_back() {
     if [ -e "$program.old" ]; then
         stop || true

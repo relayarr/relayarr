@@ -21,10 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** Relayarr on a Mac: its builds, its folders, its launch agent and runtime, and a library that isn't there. */
@@ -144,6 +146,29 @@ class MacTest {
         val bundle = UpdateList.Bundle("/b.tar.gz", 1, "00", "sig", minRuntime = 3, minWindowsRuntime = 2, minMacRuntime = 1)
         assertEquals(1, launcher.needs(bundle))
         assertEquals(Int.MAX_VALUE, launcher.needs(bundle.copy(minMacRuntime = null)), "a list that doesn't say: install again")
+    }
+
+    @Test
+    fun `one just installed is trusted once its installer is done with the one before, or can't be there any more`() {
+        val data = Files.createTempDirectory("relayarr-installed")
+        val launcher = Launcher(data.resolve("launcher"), 1, data.resolve("key"), 41, onTrial = false, runtimeKey = Launcher.MIN_MAC_RUNTIME)
+        assertTrue(launcher.trusted())
+        val old = Files.createDirectory(data.resolve("program.old"))
+        assertFalse(launcher.trusted(5.minutes))
+        assertTrue(launcher.trusted(10.minutes), "left by an install cut short")
+        assertTrue(launcher.copy(runtimeKey = Launcher.MIN_WINDOWS_RUNTIME).trusted(5.minutes), "only a Mac's installer does this")
+        Files.delete(old)
+        assertTrue(launcher.trusted(5.minutes))
+        assertFalse(launcher.copy(onTrial = true).trusted(10.minutes), "the launcher's own trial is its own")
+    }
+
+    @Test
+    fun `a library that isn't a whole path is refused, never one in the folder it runs in`() {
+        if (Manifest.windows) return
+        for (media in listOf("~/Media", "Media")) {
+            val said = assertFailsWith<IllegalArgumentException> { Config(mapOf("RELAYARR_MAC" to "1", "RELAYARR_MEDIA" to media)) }
+            assertTrue(media in said.message!! && "whole path" in said.message!!, said.message)
+        }
     }
 
     @Test

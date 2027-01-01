@@ -22,8 +22,9 @@ setting() {
     printf '%s\n' "${set_to:-$2}"
 }
 # $1's real path, every link in it followed, as far as it exists. Fails for one that can't be known: through a link to nothing,
-# or back out of a folder that isn't there.
+# or back out of a folder that isn't there, or one that isn't a whole path.
 real() {
+    case $1 in /*) ;; *) return 1 ;; esac
     there=$1 rest=''
     until [ -d "$there" ]; do
         [ ! -L "$there" ] || return 1
@@ -46,17 +47,25 @@ inside() {
         up=${up:-/}
     done
 }
-library_in_data() {
-    media=$(setting RELAYARR_MEDIA "$HOME/Media")
-    whole=$(real "$media") && inside "$whole" "$data"
-}
 
 case ${1:-} in '' | --data) ;; *) fail "Usage: uninstall [--data]" ;; esac
 [ "$(id -u)" != 0 ] || fail "Couldn't uninstall Relayarr. Uninstall it again without sudo."
 
-if [ "${1:-}" = --data ] && library_in_data; then
-    fail "Couldn't delete Relayarr's data. Your library folder, $media, is in it. To keep both, uninstall without --data."
+# Where the library is, all of it seen to before anything is stopped or deleted.
+media=$(setting RELAYARR_MEDIA "$HOME/Media")
+unsafe='' whole=''
+case $media in
+    /*) if whole=$(real "$media") && inside "$whole" "$data"; then unsafe="Your library folder, $media, is in it."; fi ;;
+    *) unsafe="Your library folder in $settings is $media, which isn't a whole path, so it could be in it." ;;
+esac
+if [ "${1:-}" = --data ] && [ -n "$unsafe" ]; then
+    fail "Couldn't delete Relayarr's data. $unsafe To keep both, uninstall without --data."
 fi
+# What goes whatever they ask.
+for folder in "$data/program" "$data/program.old" "$data/program.new" "$data/program.done" "$data/launcher" "$data/apps"; do
+    [ ! -d "$folder" ] || [ -z "$whole" ] || ! inside "$whole" "$folder" ||
+        fail "Couldn't uninstall Relayarr. Your library folder, $media, is in its program, which would be deleted. Move your library somewhere else first."
+done
 if loaded; then
     launchctl bootout "$service" 2> /dev/null || true
     waited=0
@@ -82,4 +91,4 @@ for folder in "$data/apps"/* "$data/apps"/.[!.]*; do
     [ ! -d "$folder" ] || [ -L "$folder" ] || rm -rf "$folder"
 done
 echo "Relayarr is uninstalled. Your data is still in $data."
-library_in_data || echo "To delete it too: rm -rf '$data'"
+[ -n "$unsafe" ] || echo "To delete it too: rm -rf '$data'"

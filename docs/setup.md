@@ -234,5 +234,6 @@ How each part works, and what isn't done yet:
   (`install-mac.sh` with `uninstall`) removes the program, the launch agent and the apps' programs, and keeps the rest;
   with `--data`, all of it goes. The library folder is never touched: it can't be in Relayarr's data folder, and `--data` is
   refused if it is. An install over another keeps the old program until the new one answers (`/health`), and puts it back,
-  running, if it doesn't within 5 minutes. `mac/install-test.sh` tries all of that on a Mac
+  running, if it doesn't within 5 minutes. Until then the new one moves no app's data to a newer version, which the old one
+  couldn't run. `mac/install-test.sh` tries all of that on a Mac
   with no Relayarr on it. It puts made-up settings where the apps look for theirs, so it refuses an account with real ones.

@@ -34,6 +34,10 @@ main() {
         if [ "$1" = uninstall ] && [ -d "$data" ]; then
             # Never said with their library in it, by name or by link (uninstall.sh refuses that one too).
             media=$(sed -n 's/^[[:space:]]*RELAYARR_MEDIA[[:space:]]*=[[:space:]]*//p' "$data/relayarr.env" 2> /dev/null | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' | tail -n 1)
+            case $media in
+                '' | /*) ;;
+                *) fail "Relayarr is uninstalled. Your data is still in $data." ;;
+            esac
             if [ -n "$media" ] && media=$(cd "$media" 2> /dev/null && pwd -P); then
                 while [ -n "$media" ]; do
                     [ ! "$media" -ef "$data" ] || fail "Relayarr is uninstalled. Your data is still in $data, and so is your library."

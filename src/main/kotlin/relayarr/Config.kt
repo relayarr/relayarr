@@ -253,9 +253,13 @@ class Config(env: Map<String, String>) {
         }
         private const val MAX_PORT = 65535
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
-        /** A Mac's library folder: the one given, else `Media` in the home folder, where Couchdog's own is by default. */
+        /** A Mac's library folder: the one given, else `Media` in the home folder, where Couchdog's own is by default. One that isn't
+         * a whole path would be a folder in Relayarr's own program, which an update or an uninstall deletes. */
         private fun macMedia(env: Map<String, String>): String =
-            env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() }?.let { it.trimEnd('/').ifEmpty { "/" } } ?: "${System.getProperty("user.home")}/Media"
+            env["RELAYARR_MEDIA"]?.takeIf { it.isNotBlank() }?.let { given ->
+                require(given.startsWith("/")) { "RELAYARR_MEDIA: \"$given\" isn't a whole path (such as ${System.getProperty("user.home")}/Media)" }
+                given.trimEnd('/').ifEmpty { "/" }
+            } ?: "${System.getProperty("user.home")}/Media"
 
         private val OFF = setOf("off", "false", "0", "none", "no")
 

@@ -155,6 +155,11 @@ refused '~' "Choose a folder just for your library"
 refused Media "Give the whole path"
 refused "$HOME/." "Choose a folder just for your library"
 refused "$HOME/Media/.." "Give the whole path"
+refused "$HOME/library" "Choose a folder just for your library"
+refused "$HOME/.config" "Choose a folder just for your library"
+refused "$HOME/Library/Application Support" "Choose a folder just for your library"
+ln -s "$HOME/Library" "$work/link to Library"
+refused "$work/link to Library" "Choose a folder just for your library"
 refused "$account" "Choose a folder just for your library"
 refused /Users "Choose a folder just for your library"
 refused /System/Media "Can't write in /System."
@@ -372,6 +377,21 @@ until_so 120 all_running || fail "its apps didn't start again: $now"
 for one in $before; do if kill -0 "$one" 2> /dev/null; then fail "an app of the Relayarr that was ended is still running"; fi; done
 [ "$(pgrep -f "^$data/apps/.*Sonarr" | wc -l)" -eq 1 ] || fail "there isn't one Sonarr: $(pgrep -lf "^$data/apps/")"
 
+step "An app's data waits for the installer, which may go back from a version just installed"
+# As just after it's put in, by one that came with an older Radarr.
+ran=$(cat "$data/radarr/relayarr-version")
+echo 1.0 > "$data/radarr/relayarr-version"
+mkdir "$program.old"
+launchctl kickstart -k "$service"
+waits() { has "$(tail -n 200 "$data/logs/service.log")" "Radarr $ran waits until this Relayarr has started well"; }
+until_so 90 waits || fail "Radarr doesn't wait"
+others() { arr sonarr 8989 v3 system/status > /dev/null && arr prowlarr 9696 v1 system/status > /dev/null; }
+until_so 90 others || fail "the apps that needn't wait do"
+if pgrep -f "^$data/apps/radarr-" > /dev/null || [ "$(cat "$data/radarr/relayarr-version")" != 1.0 ]; then fail "Radarr moved its data on before the installer was done"; fi
+rmdir "$program.old"
+until_so 90 all_running || fail "Radarr doesn't start once the installer is done: $now"
+[ "$(cat "$data/radarr/relayarr-version")" = "$ran" ] || fail "Radarr's version isn't kept"
+
 step "Updated by itself, when Couchdog asks"
 newer=$((${version##*.} + 1))
 mkdir -p "$work/bundle" "$work/site/next"
@@ -430,10 +450,34 @@ for folder in "$data/Films" "$work/link/films"; do
     has "$said" "is in Relayarr's own folder" || fail "it doesn't say where the library is: $said"
 done
 rm -r "$data/Films"
+# One that isn't a whole path, which someone may write there by hand. Each must answer, not go round for ever.
+soon() { /usr/bin/perl -e 'alarm 60; exec @ARGV' "$@"; }
+for folder in '~/Media' Media '$HOME/Media'; do
+    echo "RELAYARR_MEDIA=$folder" >> "$data/relayarr.env"
+    if said=$(soon sh "$program/uninstall.sh" --data 2>&1); then fail "deleted its data with its library in $folder"; fi
+    has "$said" "is $folder, which isn't a whole path" || fail "uninstalling doesn't say what's wrong with $folder: $said"
+    if said=$(soon sh "$work/install.sh" 2>&1); then fail "installed again with its library in $folder"; fi
+    has "$said" "is $folder, which isn't a whole path" && has "$said" "such as RELAYARR_MEDIA=$HOME/Media," || fail "it doesn't say what to write for $folder: $said"
+    healthy > /dev/null && [ -x "$program/uninstall.sh" ] || fail "it changed something before refusing $folder"
+done
+echo "RELAYARR_MEDIA=$HOME/Library" >> "$data/relayarr.env"
+if said=$(soon sh "$work/install.sh" 2>&1); then fail "installed again with its library in Library"; fi
+has "$said" "has other programs' settings in it" || fail "it doesn't say what's wrong with Library: $said"
 cp "$work/relayarr.env" "$data/relayarr.env"
 
 step "Uninstalled, keeping what it keeps"
-sh "$work/install.sh" uninstall
+# Not with the library in what it deletes.
+mkdir "$data/apps/Films"
+echo "RELAYARR_MEDIA=$data/apps/Films" >> "$data/relayarr.env"
+if said=$(sh "$work/install.sh" uninstall 2>&1); then fail "uninstalled with the library in what it deletes"; fi
+has "$said" "is in its program" && [ -d "$data/apps/Films" ] && healthy > /dev/null || fail "it changed something before refusing: $said"
+rmdir "$data/apps/Films"
+# Else it can be uninstalled whatever the library folder is, and says how to delete its data only when that's safe.
+echo 'RELAYARR_MEDIA=~/Media' >> "$data/relayarr.env"
+said=$(soon sh "$work/install.sh" uninstall 2>&1) || fail "it can't be uninstalled: $said"
+has "$said" "Relayarr is uninstalled." && ! has "$said" "rm -rf" || fail "uninstalling says to delete data its library may be in: $said"
+! has "$(sh "$work/install.sh" uninstall 2>&1 || true)" "rm -rf" || fail "uninstalling again says to delete data its library may be in"
+cp "$work/relayarr.env" "$data/relayarr.env"
 if launchctl print "$service" > /dev/null 2>&1 || pgrep -f "$data" > /dev/null; then fail "it's still running: $(pgrep -lf "$data")"; fi
 for path in "$program" "$plist" "$data/launcher" "$data"/apps/sonarr-*; do [ ! -e "$path" ] || fail "$path is still there"; done
 for path in relayarr.env settings.json apps/keys.json sonarr/sonarr.db; do [ -f "$data/$path" ] || fail "uninstalling lost its $path"; done
