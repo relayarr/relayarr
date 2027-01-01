@@ -105,6 +105,8 @@ fun main(args: Array<String>) {
         }
         kotlin.system.exitProcess(ResetPassword(store).run(System.console(), System.out))
     }
+    val windowsInstall = WindowsInstall(env, Config(env).data)
+    windowsInstall.arrived()
     writable(Config(env).data)
     val http = HttpClient(OkHttp) {
         install(HttpTimeout) {
@@ -123,7 +125,7 @@ fun main(args: Array<String>) {
     // Relayarr's own new releases, looked for once a day unless the page's setting or RELAYARR_RELEASE_CHECK says not.
     val releaseCheckOn = { settings.get().releaseCheck ?: (env["RELAYARR_RELEASE_CHECK"]?.trim()?.lowercase() !in setOf("off", "false", "no", "0")) }
     val releases = ReleaseCheck(http, ReleaseCheck.thisVersion, releaseCheckOn, env["RELAYARR_RELEASE_REPO"]?.trim()?.ifEmpty { null } ?: ReleaseCheck.REPO, code = ReleaseCheck.thisCode, listUrl = env["LAUNCHER_RELEASES"])
-    // The launcher it runs under (relaunch: launcher/relaunch.sh in its container, relaunch.jar under Windows' service
+    // The launcher it runs under (relaunch: launcher/relaunch.sh in its container, relaunch.jar under Windows' starter
     // and a Mac's launch agent), through which it updates itself. Under the jar it stops when the launcher asks (its
     // input ends), or is gone.
     val launcher = relayarr.update.Launcher.fromEnv(env)
@@ -176,7 +178,7 @@ fun main(args: Array<String>) {
         idempotency = Idempotency(data),
         liveSources = { runtime.core.sources },
         name = { runtime.core.config.name },
-        notices = { listOfNotNull(releases.said()) },
+        notices = { listOfNotNull(releases.said(), windowsInstall.said()) },
         selfUpdate = selfUpdate,
     )
     val hookRoutes: Route.() -> Unit = {
@@ -221,6 +223,7 @@ fun main(args: Array<String>) {
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
+        aboutInstall = { windowsInstall.onPage() },
     )
     // A change on the page (or by reset-password, beside it): a new core, and the name advertised as it now is.
     settings.onChange = {

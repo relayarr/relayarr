@@ -85,6 +85,8 @@ class Admin(
     private val releaseCheckOn: () -> Boolean = { true },
     /** Whether it updates itself (it runs under the launcher, [relayarr.update.SelfUpdate]). */
     private val updatesItself: Boolean = false,
+    /** Something to know of how it's installed here, as HTML, or null ([relayarr.WindowsInstall]). */
+    private val aboutInstall: () -> String? = { null },
     /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
     upstream: HttpClient = AppProxy.client(),
 ) {
@@ -643,7 +645,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"cu
 
     /** How to reset the password where Relayarr runs: only this platform's way. */
     private fun resetHelp(): String = when (platform) {
-        Platform.WINDOWS -> """<p>Open the Start menu and choose Relayarr › Reset password. Allow it to make changes, then type a new password. Come back here and sign in with it.</p>"""
+        Platform.WINDOWS -> """<p>Open the Start menu and choose Relayarr › Reset password. If Windows asks for permission, choose Yes. Type a new password, then come back here and sign in with it.</p>"""
         Platform.MAC -> """<p>A password can only be reset on the Mac Relayarr runs on. Open Terminal there, paste this and press Return, then sign in with the new password:</p>
 <div class="copy"><code id="reset">${relayarr.update.macCommand("reset-password")}</code><button type="button" data-copy="reset">Copy</button></div>"""
         Platform.CONTAINER -> """<p>A password can only be reset on the computer Relayarr runs on. Run this there, then sign in with the new password:</p>
@@ -1236,7 +1238,7 @@ $banners
 </div>
 <section class="card" id="quick"><h2>Quick settings</h2><p class="lead">Popular settings Relayarr changes in your apps for you.</p>
 ${appSettings.section(applied) { openHref(it, https) }}</section>
-<section class="card" id="relayarr"><h2>Relayarr</h2>
+<section class="card" id="relayarr"><h2>Relayarr</h2>${aboutInstall()?.let { """<p class="lead">$it</p>""" }.orEmpty()}
 <div class="grid3">
 <form method="post" action="/settings/name" novalidate>${Ui.row("Name", "What Couchdog calls it.", """<input type="text" name="name" value="${esc(name ?: s.name ?: runtime().config.name)}" maxlength="${Settings.NAME_MAX}" aria-label="Name"${if (nameProblem != null) " aria-invalid=\"true\"" else ""}><button>Save</button>""")}${nameProblem?.let { """<p class="tested error">${esc(it)}</p>""" } ?: ""}</form>
 <form method="post" action="/settings/releases" novalidate>${Ui.row("Look for updates", updatesHint, Ui.switch("releaseCheck", releaseCheckOn(), "Look for updates", attrs = "data-autosubmit") + """<noscript><button>Save</button></noscript>""")}</form>

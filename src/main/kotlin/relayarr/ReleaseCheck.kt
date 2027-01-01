@@ -142,6 +142,9 @@ class ReleaseCheck(
         const val REPO = "relayarr/relayarr"
         const val UNKNOWN = "dev"
 
+        /** Where a person downloads the newest Windows Setup: an address that never changes (release.yml). */
+        const val WINDOWS_SETUP = "https://github.com/$REPO/releases/latest/download/Relayarr-Setup.exe"
+
         /** The update list's name among each release's files. */
         const val LIST = "relayarr.json"
 

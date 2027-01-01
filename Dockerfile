@@ -7,7 +7,7 @@ WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
 # build.gradle.kts reads the Windows runtime's number from here, for each bundle's bundle.info.
-COPY windows/relayarr-service.xml windows/
+COPY windows/relayarr.xml windows/
 RUN ./gradlew --no-daemon --quiet help
 COPY src src
 # A release's version code (the release workflow's); built without one, it's code 0, which any release is newer than.
