@@ -166,7 +166,7 @@ class AppFetch(
         if (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
         if (!shared) return deleteTree(path)
         val aside = generateSequence(1) { it + 1 }.map { path.resolveSibling("${path.fileName}.bad-$it") }.first { !Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) }
-        Files.move(path, aside, StandardCopyOption.ATOMIC_MOVE)
+        moveReadOnly(path, aside)
         log.warn("{} moved aside to {}", path, aside)
     }
 
@@ -205,7 +205,7 @@ class AppFetch(
             if (checkTree && tree != download.tree) throw IOException("its unpacked files aren't the build pinned (tree $tree)")
             makeReadOnly(unpacking)
             clear(installed)
-            Files.move(unpacking, installed, StandardCopyOption.ATOMIC_MOVE)
+            moveReadOnly(unpacking, installed)
             archives.forEach(Files::deleteIfExists)
         }
         log.info("{} {} is fetched and checked", name, build.version)
@@ -459,6 +459,16 @@ class AppFetch(
             Files.walk(root).use { paths ->
                 paths.filter { !Files.isSymbolicLink(it) }.sorted(Comparator.reverseOrder()).forEach { it.toFile().setWritable(false, false) }
             }
+        }
+
+        /**
+         * Renames a read-only install: its own folder made writable for as long as that takes, as some versions of macOS
+         * (15 is one) won't rename one that isn't.
+         */
+        private fun moveReadOnly(from: Path, to: Path) {
+            from.toFile().setWritable(true, true)
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE)
+            to.toFile().setWritable(false, false)
         }
 
         private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
