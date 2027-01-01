@@ -282,6 +282,7 @@ function Set-Up([string]$Data) {
     foreach ($app in 'sonarr', 'radarr', 'prowlarr') { Wait-Until "$app answers with its key" 60 { try { Invoke-App $app 'system/status' } catch { $false } } }
     Wait-Until 'SABnzbd answers with its key' 60 { try { (Invoke-Sab 'version').version } catch { $false } }
     Wait-Until 'they know each other' 180 { try { (Invoke-App 'sonarr' 'downloadclient').name -and (Invoke-App 'radarr' 'downloadclient').name -and @(Invoke-App 'prowlarr' 'applications').Count -eq 2 -and (Invoke-App 'sonarr' 'rootfolder').path } catch { $false } }
+    $script:askedBefore = @(Get-Content "$env:TEMP\their-sabnzbd.log" | Where-Object { $_ -match ' /api' }).Count
 }
 function Get-Apps([string]$Data) { @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$Data\apps\*" }) }
 function Assert-AppsRunAsMe {
@@ -332,6 +333,7 @@ function Add-TheirApps {
     }
     Wait-Until 'their SABnzbd answers' 30 { try { (Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:18080/made-sure' -TimeoutSec 3).Content -eq '5.1.3' } catch { $false } }
     $script:theirs = Get-Theirs
+    $script:askedBefore = 0
 }
 function Get-Theirs {
     $files = Get-ChildItem -Recurse -Force "$env:ProgramData\Sonarr", "$env:ProgramData\Radarr", "$env:ProgramData\Prowlarr", "$env:LOCALAPPDATA\sabnzbd"
@@ -343,8 +345,12 @@ function Assert-TheirsUntouched {
     $changed = Compare-Object $theirs $now
     $changed | ForEach-Object { Write-Host "$($_.SideIndicator) $($_.InputObject)" }
     Check 'their own apps'' settings are as they were' (-not $changed)
-    Get-Content "$env:TEMP\their-sabnzbd.log" | ForEach-Object { Write-Host "  their SABnzbd was asked $_" }
-    Check 'and their SABnzbd was never asked for anything' (-not (Select-String -Path "$env:TEMP\their-sabnzbd.log" -Pattern 'api' -Quiet))
+    # Until it's set up, Relayarr reads the history of the one Setup found, as its page offers that one. Never more than read,
+    # and nothing once it runs its own.
+    $asked = @(Get-Content "$env:TEMP\their-sabnzbd.log" | Where-Object { $_ -match ' /api' })
+    $asked | Select-Object -Skip $script:askedBefore | ForEach-Object { Write-Host "  their SABnzbd was asked $_" }
+    Check 'and their SABnzbd was only ever read' (-not ($asked -notmatch 'POST /api mode=(history|queue)&'))
+    Check 'and not since Relayarr runs its own' ($asked.Count -eq $script:askedBefore)
 }
 
 # The library ----------------------------------------------------------------------------------------------------------
