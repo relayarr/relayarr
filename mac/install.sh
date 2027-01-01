@@ -168,6 +168,27 @@ else
     fi
 fi
 
+# Where it listens: every address, unless they've chosen one.
+host=$(setting RELAYARR_HOST 0.0.0.0)
+case $host in
+    0.0.0.0 | ::) host='' ;;
+    \[*) ;;
+    *:*) host="[$host]" ;;
+esac
+at=${host:-127.0.0.1}
+port=$(setting RELAYARR_PORT 8789)
+answers() { ask "http://$at:$port/health" | grep '"app":"relayarr"' > /dev/null; }
+# Whether it answers within $1 seconds, by the clock: one that takes a connection and says nothing holds up each try.
+answers_within() {
+    give_up=$(($(date +%s) + $1))
+    until answers; do
+        [ "$(date +%s)" -lt $give_up ] || return 1
+        sleep 1
+    done
+}
+# As long as the launcher gives a start (LAUNCHER_HEALTH_TIMEOUT in its plist).
+wait=300
+
 stop() {
     loaded || return 0
     launchctl bootout "$session/$label" 2> /dev/null || true
@@ -182,6 +203,8 @@ stop() {
 # new one answers, and while it is, Relayarr moves no app's data to a newer version (Launcher.trusted), which the one put back
 # couldn't run.
 put_back() {
+    # Never stopped half way, by another Ctrl-C or the window closed: what it runs ignores them too.
+    trap '' HUP INT TERM
     if [ -e "$program.old" ]; then
         stop || true
         rm -rf "$program"
@@ -191,9 +214,23 @@ put_back() {
     rm -rf "$program.new" "$settings.new"
     [ ! -f "$plist" ] || [ ! -e "$program" ] || loaded || launchctl bootstrap "$session" "$plist" 2> /dev/null || true
 }
-# One that was itself stopped before its new program answered: the one before is what's known to work.
 rm -rf "$program.done"
-[ ! -e "$program.old" ] || put_back
+# An install cut short before the new program answered (a power cut) left the one before. The new one may have run well since,
+# and its apps' data moved on with it: then it's the one to keep, and the one before is done with. Else the one before is back.
+if [ -e "$program.old" ]; then
+    works=''
+    if [ -e "$program" ] && [ -f "$plist" ]; then
+        echo "Checking the Relayarr that's here"
+        loaded || launchctl bootstrap "$session" "$plist" 2> /dev/null || true
+        ! answers_within $wait || works=1
+    fi
+    if [ -n "$works" ]; then
+        mv "$program.old" "$program.done"
+        rm -rf "$program.done"
+    else
+        put_back
+    fi
+fi
 trap put_back EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -209,15 +246,6 @@ sed "s|@DATA@|$folder|g" "$from/$label.plist" > "$program.new/$label.plist"
 # Stopped while what it runs is replaced: asked to, so its apps save what they hold.
 stop || fail "Couldn't stop Relayarr. Restart this Mac, then install again."
 
-# Where it listens: every address, unless they've chosen one.
-host=$(setting RELAYARR_HOST 0.0.0.0)
-case $host in
-    0.0.0.0 | ::) host='' ;;
-    \[*) ;;
-    *:*) host="[$host]" ;;
-esac
-at=${host:-127.0.0.1}
-port=$(setting RELAYARR_PORT 8789)
 case $(ask "http://$at:$port/health") in
     # In Docker, or someone else's who is signed in to this Mac too.
     *'"app":"relayarr"'*) fail "Couldn't install Relayarr. Another Relayarr is already running on this Mac. Stop that one, then install again." ;;
@@ -324,24 +352,16 @@ case $($firewall --getblockall 2> /dev/null)$($firewall --getglobalstate 2> /dev
         ;;
     *'State = 1'*) echo "For other devices to connect, click Allow if macOS asks to accept incoming network connections." ;;
 esac
-answers() { ask "http://$at:$port/health" | grep '"app":"relayarr"' > /dev/null; }
-# Whether it answers within $1 seconds.
-answers_within() {
-    waited=0
-    until answers; do
-        [ $waited -lt "$1" ] || return 1
-        sleep 1
-        waited=$((waited + 1))
-    done
-}
-# As long as the launcher gives a start (LAUNCHER_HEALTH_TIMEOUT in its plist).
-wait=300
 if ! answers_within $wait; then
-    trap - EXIT HUP INT TERM
+    trap '' HUP INT TERM
     log="Its log: $data/logs/service.log"
-    [ -e "$program.old" ] || fail "Relayarr didn't start. $log"
-    echo "The new version didn't start. Going back to the one you had." >&2
+    if [ ! -e "$program.old" ]; then
+        trap - EXIT
+        fail "Relayarr didn't start. $log"
+    fi
+    echo "The new version didn't start. Going back to the one you had." >&2 || true
     put_back
+    trap - EXIT HUP INT TERM
     answers_within $wait || fail "Couldn't update Relayarr. The version you had is back, but it isn't answering either. $log"
     fail "Couldn't update Relayarr. The version you had is back and running. $log"
 fi

@@ -278,16 +278,73 @@ healthy > /dev/null && relayarr_pid > /dev/null || fail "the one there isn't run
 cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one there isn't back"
 for left in "$program.old" "$program.new" "$program.done" "$program/$label.plist"; do [ ! -e "$left" ] || fail "one that never answered left $left"; done
 
-step "One whose install was cut short before it answered is put back first"
-cp -R "$program" "$program.old"
-cp "$plist" "$program.old/"
-echo 'not Relayarr' > "$program/app/relayarr.jar"
+step "One that takes connections and never answers is given up on by the clock"
+as_whoever > "$work/never.log" 2>&1 &
+other=$!
+until_so 60 swapped || fail "the new one isn't put in: $(cat "$work/never.log")"
+began=$SECONDS
+python3 -c 'import socket, time
+taken = socket.socket()
+taken.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+taken.bind(("127.0.0.1", 8789))
+taken.listen(200)
+time.sleep(300)' &
+silent=$!
+going_back() { grep -q 'Going back' "$work/never.log"; }
+until_so 120 going_back || fail "it's never given up on: $(cat "$work/never.log")"
+took=$((SECONDS - began))
+kill "$silent"
+wait "$silent" 2> /dev/null || true
+[ $took -lt 45 ] || fail "25 seconds of waiting took $took"
+if wait "$other"; then fail "installed one that never answers"; fi
+other=''
+has "$(cat "$work/never.log")" "The version you had is back and running." || fail "it doesn't say the one there is back: $(cat "$work/never.log")"
+
+# Ctrl-C, again while it's putting the one there back, then the window closed. $1: what the installer says before the first.
+interrupted() {
+    /usr/bin/expect > "$work/expect.log" 2>&1 <<EXPECT || { cat "$work/expect.log"; fail "it can't be stopped after \"$1\""; }
+set timeout 60
+spawn sh -c "cat '$work/install.sh' | sh"
+expect "$1" {} timeout { exit 1 }
+sleep $2
+send "\003"
+sleep 0.3
+send "\003"
+sleep 0.5
+send "\003"
+sleep 0.2
+close
+EXPECT
+    back() { [ ! -e "$program.old" ] && [ ! -e "$program.new" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" && healthy > /dev/null; }
+    until_so 90 back || fail "the one there isn't back and running after Ctrl-C and the window closed, after \"$1\": $(ls "$data")"
+    [ ! -e "$program/$label.plist" ] && launchctl print "$service" > /dev/null || fail "its launch agent isn't back"
+}
+step "Stopped while the new one starts, and again while the one there is put back"
+interrupted "Starting Relayarr" 3
+step "Stopped as it goes back by itself"
+interrupted "Going back to the one you had." 0
+
+step "One whose install was cut short, and that never worked, goes: the one before is back"
 rm "$work/broken/relayarr/uninstall.sh"
 pack "$work/broken"
 list "$(sign "$work/site/package.tar.gz")"
+cp -R "$program" "$program.old"
+cp "$plist" "$program.old/"
+echo 'not Relayarr' > "$program/app/relayarr.jar"
+launchctl kickstart -k "$service"
+unhealthy() { ! healthy > /dev/null; }
+until_so 30 unhealthy || fail "the broken one answers"
 if as_whoever > /dev/null 2>&1; then fail "installed a package with a file missing"; fi
 until_so 60 healthy > /dev/null || fail "the one known to work isn't running"
 [ ! -e "$program.old" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one known to work isn't back"
+
+step "One whose install was cut short, and that has worked since, stays: the one before goes"
+cp -R "$program" "$program.old"
+cp "$plist" "$program.old/"
+echo 'an older Relayarr' > "$program.old/app/relayarr.jar"
+if as_whoever > /dev/null 2>&1; then fail "installed a package with a file missing"; fi
+[ ! -e "$program.old" ] && [ ! -e "$program.done" ] && cmp -s "$program/app/relayarr.jar" "$work/made/relayarr/app/relayarr.jar" || fail "the one that works was swapped for the one before"
+until_so 60 healthy > /dev/null || fail "the one that works isn't running"
 rm -rf "$work/broken"
 
 step "Installed again over itself, keeping its settings"
