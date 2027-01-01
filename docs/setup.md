@@ -218,6 +218,8 @@ How each part works, and what isn't done yet:
   is at the Mac whether an app of theirs may. `/usr/bin/caffeinate` keeps the Mac awake while it's plugged in. If the
   library's drive isn't there, or macOS doesn't let Relayarr use it, Relayarr runs all the same, says so on its page and
   in its health, and looks again every 30 seconds.
+  For Couchdog to find it by itself, whoever is at the Mac allows it to find devices on local networks, which macOS asks
+  when it starts: until then it tries again every 15 seconds, and its log says so.
 
   The apps are upstream's own Mac builds, run as its children, an app whose port is taken refused as on Windows. They never
   touch the person's own copies of them: each has a home folder of its own (`<app>/home`), and macOS refuses it

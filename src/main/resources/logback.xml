@@ -7,6 +7,8 @@
     <logger name="io.netty" level="WARN"/>
     <logger name="io.ktor" level="WARN"/>
     <logger name="okhttp3" level="WARN"/>
+    <!-- Each failed try, with its stack: Advertise says what came of them. -->
+    <logger name="javax.jmdns" level="ERROR"/>
     <root level="INFO">
         <appender-ref ref="STDOUT"/>
     </root>
