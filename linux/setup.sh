@@ -241,8 +241,13 @@ far() { case $(stat -f -c %T "$(nearest "$1")") in nfs* | cifs | smb* | fuse.ssh
 inside() { case $1/ in "$2"/*) ;; *) return 1 ;; esac; }
 # Where downloads go for movies in $1: beside them, so finishing one is only a move. On this computer, in any case.
 downloads_for() { if far "$1"; then printf '%s/Relayarr downloads' "$suggested"; else printf '%s/Relayarr downloads' "$(up "$1")"; fi; }
-# The folder this computer adds drives in as they're connected, for $1, on one of them; nothing for any other.
-added_in() { printf '%s/' "$1" | sed -En 's#^((/run)?/media/[^/]+)/[^/]+/.*#\1#p'; }
+# The folder this computer adds drives in as they're connected, for $1, on one of them; nothing for any other, nor for
+# one in /etc/fstab, whose folder is always there.
+added_in() {
+    added=$(printf '%s/' "$1" | sed -En 's#^((/run)?/media/[^/]+/[^/]+)/.*#\1#p')
+    if [ -n "$added" ] && ! in_fstab "$added" && ! in_fstab "${added%/*}"; then printf '%s' "${added%/*}"; fi
+}
+in_fstab() { findmnt --fstab -no TARGET --mountpoint "$1" > /dev/null 2>&1; }
 # Whether $1 is where a drive is now.
 is_drive() { [ -d "$1" ] && [ "$(stat -c %d "$1")" != "$(stat -c %d "$1/..")" ]; }
 # Why $1 can't be one of them, $2 being one to suggest, and $3 whether Relayarr writes beside it too; nothing when it can.

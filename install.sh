@@ -160,13 +160,13 @@ if [ ! -f .env ]; then
   else
     note PUID "$(id -u)"
     note PGID "$(id -g)"
-    case $media in
-      /media/*/*/* | /run/media/*/*/*)
-        # Docker makes an empty folder where the drive was when it starts the container without it.
-        note RELAYARR_STARTS_AGAIN false
-        echo "That folder is on a drive this computer adds when it's connected. If the drive is ever disconnected, connect it, then restart Relayarr. README.md has a way around that, under \"When a drive is missing\"."
-        ;;
-    esac
+    # On a drive a desktop adds (not one in /etc/fstab), Docker makes an empty folder in its place when it starts without it.
+    drive=$(printf '%s/' "$media" | sed -En 's#^((/run)?/media/[^/]+/[^/]+)/.*#\1#p')
+    in_fstab() { findmnt --fstab -no TARGET --mountpoint "$1" > /dev/null 2>&1; }
+    if [ -n "$drive" ] && ! in_fstab "$drive" && ! in_fstab "${drive%/*}"; then
+      note RELAYARR_STARTS_AGAIN false
+      echo "That folder is on a drive this computer adds when it's connected. If the drive is ever disconnected, connect it, then restart Relayarr. README.md has a way around that, under \"When a drive is missing\"."
+    fi
   fi
 fi
 

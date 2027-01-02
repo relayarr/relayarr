@@ -212,7 +212,7 @@ newzbin = ""
 priority = -100
 """, encoding="utf-8")
 
-    def start(self, before="", answers=True):
+    def start(self, before="", answers=True, more=()):
         script = self.data / "run.py"
         parts = [(RESOURCES / "sabnzbd" / name).read_text(encoding="utf-8") for name in (["run-windows.py"] * WINDOWS + ["begin-again.py", "run.py"])]
         found = f"import sys\nsys.path.insert(0, r'{self.source}')\n"
@@ -220,7 +220,7 @@ priority = -100
         env = os.environ | {"RELAYARR_BEGIN_AGAIN": str(self.again), "RELAYARR_RUNS": str(self.source / "SABnzbd.py"), "PYTHONDONTWRITEBYTECODE": "1"}
         with open(self.base / "sab.log", "ab") as log:
             self.process = subprocess.Popen(
-                [sys.executable, str(script), "--browser", "0", "--config-file", str(self.data / "sabnzbd.ini"), "--server", f"127.0.0.1:{self.port}", "--logging", "1"],
+                [sys.executable, str(script), "--browser", "0", "--config-file", str(self.data / "sabnzbd.ini"), "--server", f"127.0.0.1:{self.port}", "--logging", "1", *more],
                 env=env, stdout=log, stderr=log, cwd=self.source)
         if answers:
             until("SABnzbd answers", lambda: self.api("version"))
@@ -441,6 +441,19 @@ def forgotten(case):
     case.whole("one")
 
 
+def repaired(case):
+    """SABnzbd's own repair, which adds what it finds under ids of its own."""
+    case.start()
+    one, two = case.add("one", each=1), case.add("two", each=1)
+    case.kill()
+    slow.update({f"one{case.port}": 0.2, f"two{case.port}": 0.2})
+    case.start(more=["--repair-all"])
+    check("each is there once", {q[0] for q in case.queue()} | {h[0] for h in case.history()} == {one, two})
+    case.api("resume")  # it's paused after a repair, until someone looks
+    case.done(one, two)
+    case.whole("one", "two")
+
+
 def deleted(case):
     """What someone deletes never comes back: queued, or as it's unpacked."""
     case.start()
@@ -455,7 +468,7 @@ def deleted(case):
     check("they stay gone", not case.queue() and not case.history())
 
 
-CASES = {"queued": queued, "twice": twice, "unpacking": finishing("unpacker", True), "moving": finishing("move_to_path", False), "forgotten": forgotten, "deleted": deleted}
+CASES = {"queued": queued, "twice": twice, "unpacking": finishing("unpacker", True), "moving": finishing("move_to_path", False), "forgotten": forgotten, "repaired": repaired, "deleted": deleted}
 REAL = {"queued": queued, "unpacking": CASES["unpacking"], "moving": CASES["moving"], "unnoticed-unpacking": unnoticed("unpacker", True), "unnoticed-moving": unnoticed("move_to_path", False)}
 
 

@@ -19,8 +19,9 @@ if [ "$(id -u)" = 0 ]; then
       exit 1
     fi
   fi
-  # The media folder: given to them only when it's empty (a fresh volume or folder), never a library already there.
-  if [ -d /data ] && [ "$(stat -c %u:%g /data)" != "$PUID:$PGID" ] && [ -z "$(ls -A /data)" ]; then
+  # The media folder: given to them only when it's empty (a fresh volume or folder), never a library already there. Nor
+  # where its folders are named: it may then be the computer's own folder for drives, empty while none is connected.
+  if [ -z "$RELAYARR_MOVIES_FOLDER" ] && [ -d /data ] && [ "$(stat -c %u:%g /data)" != "$PUID:$PGID" ] && [ -z "$(ls -A /data)" ]; then
     chown "$PUID:$PGID" /data || true
   fi
   # Each folder movies, shows and downloads go in, and the ones deleted files are kept in beside them: made for them

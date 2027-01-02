@@ -329,6 +329,7 @@ done
 [ -n "$drive" ] || fail "udisks doesn't add the drive"
 echo "it's added at $drive"
 said=$(media='' MOVIES_DIR="$drive/Movies" TV_DIR="$work/two/TV" install) || fail "it didn't install: $said"
+owner=$(stat -c %u:%g "${drive%/*}")
 has "$said" "Movies: $drive/Movies" || fail "it doesn't say where they go: $said"
 grep -qxF "MEDIA_DIR=${drive%/*}" "$folder/.env" && grep -qxF MEDIA_MOUNT=rslave "$folder/.env" || fail "the container has the drive itself: $(grep MEDIA "$folder/.env")"
 missing() { in_container sh -c "! [ -e '/data/Films' ]"; }
@@ -339,9 +340,26 @@ sudo rmdir "$drive" 2> /dev/null || true
 missing || fail "the container still has it"
 $with restart "$($with ps -q --filter label=com.docker.compose.project=relayarr)" > /dev/null
 missing && [ ! -e "$drive" ] || fail "something was made in the drive's place"
+[ "$(stat -c %u:%g "${drive%/*}")" = "$owner" ] || fail "the folder drives are added in was $owner's, and is $(stat -c %u:%g "${drive%/*}")'s"
 again=$(connect)
 [ "$again" = "$drive" ] || fail "it came back as $again, not $drive"
 in_container [ -e /data/Films/Movies/a ] || fail "the container doesn't see it's back"
 sudo umount "$drive"
+
+step "Installed on one in /etc/fstab: given as it is"
+(cd "$folder" && if [ "$with" = podman ] && command -v podman-compose > /dev/null; then podman-compose down -v; else $with compose down -v; fi) > /dev/null 2>&1
+rm -rf "$folder"
+drive="/media/relayarr-test/the library"
+sudo mkdir -p "$drive"
+sudo cp /etc/fstab "$work/fstab"
+echo "$loop /media/relayarr-test/the\\040library ext4 noauto 0 0" | sudo tee -a /etc/fstab > /dev/null
+sudo mount "$drive"
+said=$(media='' MOVIES_DIR="$drive/Media/Movies" TV_DIR="$work/two/TV" install) || fail "it didn't install: $said"
+sudo cp "$work/fstab" /etc/fstab
+grep -qxF "MEDIA_DIR=$drive/Media" "$folder/.env" && ! grep -q "^[A-Z]*_MOUNT=rslave\|^RELAYARR_STARTS_AGAIN=false" "$folder/.env" || fail "it's taken for one a desktop added: $(grep "MEDIA\|STARTS" "$folder/.env")"
+! has "$said" "adds when it's connected" || fail "it's said to be one: $said"
+(cd "$folder" && if [ "$with" = podman ] && command -v podman-compose > /dev/null; then podman-compose down -v; else $with compose down -v; fi) > /dev/null 2>&1
+sudo umount "$drive"
+sudo rm -d "$drive" /media/relayarr-test
 sudo losetup -d "$loop"
 step "All passed"

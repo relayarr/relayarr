@@ -298,6 +298,10 @@ def finish(history, job, storage, *more):
 def begin_again(queue, nzo_id, entry):
     remove_finishing(sabnzbd.PostProcessor, nzo_id)
     remove_queued(queue, nzo_id, delete_all_data=False)
+    # SABnzbd's own repair has added what it found in the same folder, by another id.
+    for job in list(queue._NzbQueue__nzo_list):
+        if job.work_name == entry["folder"]:
+            queue.remove(job.nzo_id)
     folder = os.path.join(drive.folders[0], entry["folder"])
     for path in [folder, *entry["made"]]:
         if os.path.isdir(path):
