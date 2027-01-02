@@ -234,6 +234,9 @@ class OwnApps(
         data object Starting : Status
         data object Running : Status
         data class Restarting(val exitCode: Int) : Status
+
+        /** Not running until the drive it saves to is back ([hold]). */
+        data object Waiting : Status
         /** Its download failed: [said], in whole sentences, with whether it's tried again. */
         data class Failed(val said: String, val forGood: Boolean) : Status
 
@@ -242,6 +245,7 @@ class OwnApps(
     }
 
     fun status(app: OwnApp): Status {
+        if (app in held) return Status.Waiting
         when (val run = supervisor.state(app.key)) {
             is Supervisor.State.Running -> return Status.Running
             is Supervisor.State.Refused -> return Status.Refused(run.why)

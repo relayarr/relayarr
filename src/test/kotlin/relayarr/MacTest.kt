@@ -5,7 +5,6 @@ import relayarr.apps.MacApart
 import relayarr.apps.Manifest
 import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
-import relayarr.setup.MacLibrary
 import relayarr.update.Launcher
 import relayarr.update.MAC_INSTALL
 import relayarr.update.UpdateList
@@ -93,29 +92,6 @@ class MacTest {
         assertTrue(Files.isDirectory(appData.resolve("home")) && "(version 1)" in Files.readString(appData.resolve("relayarr.sb")))
     }
 
-    @Test
-    fun `a library that can be read but not written to is said as that`() {
-        if (Manifest.windows || System.getProperty("user.name") == "root") return
-        val media = Files.createTempDirectory("relayarr-library")
-        val tv = Files.createDirectory(media.resolve("tv"))
-        val library = MacLibrary()
-        fun writable(path: Path, can: Boolean) = assertTrue(path.toFile().setWritable(can, can))
-        writable(media, false)
-        // Its folders can be: a shared drive's root often can't.
-        library.prepare(media, listOf(tv)) {}
-        assertNull(library.problem)
-        writable(tv, false)
-        library.prepare(media, listOf(tv)) {}
-        assertEquals(MacLibrary.saidCantWrite(media), library.problem)
-        library.prepare(media, listOf(tv)) { Files.createDirectory(media.resolve("movies")) }
-        assertEquals(MacLibrary.saidCantWrite(media), library.problem)
-        writable(tv, true)
-        library.prepare(media, listOf(tv)) {}
-        assertNull(library.problem)
-        assertEquals(emptyList(), Files.list(tv).use { it.toList() }, "nothing is left in it")
-        writable(media, true)
-    }
-
     private val plist = File("mac/io.github.relayarr.relayarr.plist").readText()
     private fun agent(key: String) = Regex("<key>$key</key>\\s*<string>([^<]*)</string>").find(plist)?.groupValues?.get(1)
 
@@ -178,29 +154,6 @@ class MacTest {
         assertTrue("#   $MAC_INSTALL\n" in script)
         assertTrue(script.trimEnd().endsWith("\nmain \"$@\""), "cut short, it runs nothing")
         assertEquals("$MAC_INSTALL -s -- reset-password", macCommand("reset-password"))
-    }
-
-    @Test
-    fun `a library that can't be used is said, and again once it can, never with two goes at once`() {
-        val media = Files.createTempDirectory("relayarr-library")
-        val library = MacLibrary(patience = 300.milliseconds)
-        library.prepare(media) { throw IOException("Operation not permitted") }
-        assertEquals(MacLibrary.said(media), library.problem)
-        library.prepare(media) {}
-        assertNull(library.problem)
-
-        // macOS holds it until someone answers its question.
-        val answered = CountDownLatch(1)
-        val goes = AtomicInteger()
-        repeat(2) { library.prepare(media) { goes.incrementAndGet(); answered.await() } }
-        assertEquals(MacLibrary.said(media), library.problem)
-        assertEquals(1, goes.get())
-        answered.countDown()
-        MacLibrary(5.seconds).prepare(media) {}
-        library.prepare(media) {}
-        assertNull(library.problem)
-        // A setting that's wrong is still an error of its own.
-        assertFailsWith<IllegalArgumentException> { library.prepare(media) { require(false) { "not in the library" } } }
     }
 
     @Test

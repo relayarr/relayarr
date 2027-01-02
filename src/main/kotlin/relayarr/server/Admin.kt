@@ -80,6 +80,9 @@ class Admin(
     private val lastFailure: () -> String? = { null },
     /** Why the library's folder can't be used now ([relayarr.Runtime.libraryProblems]). */
     private val libraryProblems: () -> List<String> = { emptyList() },
+    /** The folders that are missing though their drives may not be, and making one of them again. */
+    private val makeable: () -> List<relayarr.Config.Place.Of> = { emptyList() },
+    private val makeAgain: suspend (relayarr.Config.Place.Of) -> Unit = {},
     /** Relayarr's own new release, while there's one ([relayarr.ReleaseCheck]); and whether it's looked for. */
     private val release: () -> relayarr.ReleaseCheck.Release? = { null },
     private val releaseCheckOn: () -> Boolean = { true },
@@ -310,6 +313,13 @@ class Admin(
                 val added = adds(app)
                 val done = withTimeoutOrNull(REPAIR_WAIT) { runtime().setup.repair(app.title) }
                 call.respondRedirect("/?saved=${if (done != true) "repairing" else if (added) "added" else "repaired"}&app=${app.key}")
+            }
+        }
+        post("/folders/again") {
+            signedInOr {
+                val named = call.receiveParameters()["of"]
+                relayarr.Config.Place.Of.entries.firstOrNull { it.name == named }?.let { makeAgain(it) }
+                call.respondRedirect("/")
             }
         }
         post("/apps/retry") {
@@ -580,7 +590,15 @@ class Admin(
 
     /** The last change on the page that couldn't be applied, said at the top of each page until one is. */
     private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Couldn't apply your last change. Relayarr is still using the settings from before.") }.orEmpty() +
-        libraryProblems().joinToString("") { Ui.notice("error", it) }
+        libraryProblems().joinToString("") { Ui.notice("error", it) } +
+        // Never by itself: a folder made where a drive was would hide that it's away.
+        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice"><span>Did you delete or empty your ${folderName(it)} folder?</span> <button name="of" value="${it.name}">Make it again</button></form>""" }
+
+    private fun folderName(of: relayarr.Config.Place.Of) = when (of) {
+        relayarr.Config.Place.Of.MOVIES -> "movies"
+        relayarr.Config.Place.Of.SHOWS -> "TV"
+        relayarr.Config.Place.Of.DOWNLOADS -> "downloads"
+    }
 
     /** Who's asking: the address the connection came from (never a header it could set itself). */
     private fun RoutingContext.client(): String = call.request.local.remoteAddress
@@ -847,6 +865,8 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
                 when (val st = own.status(app)) {
                     OwnApps.Status.Running -> AppState("ok", "Working", where)
                     OwnApps.Status.Starting -> AppState("busy", "Starting", where)
+                    // What that means, and what to do, is said at the top of the page.
+                    OwnApps.Status.Waiting -> AppState("warn", "Waiting for its folder", where)
                     is OwnApps.Status.Downloading -> AppState("busy", "Downloading", "Downloading ${st.what}${st.percent?.let { " · $it%" } ?: ""}")
                     is OwnApps.Status.Unpacking -> AppState("busy", "Installing", "Installing ${st.what}")
                     is OwnApps.Status.Restarting -> AppState("warn", "Restarting", OwnApps.stopped(app))
@@ -977,6 +997,7 @@ ${appDetails(app)}
                     is OwnApps.Status.Unpacking -> { put("state", "installing"); put("said", "Installing ${st.what}") }
                     OwnApps.Status.Running -> { put("state", "running"); put("said", "Installed by Relayarr · ${Manifest.apps[app.key]?.version.orEmpty()}") }
                     OwnApps.Status.Starting -> { put("state", "starting"); put("said", "Starting ${app.title}") }
+                    OwnApps.Status.Waiting -> { put("state", "waiting"); put("said", "Waiting for its folder") }
                     is OwnApps.Status.Restarting -> { put("state", "restarting"); put("said", OwnApps.stopped(app)) }
                     is OwnApps.Status.Failed -> { put("state", "failed"); put("said", st.said) }
                     is OwnApps.Status.Refused -> { put("state", "refused"); put("said", st.said) }

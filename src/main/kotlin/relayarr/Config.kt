@@ -206,6 +206,9 @@ class Config(env: Map<String, String>) {
     private fun recycle(folder: String, kind: String, env: Map<String, String>): String =
         join(env["RELAYARR_RECYCLE_FOLDER"]?.takeIf { it.isNotBlank() } ?: if (downloads != null) beside(folder, RECYCLE) else join(appMedia, "recycle"), kind)
 
+    /** Whether its container is started again whenever it ends, as compose.yaml says beside that policy; Docker's, as Podman won't start one whose folder is missing. */
+    val startsAgain: Boolean = env["RELAYARR_STARTS_AGAIN"] == "true" && java.nio.file.Files.exists(Path.of("/.dockerenv"))
+
     /** What's made in each folder, for the app that uses it: what's away with one drive is known from what's away with another. */
     val places: List<Place> get() = listOf(
         Place(Place.Of.MOVIES, here(moviesFolder), listOf(here(moviesRecycle))),
@@ -215,7 +218,8 @@ class Config(env: Map<String, String>) {
 
     /** A folder Relayarr's apps save in, and the others ([with]) made with it. */
     data class Place(val of: Of, val folder: Path, val with: List<Path>) {
-        enum class Of { MOVIES, SHOWS, DOWNLOADS }
+        /** Each with the source it's for alone: both use the downloads. */
+        enum class Of(val source: String?) { MOVIES("films"), SHOWS("shows"), DOWNLOADS(null) }
     }
 
     /** [folder], as the apps write it, as Relayarr does: the same but where the library folder is mounted elsewhere for it. */

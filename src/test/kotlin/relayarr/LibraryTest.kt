@@ -35,7 +35,7 @@ class LibraryTest {
         library.look(movies)
         val away = takeAway()
         var made = false
-        assertEquals(Library.State.Away, library.look(movies) { made = true })
+        assertEquals(Library.State.Away(), library.look(movies) { made = true })
         assertFalse(made || Files.exists(movies), "nothing is made where the drive was")
         Files.move(away, movies)
         assertEquals(Library.State.There, library.look(movies))
@@ -47,7 +47,7 @@ class LibraryTest {
         takeAway()
         Files.createDirectory(movies)
         assertFalse(library.isStillThere(movies))
-        assertEquals(Library.State.Away, library.look(movies))
+        assertEquals(Library.State.Away(), library.look(movies))
         Files.list(movies).use { assertEquals(0, it.count()) }
     }
 
@@ -79,7 +79,27 @@ class LibraryTest {
     fun `a drive that doesn't answer is away, and nothing waits for it`() {
         val slow = Library(work.resolve("data"), patience = 50.milliseconds)
         val answered = java.util.concurrent.CountDownLatch(1)
-        assertEquals(Library.State.Away, slow.look(movies) { answered.await() })
+        assertEquals(Library.State.Away(), slow.look(movies) { answered.await() })
         answered.countDown()
+    }
+
+    @Test
+    fun `one that can only be read is said as that, as a Windows drive is on a Mac`() {
+        if (relayarr.apps.Manifest.windows || System.getProperty("user.name") == "root") return
+        library.look(movies)
+        assertTrue(movies.toFile().setWritable(false, false))
+        assertIs<Library.State.Unusable>(library.look(movies))
+        assertTrue(movies.toFile().setWritable(true, true))
+        assertEquals(Library.State.There, library.look(movies))
+        Files.list(movies).use { assertEquals(listOf(Library.MARK), it.map { file -> file.fileName.toString() }.toList(), "nothing is left in it") }
+    }
+
+    @Test
+    fun `folders made side by side are all remembered`() {
+        val one = library
+        val folders = List(8) { work.resolve("drive/$it") }
+        folders.parallelStream().forEach { one.look(it) }
+        folders.forEach { Files.delete(it.resolve(Library.MARK)) }
+        assertEquals(List(8) { Library.State.Away() }, folders.map { library.look(it) })
     }
 }

@@ -180,15 +180,13 @@ private fun relayarr(args: Array<String>) {
     runtime = Runtime(http, own, { pairings }, eventLog, delivery, eventsFolder, background)
     // Couchdog says when once it's paired; unpaired, it looks for itself at night.
     val selfUpdate = relayarr.update.SelfUpdate(fetching, releases, launcher, paired = { pairings.pairings.isNotEmpty() }, looking = releaseCheckOn)
-    try {
-        kotlinx.coroutines.runBlocking { runtime.build(effective()) }
-    } catch (e: java.nio.file.AccessDeniedException) {
-        cantWrite("the media folder's ${e.file}", e, "Give the media folder (MEDIA_DIR) to this user, or set PUID and PGID to its owner.")
-    }
+    kotlinx.coroutines.runBlocking { runtime.build(effective()) }
     val connector = Connector(
         pairings, emptyList(), tls?.check,
         pairingPage = relayarr.server.Admin.PAIRING_PAGE,
         setupProblems = { source -> runtime.libraryProblems(source.key) + own.problemsFor(source.key) + runtime.core.setup.problemsFor(source.key) + runtime.core.catchUp.problemsFor(source.key) },
+        saidAlready = { source -> runtime.saidAlready(source.key) },
+        asked = { source, title -> runtime.asked(source.key, title) },
         needsSetup = { runtime.core.missing },
         streams = Streams(eventLog, delivery) { runtime.core.events },
         idempotency = Idempotency(data),
@@ -238,6 +236,8 @@ private fun relayarr(args: Array<String>) {
         recheck = runtime::recheck,
         lastFailure = { runtime.lastFailure },
         libraryProblems = { runtime.libraryProblems() },
+        makeable = runtime::makeable,
+        makeAgain = runtime::makeAgain,
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
@@ -275,6 +275,7 @@ private fun relayarr(args: Array<String>) {
         runtime.whenSetUp = { app -> admin.applyWaiting(app) }
         runtime.start()
         launch(Dispatchers.IO) { runtime.watchLibrary() }
+        launch(Dispatchers.IO) { runtime.whileAway() }
         launch { admin.applyWaiting() }
         launch {
             while (true) {

@@ -32,8 +32,8 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
         /** There, and Relayarr's to use. */
         data object There : State
 
-        /** Made before, and not there now: nothing is saved in its place. */
-        data object Away : State
+        /** Not there now: nothing is saved in its place. [driveGone]: its whole drive is missing, where that can be told. */
+        data class Away(val driveGone: Boolean = false) : State
 
         /** There, but it can't be used, as [why] says (for the log). */
         data class Unusable(val why: String) : State
@@ -48,7 +48,7 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
         return try {
             answer.get(patience.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
-            return State.Away
+            return State.Away()
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         } finally {
@@ -58,9 +58,9 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
 
     private fun lookNow(folder: Path, make: () -> Unit): State {
         val known = folder.toString() in known()
-        if (known && !isThere(folder)) return State.Away
-        // Its whole drive is missing: never made there before, and nowhere to make it now.
-        if (!known && folder.root?.let { Files.isDirectory(it) } == false) return State.Away
+        val driveGone = driveGone(folder)
+        // Never made on a drive that's missing, either: there's nowhere to make it now.
+        if (driveGone || known && !isThere(folder)) return State.Away(driveGone)
         return try {
             make()
             Files.createDirectories(folder)
@@ -69,12 +69,20 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
                 Files.writeString(mark, MARK_SAYS)
                 if (Files.getFileStore(folder).supportsFileAttributeView("dos")) runCatching { Files.setAttribute(mark, "dos:hidden", true) }
             }
-            if (!known) remember(known() + folder.toString())
+            // There, but only to read: a Windows drive on a Mac, say.
+            Files.delete(Files.createTempFile(folder, MARK, null))
+            if (!known) remember { it + folder.toString() }
             State.There
         } catch (e: IOException) {
             // Gone between the two looks, or never to be written in.
-            if (known && !isThere(folder)) State.Away else State.Unusable(e.toString())
+            if (known && !isThere(folder)) State.Away(driveGone(folder)) else State.Unusable(e.toString())
         }
+    }
+
+    /** Whether the drive [folder] is on is missing: its letter on Windows, its name in /Volumes on a Mac. Elsewhere that can't be told. */
+    private fun driveGone(folder: Path): Boolean {
+        val drive = if (folder.startsWith(VOLUMES) && folder.nameCount > 1) folder.root.resolve(folder.subpath(0, 2)) else folder.root
+        return drive != null && !Files.isDirectory(drive)
     }
 
     /** Whether the folder is the one that was made: marked, or with something in it (the mark may have been deleted). */
@@ -97,8 +105,7 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
     }
 
     /** [folder] is gone for good, or was emptied: made again the next time it's looked at. */
-    @Synchronized
-    fun forget(folder: Path) = remember(known() - folder.toString())
+    fun forget(folder: Path) = remember { it - folder.toString() }
 
     private fun known(): Set<String> = try {
         if (Files.exists(file)) ProtocolJson.decodeFromString(serializer, Files.readString(file)).toSet() else emptySet()
@@ -108,7 +115,8 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
     }
 
     @Synchronized
-    private fun remember(folders: Set<String>) {
+    private fun remember(change: (Set<String>) -> Set<String>) {
+        val folders = change(known())
         Files.createDirectories(file.parent)
         val temp = file.resolveSibling("$FILE.new")
         Files.writeString(temp, ProtocolJson.encodeToString(serializer, folders.toList()))
@@ -122,6 +130,7 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
 
         const val MARK = ".relayarr"
         private const val FILE = "folders.json"
+        private val VOLUMES = Path.of("/Volumes")
         private const val MARK_SAYS = "Relayarr saves movies and shows in this folder. This file is how it knows the folder's drive is connected.\n"
     }
 }

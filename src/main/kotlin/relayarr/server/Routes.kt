@@ -87,6 +87,10 @@ class Connector(
     val clock: Clock = Clock.systemUTC(),
     /** What couldn't be set up of the apps a source runs on, in words, for its health. */
     val setupProblems: (Source) -> List<String> = { emptyList() },
+    /** What a source says itself that [setupProblems] says better now. */
+    val saidAlready: (Source) -> Set<String> = { emptySet() },
+    /** What to say of a title asked for that waits for a drive, or null. */
+    val asked: (Source, Int) -> String? = { _, _ -> null },
     /** What the household has yet to give for a source to do its job (a Usenet provider, an indexer, a key), in words. */
     val needsSetup: (Source) -> List<String> = { emptyList() },
     /** Each stream's events, and their delivery (spec §7). */
@@ -294,7 +298,7 @@ private fun io.ktor.server.routing.Route.sourceRoutes(connector: Connector) {
             val folders = async { connector.pairings.foldersOf(pairing, paired, source) }
             source.problems() to folders.await()
         }
-        val problems = (own + connector.setupProblems(source))
+        val problems = (own - connector.saidAlready(source) + connector.setupProblems(source))
             .filterNot { needs.isNotEmpty() && it == relayarr.arr.HealthWords.noIndexer(if (source.key == "films") "Radarr" else "Sonarr") }
         val streams = connector.streams
         respond(
@@ -339,7 +343,9 @@ private fun io.ktor.server.routing.Route.sourceRoutes(connector: Connector) {
             val request = body(GetRequest.serializer())
             if (request.ids.isEmpty()) throw Refusal.badRequest("Name the title by at least one id.")
             if (request.episode != null && (request.seasons.all || request.seasons.numbers.size != 1)) throw Refusal.badRequest("An episode is asked for with its one season.")
-            ok(GetAnswer.serializer(), actions.get(request))
+            val answer = actions.get(request)
+            val waits = if (answer.claim.alreadyHere) null else connector.asked(source, answer.title)
+            ok(GetAnswer.serializer(), if (waits == null) answer else answer.copy(said = listOfNotNull(answer.said, waits).joinToString(" ")))
         }
     }
     post("stop") {
