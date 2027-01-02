@@ -13,7 +13,8 @@ services:
         # Its version code: install.sh counts this folder's commits, as a release counts main's.
         RELAYARR_CODE: ${RELAYARR_CODE:-}
     image: localhost/relayarr:latest
-    restart: unless-stopped # RELAYARR_STARTS_AGAIN below says so: change both
+    # RELAYARR_STARTS_AGAIN below says that this is so: change both.
+    restart: unless-stopped
     # Stopping, Relayarr asks each app to stop, all at once, and gives each up to 20 s to finish writing.
     stop_grace_period: 30s
     environment:
@@ -26,6 +27,11 @@ services:
       RELAYARR_RUN: ${RELAYARR_RUN:-}
       # Relayarr ends itself now and then while a folder's drive is away: a container sees that it's back only when it starts.
       RELAYARR_STARTS_AGAIN: "true"
+      # Where movies, shows and downloads go, as the container sees them, when they aren't all in MEDIA_DIR's own movies,
+      # tv and usenet: in /data, or on other drives (TV_DIR and DOWNLOADS_DIR, below) in /tv and /downloads.
+      RELAYARR_MOVIES_FOLDER: ${RELAYARR_MOVIES_FOLDER:-}
+      RELAYARR_TV_FOLDER: ${RELAYARR_TV_FOLDER:-}
+      RELAYARR_DOWNLOADS_FOLDER: ${RELAYARR_DOWNLOADS_FOLDER:-}
       # Its name, as Couchdog shows it (also set on its page).
       RELAYARR_NAME: ${RELAYARR_NAME:-}
       RELAYARR_MDNS: ${RELAYARR_MDNS:-}
@@ -97,6 +103,9 @@ services:
     volumes:
       - relayarr-data:/relayarr
       - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data
+      # Only for what's on another drive: a finished download moves at once within one of these, and is copied between two.
+      - ${TV_DIR:-relayarr-unused}:/tv
+      - ${DOWNLOADS_DIR:-relayarr-unused}:/downloads
     ports:
       # Relayarr's own page, over plain HTTP (8789); a Couchdog on this machine may pair here too, at an address
       # RELAYARR_COUCHDOG_ADDRESSES names.
@@ -111,3 +120,5 @@ services:
 
 volumes:
   relayarr-data:
+  # What /tv and /downloads are while nothing is on another drive: empty.
+  relayarr-unused:
