@@ -154,13 +154,13 @@ private fun relayarr(args: Array<String>) {
     lateinit var own: OwnApps
     own = OwnApps(
         bare.run, data, fetching, supervisor, bare.python,
-        writeSabnzbd = { folder -> prepareOwn(runtime.core.config, own, folder, library = !runtime.core.config.mac) },
+        writeSabnzbd = { folder -> prepareOwn(runtime.core.config, own, folder, places = emptyList()) },
         household = Runtime.householdOf(effective(), bare.run),
         address = env["RELAYARR_ADDRESS"]?.takeIf { it.isNotBlank() } ?: OwnApps.defaultAddress(relayarr.pairing.Forwarding.runningInContainer()),
         scope = background,
         trusted = { what -> launcher?.awaitTrusted(what) },
         sharedApps = env["RELAYARR_APPS_DIR"]?.trim()?.ifEmpty { null }?.let { java.nio.file.Path.of(it) },
-        library = bare.media,
+        library = listOf(bare.media) + bare.places.flatMap { it.with + it.folder },
     )
     val tls = bare.httpsPort?.let { Tls(data) }
     lateinit var pairings: Pairings
@@ -188,7 +188,7 @@ private fun relayarr(args: Array<String>) {
     val connector = Connector(
         pairings, emptyList(), tls?.check,
         pairingPage = relayarr.server.Admin.PAIRING_PAGE,
-        setupProblems = { source -> listOfNotNull(runtime.libraryProblem) + own.problemsFor(source.key) + runtime.core.setup.problemsFor(source.key) + runtime.core.catchUp.problemsFor(source.key) },
+        setupProblems = { source -> runtime.libraryProblems(source.key) + own.problemsFor(source.key) + runtime.core.setup.problemsFor(source.key) + runtime.core.catchUp.problemsFor(source.key) },
         needsSetup = { runtime.core.missing },
         streams = Streams(eventLog, delivery) { runtime.core.events },
         idempotency = Idempotency(data),
@@ -237,7 +237,7 @@ private fun relayarr(args: Array<String>) {
         retry = runtime::retry,
         recheck = runtime::recheck,
         lastFailure = { runtime.lastFailure },
-        libraryProblem = { runtime.libraryProblem },
+        libraryProblems = { runtime.libraryProblems() },
         release = { releases.newer },
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
@@ -274,7 +274,7 @@ private fun relayarr(args: Array<String>) {
         // The apps set up as they come up, on every start, while the protocol already answers.
         runtime.whenSetUp = { app -> admin.applyWaiting(app) }
         runtime.start()
-        if (config.mac) launch(Dispatchers.IO) { runtime.watchLibrary() }
+        launch(Dispatchers.IO) { runtime.watchLibrary() }
         launch { admin.applyWaiting() }
         launch {
             while (true) {
@@ -361,8 +361,8 @@ internal fun recipes(config: Config, http: HttpClient, sonarr: ApiClient?, radar
         recipe
     }
     // Sonarr and Radarr add SABnzbd as their download client, which they test as they add it: Relayarr's waits until it answers.
-    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.join(config.recycleFolder, "tv"), sabFor(OwnApp.SONARR), own.runs(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR), profiles.shows), needs = listOf(OwnApp.SABNZBD), client = it)) }
-    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.join(config.recycleFolder, "movies"), sabFor(OwnApp.RADARR), own.runs(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR), profiles.films), needs = listOf(OwnApp.SABNZBD), client = it)) }
+    sonarr?.let { add(ownOrNot(OwnApp.SONARR, ArrRecipe(it, films = false, config.tvFolder, config.tvRecycle, sabFor(OwnApp.SONARR), own.runs(OwnApp.SONARR), config.avoidOpus, secrets, hooks.of(OwnApp.SONARR), profiles.shows), needs = listOf(OwnApp.SABNZBD), client = it)) }
+    radarr?.let { add(ownOrNot(OwnApp.RADARR, ArrRecipe(it, films = true, config.moviesFolder, config.moviesRecycle, sabFor(OwnApp.RADARR), own.runs(OwnApp.RADARR), config.avoidOpus, secrets, hooks.of(OwnApp.RADARR), profiles.films), needs = listOf(OwnApp.SABNZBD), client = it)) }
     config.prowlarr?.let { prowlarr ->
         // Each side given the other where it reaches it: Prowlarr the app's address, the app Prowlarr's.
         fun urlOf(app: OwnApp, given: String, from: OwnApp) = if (own.runs(app)) own.handedUrl(app, from) else given
@@ -422,16 +422,13 @@ internal fun ownSettings(env: Map<String, String>, own: OwnApps): Map<String, St
 }
 
 /**
- * Before Relayarr's own apps start: the library's folders on its disk, and SABnzbd's settings file in [sabnzbdFolder]
- * (its own data folder) when it's one of them. Without [library], only that file (a Mac's, [relayarr.setup.MacLibrary]).
+ * Before Relayarr's own apps start: the folders in [places], and SABnzbd's settings file in [sabnzbdFolder]
+ * (its own data folder) when it's one of them.
  */
-internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?, library: Boolean = true) {
-    val usenet = config.usenetFolder
+internal fun prepareOwn(config: Config, own: OwnApps, sabnzbdFolder: java.nio.file.Path?, places: List<Config.Place> = config.places) {
     val sabnzbd = if (sabnzbdFolder != null && own.runs(OwnApp.SABNZBD)) sabnzbdFileOf(config, own) else null
     Prepare(
-        media = config.media,
-        appMedia = config.appMedia,
-        folders = if (!library) emptyList() else listOf(config.tvFolder, config.moviesFolder, config.join(usenet, "incomplete"), config.join(usenet, "complete"), config.join(config.recycleFolder, "tv"), config.join(config.recycleFolder, "movies")),
+        folders = places.flatMap { listOf(it.folder) + it.with },
         sabnzbdConfig = sabnzbdFolder,
         sabnzbd = sabnzbd,
         uid = config.puid,

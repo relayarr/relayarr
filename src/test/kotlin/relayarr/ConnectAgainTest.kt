@@ -127,7 +127,7 @@ class ConnectAgainTest {
         val folders = Json.parseToJsonElement(browser.get("/couchdog/v1/sources/films-2/health") { bearerAuth(first) }.bodyAsText()).jsonObject.getValue("folders")
         Schemas.check("types.json#/\$defs/Folders", folders.toString())
         assertEquals("""[{"kind":"movie","path":${quoted(new)}}]""", folders.jsonObject.getValue("titles").toString())
-        assertEquals(listOf(Config(env).join(runtime.core.config.recycleFolder, "movies")), folders.jsonObject.getValue("skip").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf(runtime.core.config.moviesRecycle), folders.jsonObject.getValue("skip").jsonArray.map { it.jsonPrimitive.content })
 
         // It's done as said, and everything is as it was.
         browser.submitForm("/couchdog/disconnect", parameters { }) { header("Cookie", cookie) }

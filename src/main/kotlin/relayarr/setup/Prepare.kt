@@ -9,18 +9,15 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
- * What's done before the apps start, by Relayarr as their user: the library's folders on its one disk, so imports are hardlinks, owned by the apps' user; and
+ * What's done before the apps start, by Relayarr as their user: the library's folders, owned by the apps' user; and
  * SABnzbd's `sabnzbd.ini` ([SabnzbdFile]), as SABnzbd has no environment to set it by. Only for apps that are
  * Relayarr's own. The file is written in full when it isn't there yet; after that, as [record] has it, a setting is
  * written only when it never was, when Relayarr's value for it changed, or, when a repair asked for it, when it's one
  * Relayarr needs: what the household changed in it otherwise stays, as everything else in it does.
  */
 class Prepare(
-    /** The media folder as mounted here, and where it is in the apps ([appMedia], their `/data`). */
-    private val media: Path,
-    private val appMedia: String,
-    /** The apps' folders, in the apps. */
-    private val folders: List<String>,
+    /** The apps' folders, as they are here. */
+    private val folders: List<Path>,
     private val sabnzbdConfig: Path?,
     private val sabnzbd: SabnzbdFile?,
     /** The apps' user and group; null where they're whoever runs Relayarr (a Mac). */
@@ -29,25 +26,7 @@ class Prepare(
     private val record: SetUpRecord? = null,
 ) {
     fun run() {
-        for (folder in folders) {
-            // Each folder relative to the apps' library folder ([appMedia]), made the same way under its mount ([media]):
-            // `/data/tv` in the container, `C:\Media	v` on Windows (where the two are the same folder).
-            val relative = runCatching { java.nio.file.Paths.get(appMedia).relativize(java.nio.file.Paths.get(folder)) }.getOrNull()
-            require(relative != null && !relative.startsWith("..") && relative.toString().isNotEmpty()) { "$folder isn't in $appMedia, the media folder" }
-            var path = media
-            var inApps = java.nio.file.Paths.get(appMedia)
-            for (part in relative) {
-                path = path.resolve(part.toString())
-                inApps = inApps.resolve(part.toString())
-                // A link where a folder goes is left as it is (it may be the household's own layout), never followed.
-                if (Files.isSymbolicLink(path)) break
-                if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-                    Files.createDirectories(path)
-                    own(path)
-                    log.info("Made {}", inApps)
-                }
-            }
-        }
+        folders.forEach(::makeFolder)
         if (sabnzbdConfig != null && sabnzbd != null) {
             Files.createDirectories(sabnzbdConfig)
             val file = sabnzbdConfig.resolve("sabnzbd.ini")
@@ -72,6 +51,17 @@ class Prepare(
             }
             record?.record(APP, sabnzbd.settings.filter { it.matches(ini) }.associate { it.key to it.value })
         }
+    }
+
+    /** [folder] and those above it that aren't there, each given to the apps' user. */
+    private fun makeFolder(folder: Path) {
+        // A link where a folder goes is left as it is (it may be the household's own layout), never followed.
+        if (Files.isSymbolicLink(folder) || Files.isDirectory(folder)) return
+        folder.parent?.let(::makeFolder)
+        if (folder.parent?.let { Files.isSymbolicLink(it) && !Files.isDirectory(it) } == true) return
+        Files.createDirectory(folder)
+        own(folder)
+        log.info("Made {}", folder)
     }
 
     private var saidCantOwn = false

@@ -60,7 +60,7 @@ class MacTest {
             assertEquals(Path.of(home, "Media"), usual.media)
             val given = Config(mapOf("RELAYARR_MAC" to "1", "RELAYARR_MEDIA" to "/Volumes/Big Drive/Media/"))
             assertEquals("/Volumes/Big Drive/Media/movies", given.moviesFolder)
-            assertEquals("/Volumes/Big Drive/Media/recycle", given.recycleFolder)
+            assertEquals("/Volumes/Big Drive/Media/recycle/movies", given.moviesRecycle)
         }
         assertNull(usual.puid)
         assertNull(usual.pgid)

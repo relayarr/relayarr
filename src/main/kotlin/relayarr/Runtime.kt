@@ -32,6 +32,8 @@ import relayarr.events.Seen
 import relayarr.pairing.CouchdogAddresses
 import relayarr.pairing.Forwarding
 import relayarr.pairing.Pairings
+import relayarr.setup.DriveWords
+import relayarr.setup.Library
 import relayarr.setup.Setup
 import relayarr.source.EarlierFolders
 import relayarr.source.FolderNotes
@@ -104,33 +106,106 @@ class Runtime(
         val bare = Config(env)
         own.update(bare.run, householdOf(env, bare.run))
         val config = Config(env + ownSettings(env, own))
-        if (config.mac) prepareLibrary(config) else if (own.chosen.isNotEmpty()) prepareOwn(config, own, null)
+        prepareLibrary(config)
         core = coreOf(config)
         return core
     }
 
 
     /** A Mac's library, which may come later ([relayarr.setup.MacLibrary]). */
-    private val library = relayarr.setup.MacLibrary()
+    private val macLibrary = relayarr.setup.MacLibrary()
 
-    /** Why the library's folder can't be used now, or null. Only a Mac's: elsewhere Relayarr stops without it. */
-    val libraryProblem: String? get() = library.problem?.takeIf { own.chosen.isNotEmpty() }
+    /** The folders whose drives are away now, and those that can't be used. */
+    private val away = java.util.concurrent.ConcurrentHashMap<Config.Place.Of, Library.State>()
 
-    private fun prepareLibrary(config: Config) {
-        if (own.chosen.isNotEmpty()) library.prepare(config.media, listOf(config.tvFolder, config.moviesFolder, config.usenetFolder, config.recycleFolder).map { java.nio.file.Path.of(it) }) { prepareOwn(config, own, null) }
+    /** The folders Relayarr's own apps use: all of them on a Mac, where they're looked at together. */
+    private fun placesOf(config: Config): List<Config.Place> = config.places.filter { own.runs(appOf(it.of)) }
+
+    private fun appOf(of: Config.Place.Of) = when (of) {
+        Config.Place.Of.MOVIES -> OwnApp.RADARR
+        Config.Place.Of.SHOWS -> OwnApp.SONARR
+        Config.Place.Of.DOWNLOADS -> OwnApp.SABNZBD
     }
 
-    /** Looks again now and then whether a Mac's library can be used, and sets the apps up again once it can. */
+    /** Why a folder Relayarr's own apps use can't be used now, for the source [key] ("films", "shows"), or for its page (null). */
+    fun libraryProblems(key: String? = null): List<String> {
+        if (own.chosen.isEmpty()) return emptyList()
+        val config = core.config
+        macLibrary.problem?.let { return listOf(it) }
+        return DriveWords.of(
+            placesOf(config).filter { key == null || it.of == Config.Place.Of.DOWNLOADS || key in appOf(it.of).source }
+                .mapNotNull { place -> away[place.of]?.let { DriveWords.Gone(place.of, config.paths.toSpace(appFolder(config, place.of)), it) } },
+            windows = config.windows,
+        )
+    }
+
+    private fun appFolder(config: Config, of: Config.Place.Of) = when (of) {
+        Config.Place.Of.MOVIES -> config.moviesFolder
+        Config.Place.Of.SHOWS -> config.tvFolder
+        Config.Place.Of.DOWNLOADS -> config.usenetFolder
+    }
+
+    /** Makes the folders that were never made, and holds SABnzbd while the one it saves to is away. */
+    private suspend fun prepareLibrary(config: Config) {
+        if (own.chosen.isEmpty()) return
+        if (config.mac) macLibrary.prepare(config.media, config.places.flatMap { listOf(it.folder) + it.with }) { prepareOwn(config, own, null) }
+        else for (place in placesOf(config)) look(config, place)
+    }
+
+    /** Whether [place]'s state changed. */
+    private suspend fun look(config: Config, place: Config.Place): Boolean {
+        val library = Library(config.data)
+        val now = library.look(place.folder) { prepareOwn(config, own, null, listOf(place)) }
+        val before = if (now == Library.State.There) away.remove(place.of) else away.put(place.of, now)
+        if (now is Library.State.Unusable) { if (before != now) log.warn("{} can't be used: {}", place.folder, now.why) }
+        else if (now == Library.State.Away && before != now) log.warn("{} isn't there, as its drive may be disconnected: waiting for it", place.folder)
+        else if (now == Library.State.There && before != null) log.info("{} is there again", place.folder)
+        if (place.of == Config.Place.Of.DOWNLOADS) if (now == Library.State.There) own.letGo(OwnApp.SABNZBD) else own.hold(OwnApp.SABNZBD)
+        return (now == Library.State.There) != (before == null)
+    }
+
+    /**
+     * Looks again now and then whether each folder is there, and sets the apps up again once one is back. The one SABnzbd
+     * saves to is looked at often ([DOWNLOADS_EVERY]): it's ended before it can finish with what its drive took away.
+     */
     suspend fun watchLibrary() {
+        var turn = 0
         while (true) {
-            delay(LIBRARY_EVERY)
+            delay(DOWNLOADS_EVERY)
+            val all = ++turn % OTHERS_EVERY == 0
             if (own.chosen.isEmpty()) continue
-            val before = libraryProblem
             val config = core.config
-            if (before == null && java.nio.file.Files.isDirectory(config.media)) continue
-            prepareLibrary(config)
-            if (before != null && libraryProblem == null) retry()
+            try {
+                if (config.mac) {
+                    if (!all) continue
+                    val before = macLibrary.problem
+                    if (before == null && java.nio.file.Files.isDirectory(config.media)) continue
+                    prepareLibrary(config)
+                    if (before != null && macLibrary.problem == null) retry()
+                    continue
+                }
+                val library = Library(config.data)
+                var back = false
+                for (place in placesOf(config)) {
+                    if (!all && place.of != Config.Place.Of.DOWNLOADS) continue
+                    if (away[place.of] == null && library.isStillThere(place.folder)) continue
+                    if (look(config, place) && away[place.of] == null) back = true
+                }
+                if (back) retry()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("The folders couldn't be looked at: {}", e.toString())
+            }
         }
+    }
+
+    /** Someone says the folder of [of] is gone for good, or was emptied: it's made again. */
+    suspend fun makeAgain(of: Config.Place.Of) {
+        val config = core.config
+        val place = placesOf(config).firstOrNull { it.of == of && away[of] != null } ?: return
+        Library(config.data).forget(place.folder)
+        if (look(config, place)) retry()
     }
 
     /** Starts the core built last. */
@@ -185,7 +260,7 @@ class Runtime(
         val now = buildList {
             // The two SABnzbd writes in, never the folder they're in, which may be the household's.
             if (own.runs(OwnApp.SABNZBD)) for (name in listOf("incomplete", "complete")) add(config.join(config.usenetFolder, name))
-            for ((app, bin) in listOf(OwnApp.SONARR to "tv", OwnApp.RADARR to "movies")) if (own.runs(app)) add(config.join(config.recycleFolder, bin))
+            for ((app, bin) in listOf(OwnApp.SONARR to config.tvRecycle, OwnApp.RADARR to config.moviesRecycle)) if (own.runs(app)) add(bin)
         }
         return EarlierFolders(config.data).with(now.map(config.paths::toSpace))
     }
@@ -273,5 +348,8 @@ private val RECHECK_EVERY = 10.minutes
 /** How often an app that isn't answering yet is asked again for what its pairing is to remember ([Pairings.noteApps]). */
 private val NOTE_EVERY = 30.seconds
 
-/** How often a Mac's library folder is looked for while it can't be used. */
-private val LIBRARY_EVERY = 30.seconds
+/** How often the folder SABnzbd saves to is looked at: SABnzbd ended 5 seconds after its drive goes loses nothing. */
+private val DOWNLOADS_EVERY = 2.seconds
+
+/** The others, each so many times as rarely. */
+private const val OTHERS_EVERY = 15
