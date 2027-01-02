@@ -128,7 +128,9 @@ class Runtime(
 
     /** Starts the core built last. */
     fun start() {
-        job = core.start(scope)
+        val started = core.start(scope)
+        job = started
+        CoroutineScope(scope.coroutineContext + started).launch { while (!pairings().noteApps()) delay(NOTE_EVERY) }
     }
 
     /**
@@ -187,8 +189,8 @@ class Runtime(
         val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
         val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
         val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows)) }
-            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!, newTitles = newFilms!!), newTitles = newFilms)) }
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows, own = own.runs(OwnApp.SONARR))) }
+            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!, newTitles = newFilms!!), newTitles = newFilms, own = own.runs(OwnApp.RADARR))) }
         }
         val hooks = Hooks(config, own, pairings.hookSecret)
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {
@@ -216,6 +218,9 @@ class Runtime(
 
 /** How often the apps are read again as setup does, so what was removed in one shows as needing a repair. */
 private val RECHECK_EVERY = 10.minutes
+
+/** How often an app that isn't answering yet is asked again for what its pairing is to remember ([Pairings.noteApps]). */
+private val NOTE_EVERY = 30.seconds
 
 /** How often a Mac's library folder is looked for while it can't be used. */
 private val LIBRARY_EVERY = 30.seconds

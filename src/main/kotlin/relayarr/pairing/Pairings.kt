@@ -181,11 +181,11 @@ class Pairings(
                         "(${request.space.roots.joinToString()}). Add $outside under Plays from in This Couchdog, then pair again.",
                 )
             }
-            // After its folders are read: adopting needs the same app and a folder in common.
+            // After its folders are read: they can say whether it's the same app.
             if (asked.adopt && !mayAdopt(request.couchdog.instance, source, roots, asked.sourceId)) {
                 throw Refusal.cannotAdopt("${source.name} hasn't kept the titles \"${asked.sourceId}\" had, so it can't take its place.")
             }
-            PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots, source.app)
+            PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots, source.app, source.own)
         }
     }
 
@@ -276,22 +276,62 @@ class Pairings(
 
     /**
      * Whether [source], its titles now in [roots], may take over [sourceId]: it's set to, or it had it in this Couchdog's
-     * pairing, standing or ended (unpaired, then paired again, it keeps its ids), and still keeps what it kept then:
-     * pointed at the same app (where both are known; a pairing made before the app was kept says nothing), with a folder
-     * in common. Repointed at another app, its titles have other ids, so it can't.
+     * pairing, standing or ended (unpaired, then paired again, it keeps its ids), and is still the
+     * same app, whose titles keep their ids ([isSameApp]).
      *
      * "This Couchdog" is the `couchdog.instance` the request names, taken on trust: anyone with the code can name any
      * instance. That's fine here, as adopting only links what the adopting Couchdog saved itself; the code is the gate.
      */
     private fun mayAdopt(couchdog: String, source: Source, roots: List<String>, sourceId: String): Boolean {
-        fun keeps(app: String?, then: List<String>) = (app == null || source.app == null || app == source.app) && then.any { it in roots }
         return adopts[source.key] == sourceId ||
-            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == source.key && it.sourceId == sourceId && keeps(it.app, it.roots) } } ||
-            state.unpaired.any { it.couchdog == couchdog && it.key == source.key && it.sourceId == sourceId && keeps(it.app, it.roots) }
+            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == source.key && it.sourceId == sourceId && isSameApp(source, roots, it.app, it.own, it.roots) } } ||
+            state.unpaired.any { it.couchdog == couchdog && it.key == source.key && it.sourceId == sourceId && isSameApp(source, roots, it.app, it.own, it.roots) }
+    }
+
+    /**
+     * Whether [source], its titles now in [roots], is the app it was when it was at [app], with its titles in [then]. The
+     * one Relayarr runs ([own]) is the same whatever its folders. The household's own, or one it isn't known of, must be
+     * at the same address (where that's known) and still have a folder it had.
+     */
+    private fun isSameApp(source: Source, roots: List<String>, app: String?, own: Boolean?, then: List<String>): Boolean = when {
+        own != null && own != source.own -> false
+        own == true -> true
+        else -> (app == null || source.app == null || app == source.app) && then.any { it in roots }
+    }
+
+    /**
+     * Notes whose app each source paired before that was kept has, while its folders still show it's the same app: once
+     * they've changed, nothing would. False while an app isn't answering, to be asked again.
+     */
+    suspend fun noteApps(): Boolean {
+        val unknown = state.pairings.flatMap { it.sources }.filter { it.own == null }.map { it.key }.toSet()
+        if (unknown.isEmpty()) return true
+        val answers = sources.filter { it.key in unknown }.associateWith { source ->
+            try {
+                source.roots()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        lock.withLock {
+            fun noted(paired: PairedSource): PairedSource {
+                if (paired.own != null) return paired
+                val (source, roots) = answers.entries.firstOrNull { it.key.key == paired.key } ?: return paired
+                return if (roots != null && isSameApp(source, roots, paired.app, null, paired.roots)) paired.copy(own = source.own) else paired
+            }
+            val now = state.copy(pairings = state.pairings.map { p -> p.copy(sources = p.sources.map(::noted)) })
+            if (now != state) {
+                state = now
+                store.save(state)
+            }
+        }
+        return answers.values.none { it == null }
     }
 
     private fun ended(pairing: Pairing): List<UnpairedSource> =
-        pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId, it.app, it.roots) }
+        pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId, it.app, it.roots, it.own) }
 
     private fun remember(kept: List<UnpairedSource>, more: List<UnpairedSource>): List<UnpairedSource> = (kept + more).distinct()
 

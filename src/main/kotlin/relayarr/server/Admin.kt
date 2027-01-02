@@ -1172,7 +1172,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "added" -> Ui.notice("ok", "Added to ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
             "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't done yet. If it's starting, try again in a moment; what it said is on its row.")
             "later" -> Ui.notice("warn", "No Usenet provider yet. $LATER_SAID")
-            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and movies from here.")
+            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and movies from here. To connect it again, enter the code below in Couchdog. If Relayarr isn't listed there, add it by the address under the code.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
             "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")
             else -> ""

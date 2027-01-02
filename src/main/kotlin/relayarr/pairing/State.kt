@@ -26,8 +26,8 @@ data class State(
 
 /**
  * A source a Couchdog ([couchdog]: its instance) had under [sourceId] in a pairing that ended (unpaired, or left out of
- * its pairing again), pointed then at [app] with its titles in [roots]: the source [key] may adopt that id again from
- * that same Couchdog while it keeps what it kept then (the same app, a folder in common). No tokens or streams: those
+ * its pairing again), pointed then at [app] with its titles in [roots], the app Relayarr's [own] or not (null: not known): the
+ * source [key] may adopt that id again from that same Couchdog while it's the same app ([Pairings]). No tokens or streams: those
  * end with the pairing.
  */
 @Serializable
@@ -37,6 +37,7 @@ data class UnpairedSource(
     val sourceId: String,
     val app: String? = null,
     val roots: List<String> = emptyList(),
+    val own: Boolean? = null,
 )
 
 /**
@@ -63,10 +64,10 @@ data class Pairing(
 
 /**
  * A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream], the [roots] it answered with,
- * and the [app] it was pointed at (absent for a pairing made before it was kept).
+ * the [app] it was pointed at, and whether that was Relayarr's [own] (each absent for a pairing made before it was kept).
  */
 @Serializable
-data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>, val app: String? = null)
+data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>, val app: String? = null, val own: Boolean? = null)
 
 /**
  * [State] in `state.json` in [folder]: written whole beside the old one and moved into its place, readable by its owner

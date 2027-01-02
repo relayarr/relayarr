@@ -29,6 +29,12 @@ interface Source {
      */
     val app: String? get() = null
 
+    /**
+     * Whether Relayarr installed [app] and runs it: there's only ever one of it, so its titles keep their ids whatever
+     * folders it uses. The household's own can be at the same address, so [app] doesn't say which it is.
+     */
+    val own: Boolean get() = false
+
     /** The pieces beyond the core it has (spec §6.2). */
     val pieces: List<String>
 
