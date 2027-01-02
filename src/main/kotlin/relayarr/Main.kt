@@ -226,6 +226,8 @@ private fun relayarr(args: Array<String>) {
     } else {
         setupCode.used()
     }
+    val couchdogHere = relayarr.pairing.CouchdogHere(http)
+    val contained = relayarr.pairing.Forwarding.runningInContainer()
     val admin = Admin(
         settings, connector, own, env, http, runtime = { runtime.core },
         platform = if (config.windows) Admin.Platform.WINDOWS else if (config.mac) Admin.Platform.MAC
@@ -239,6 +241,9 @@ private fun relayarr(args: Array<String>) {
         releaseCheckOn = releaseCheckOn,
         updatesItself = selfUpdate.canUpdateItself,
         aboutInstall = { windowsInstall.onPage() },
+        // In a container, 127.0.0.1 and its addresses are the container's own.
+        couchdogHere = { if (contained) null else couchdogHere.look() },
+        homeAddress = { if (contained) null else homeNetworks(config.host).firstOrNull()?.firstOrNull()?.hostAddress },
     )
     // A change on the page (or by reset-password, beside it): a new core, and the name advertised as it now is.
     settings.onChange = {

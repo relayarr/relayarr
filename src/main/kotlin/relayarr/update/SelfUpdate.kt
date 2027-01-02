@@ -197,11 +197,14 @@ class SelfUpdate(
         val outcome = failedOutcome(latest) ?: return null
         val version = "Relayarr ${latest.versionName}"
         return when (outcome.result) {
-            "rolled-back" -> "$version didn't start well (${outcome.reason}), so Relayarr went back to ${outcome.from.ifBlank { "the version before" }}. Relayarr's log says more."
-            "refused" -> "Relayarr's launcher refused $version: ${outcome.reason}."
+            "rolled-back" -> couldnt(version, outcome.from)
+            "refused" -> couldnt(version, outcome.from)
             else -> null
         }
     }
+
+    private fun couldnt(version: String, from: String) =
+        "Couldn't update to $version. Relayarr is still on ${from.ifBlank { "the version before" }}."
 
     /**
      * The launcher's last word when it went back from or refused [latest]'s bundle: that release isn't fetched or
@@ -222,9 +225,8 @@ class SelfUpdate(
         val bundle = list.linux ?: return null
         if (launcher.needs(bundle) <= launcher.runtime) return null
         if (launcher.windows) {
-            return "Relayarr ${list.versionName} needs a newer Relayarr Setup than the one installed on this PC. To " +
-                "update, run Relayarr-Setup-${list.versionName}.exe from its release: its data and settings are kept, " +
-                "and from then on it updates itself again."
+            return "To update to Relayarr ${list.versionName}, download the newest Relayarr Setup on the PC it runs on, then open it. " +
+                "Your data and settings are kept. ${relayarr.ReleaseCheck.WINDOWS_SETUP}"
         }
         if (launcher.mac) {
             return "To update to Relayarr ${list.versionName}, install it again on the Mac it runs on. Your data and settings are " +
@@ -234,9 +236,8 @@ class SelfUpdate(
             return "To update to Relayarr ${list.versionName}, install it again on the computer it runs on. Your data and settings are " +
                 "kept. Open a terminal there, paste this and press Enter: $LINUX_INSTALL"
         }
-        return "Relayarr ${list.versionName} needs a newer image than this one. To update, run `git pull` and then " +
-            "`./install.sh` in the folder you installed it from: its data and settings are kept, and from then on it " +
-            "updates itself again."
+        return "To update to Relayarr ${list.versionName}, run `git pull`, then `./install.sh`, in the folder you installed it from. " +
+            "Your data and settings are kept."
     }
 
     /**

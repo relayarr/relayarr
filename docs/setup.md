@@ -30,29 +30,33 @@ Couchdog connects to it.
 
 ## First run, in the browser
 
-1. **Create an admin account.** Relayarr has no sign-in until then, so making it needs the setup code: opened from
-   the installer's link, the page is just the account form. Opened without it, it asks for "the setup code from the
-   installer's last lines or Relayarr's log", with how to see the log on that platform. The code is used once (gone
-   with the account) and has its own limit on wrong tries.
-2. **Your apps.** One row per app with what the installer found ("Found at http://sonarr:8989 · Key read from your
-   config", or "Not found") and **I have one / Install it**, preset from that. "Install it" downloads that app
-   there, with its progress, retried by itself. Changeable any time from the home page's Change; switching is instant. An app
+1. **Create your sign-in.** Relayarr has none until then, so making it needs the setup code: opened from the installer's
+   link, the page is just the form. Opened without it, it asks for the code first, which isn't one of the steps, and says
+   where it is on that platform. The code is used once (gone with the sign-in) and has its own limit on wrong tries.
+2. **Your apps.** With none found on this computer, it says Relayarr will install the four of them, with a small link for
+   people who have them on another one. Otherwise, one row per app with what the installer found ("Found at sonarr:8989", or
+   "Not found on this computer") and **I have one / Install it**, preset from that. "Install it" downloads that app there,
+   with its progress, retried automatically. Changeable any time from the home page's Change; switching is instant. An app
    found without a readable key asks for it, saying where to copy it from.
-3. **Setup.** "Relayarr needs one Usenet provider and at least one indexer. You sign up for these yourself; Relayarr
-   doesn't sell or recommend any." Each box explains what it is, with a neutral "Compare providers ↗" or "Compare
-   indexers ↗" link, and has its own **Test connection** or **Test indexer** button, its result shown inside the box;
-   the page's button is **Save** (on the first run, **Continue**, and **I'll do this later** beside it: Relayarr can't download anything until a provider is added, and its home page reminds you; leaving the provider blank and pressing Continue does the same, and says so). Using the household's
-   own SABnzbd and Prowlarr needs nothing here. Switching to Relayarr's own apps offers to copy the provider and
-   indexers from the old ones.
-4. **Connect to Couchdog.** The pairing code, shown with a dash between its halves, as `081-576` (it changes every 10 minutes, and says so; the dash is only drawn, the code is the six digits), the certificate fingerprint,
-   Relayarr's address to copy, and three steps for Couchdog's side. Behind the sign-in: signed out, a browser is sent
-   to sign in. The handshake names it as the pairing page (`/connect`, spec §5, revision 5), so Couchdog can link to it
-   while pairing.
+3. **Usenet.** Only for the SABnzbd and Prowlarr that Relayarr installs; without either there's no such step, and the steps
+   count one fewer. It says first that two accounts on other websites are needed, that they usually cost money, and what each
+   is for, with neutral links to compare providers and indexers. Each box has its own **Test connection** or **Test indexer**
+   button, its result inside the box. At the bottom, **Save and continue** (afterwards, **Save**) beside a quiet **Skip for
+   now**. Going on without one of the two, either way, says what that leaves, and the home page goes on saying it. Switching
+   to Relayarr's own apps offers to copy the provider and indexers from the old ones.
+4. **Connect to Couchdog.** The pairing code, large, as `081-576` (the dash is only drawn: the code is the six digits, which is
+   what its Copy button copies). It changes every 10 minutes, said only in the last two. A Couchdog on the same computer, at
+   its usual port, is opened at its Sources by a button; one elsewhere is opened the way the person usually does. Under
+   "Relayarr isn't listed?" is the one address to use, with the certificate's check where it's over HTTPS. Behind the
+   sign-in: signed out, a browser is sent to sign in. The handshake names it as the pairing page (`/connect`, spec §5,
+   revision 5), so Couchdog can link to it while pairing.
+5. **Quick settings**, then the home page.
 
 **Ports**: Relayarr's own page is plain HTTP on 8789; Couchdog pairs over HTTPS on 8790, on
 by default, with a self-signed certificate whose check the Connect page shows beside the code and Couchdog shows when
 it connects (spec §5: a client offers a connector on another machine only over HTTPS). The Connect page gives the
-HTTPS address, and the plain one for a Couchdog on the same machine (which, reaching the container through a
+HTTPS address, at this computer's own on its network when the page is opened at `localhost`. In a container that can't be
+told, so there it gives the plain one, for a Couchdog on the same machine (which, reaching the container through a
 published port, pairs at an address `RELAYARR_COUCHDOG_ADDRESSES` names: README, "A Couchdog on the same machine"). mDNS advertises each port with its `tls=`. The
 installer prints the page's link and the HTTPS address. `RELAYARR_HTTPS=off` turns HTTPS off. One setting, `RELAYARR_HTTPS_PORT`, names the port HTTPS listens on and (unless `RELAYARR_PUBLISH_HTTPS` says otherwise) where compose publishes it; Relayarr logs both ports and the Connect page's address at start, and warns where they don't match. The apps' own
 pages open from Relayarr's page on ports of their own, 8791-8794 (and 8795-8798 over HTTPS), each its own origin; mDNS

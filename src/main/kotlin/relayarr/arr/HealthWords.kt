@@ -22,18 +22,21 @@ object HealthWords {
     val removedChecks = mapOf("RemovedSeriesCheck" to "/api/v3/series", "RemovedMovieCheck" to "/api/v3/movie")
 
     /** Said when the app has no indexer it can search with: left out while Relayarr's own setup line already says it. */
-    fun noIndexer(app: String) = "$app has no indexer to search with, so it can't find downloads."
+    fun noIndexer(app: String) = "Can't find ${titles(app)} to download. $app has no indexer."
+
+    /** What [app] gets. */
+    private fun titles(app: String) = if (app == "Radarr") "movies" else "shows"
 
     private fun said(app: String, check: Check, gone: List<String>): String? = when (check.source) {
-        "DownloadClientCheck", "DownloadClientStatusCheck" -> "$app can't reach its download client, so nothing downloads."
+        "DownloadClientCheck", "DownloadClientStatusCheck" -> "Can't download ${titles(app)}. $app can't reach its download app."
         "DownloadClientRootFolderCheck", "ImportMechanismCheck", "RemotePathMappingCheck", "DownloadClientSortingCheck" ->
             "$app can't move finished downloads into the library."
         "RootFolderCheck", "MountCheck" -> "$app's library folder is missing or can't be written to."
-        "IndexerStatusCheck", "IndexerLongTermStatusCheck" -> "$app's indexers aren't answering, so it can't find downloads."
+        "IndexerStatusCheck", "IndexerLongTermStatusCheck" -> "Can't find ${titles(app)} to download. $app's indexers aren't responding."
         "IndexerRssCheck", "IndexerSearchCheck" -> noIndexer(app)
         "RecyclingBinCheck" -> "$app can't write to its recycle bin, so deleted files aren't kept."
         "RemovedSeriesCheck" -> gone(app, gone, "TheTVDB", "shows")
-        "RemovedMovieCheck" -> gone(app, gone, "TMDb", "films")
+        "RemovedMovieCheck" -> gone(app, gone, "TMDb", "movies")
         // Never the household's business: said in Relayarr's log and on its page alone.
         "UpdateCheck", "ProxyCheck", "SystemTimeCheck", "PackageGlobalMessageCheck", "ApiKeyValidationCheck", "AppDataLocationCheck",
         "IndexerJackettAllCheck", "ImportListStatusCheck", "NotificationStatusCheck", "DotnetVersionCheck", "MonoVersionCheck" -> null

@@ -83,11 +83,11 @@ class MacLibrary(private val patience: Duration = 20.seconds) {
         }
 
         fun saidCantWrite(media: Path): String =
-            "Relayarr can't write in your library folder, $media. If it's on a drive formatted for Windows (NTFS), a Mac can only read it: " +
-                "choose a folder on another drive. Otherwise, check that the folder is yours."
+            "Can't save to your library folder, $media. If the drive was formatted for Windows (NTFS), a Mac can only read it. Choose a " +
+                "folder on another drive. Otherwise, check that the folder is yours."
 
         fun said(media: Path): String =
-            "Relayarr can't use your library folder, $media. If it's on another drive, connect the drive. If it's connected, allow Relayarr " +
+            "Can't use your library folder, $media. If it's on another drive, connect the drive. If it's connected, allow Relayarr " +
                 "on the Mac it runs on, in System Settings › Privacy & Security › Files and Folders."
     }
 }

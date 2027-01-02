@@ -240,7 +240,7 @@ class PopularSettingsTest {
         val refusing = FakeArr().apply { refuse = "Must be unique" }
         val refused = apply("Sonarr", "x265") { arrSettings(refusing).changes(ArrSettings.Format.X265, true) }
         assertEquals("Must be unique", refused.refused)
-        assertEquals("Sonarr refused: Must be unique", refused.said())
+        assertEquals("Couldn't save. Sonarr says: Must be unique.", refused.said())
     }
 
     private fun sabSettings(fake: FakeSab, hour: Int = 12) = SabSettings(ApiClient(fake.client(), "SABnzbd", "http://sab:8080", ""), "sab-key") { LocalTime.of(hour, 0) }
@@ -351,7 +351,6 @@ class PopularSettingsTest {
     fun `Quick settings show each app's settings as they are now, and each applies at once and says how it went`() =
         withPage(true, FakeArr(), FakeSab()) {
             val page = get("/").bodyAsText()
-            assertTrue("Popular settings Relayarr changes in your apps for you." in page)
             assertTrue("Shows <span>· your Sonarr</span>" in page, page.substringAfter("id=\"quick\"").take(1500))
             assertTrue("aria-label=\"Only the original language, shows\">" in page.setting("sonarr.language"), page.setting("sonarr.language"))
             assertTrue("""<option value="" selected>Automatic (HD-1080p)</option>""" in page.setting("sonarr.profile"), "Automatic, as the profile most of its shows use")
@@ -365,11 +364,11 @@ class PopularSettingsTest {
                 header("Cookie", "${Admin.COOKIE}=$cookie"); header("Accept", "application/json")
             }
             assertEquals(HttpStatusCode.OK, applied.status)
-            assertTrue(applied.bodyAsText().startsWith("""{"ok":true,"said":"Done: Add the custom format"""), applied.bodyAsText())
+            assertTrue(applied.bodyAsText().startsWith("""{"ok":true,"said":"Saved.""""), applied.bodyAsText())
             assertTrue("aria-label=\"Only the original language, shows\" checked" in get("/").bodyAsText().setting("sonarr.language"), "read again: on")
             // Without it: the page again, how it went under the setting.
             val after = post("/settings/app/sonarr/language").bodyAsText()
-            assertTrue("<p class=\"said tested ok\" data-said>Done: " in after.setting("sonarr.language"), after.setting("sonarr.language"))
+            assertTrue("<p class=\"said tested ok\" data-said>Saved." in after.setting("sonarr.language"), after.setting("sonarr.language"))
             assertTrue("aria-label=\"Only the original language, shows\" checked" !in after.setting("sonarr.language"), "a form sent without the switch turns it off")
 
             post("/settings/app/sabnzbd/speed", "limit" to "4", "scheduled" to "on", "fullFrom" to "1", "fullUntil" to "7")
@@ -388,7 +387,7 @@ class PopularSettingsTest {
             assertTrue("disabled" in page.setting("sonarr.language") && "disabled" in page.setting("sabnzbd.removefailed"))
             assertTrue("disabled" !in page.setting("sonarr.profile"), "which profile Relayarr's titles get is never locked")
             val kept = post("/settings/app/sonarr/language", "on" to "on").bodyAsText()
-            assertTrue("Nothing was changed: allow changes to your Sonarr first." in kept, kept.substringAfter("sonarr-settings").take(800))
+            assertTrue("Nothing was changed. First, allow changes to your Sonarr." in kept, kept.substringAfter("sonarr-settings").take(800))
             post("/settings/app/sabnzbd/removefailed", "on" to "on")
             assertTrue(arr.changes.isEmpty(), "${arr.changes}")
             assertTrue(sab.calls.none { it in setOf("set_config", "config") } && sab.schedulerRestarts == 0, "${sab.calls}")
@@ -519,7 +518,7 @@ class PopularSettingsTest {
         }
         withPage(true, FakeArr(), FakeSab(), down = true) {
             val page = get("/").bodyAsText()
-            assertTrue("class=\"tested error\">Relayarr couldn" in page && "settings: it didn" in page, "the household's Sonarr is said not to answer")
+            assertTrue("class=\"tested error\">Can't show Sonarr's settings." in page, "the household's Sonarr is said not to answer")
         }
     }
 
@@ -529,7 +528,7 @@ class PopularSettingsTest {
         withPage(true, arr, FakeSab()) {
             val r = post("/settings/app/sonarr/x265", "choice" to "on")
             assertEquals(HttpStatusCode.UnprocessableEntity, r.status)
-            assertTrue("Sonarr refused: Profile is in use" in r.bodyAsText())
+            assertTrue("Couldn&#39;t save. Sonarr says: Profile is in use." in r.bodyAsText())
         }
     }
 }

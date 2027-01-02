@@ -9,11 +9,11 @@ internal object Ui {
     fun esc(text: String?): String = text.orEmpty().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 
     /** The first run's steps, in order, as the stepper names them. */
-    enum class Step(val label: String) { CODE("Setup code"), SIGN_IN("Sign-in"), APPS("Apps"), DOWNLOADS("Downloads"), COUCHDOG("Couchdog"), QUICK("Quick settings") }
+    enum class Step(val label: String) { SIGN_IN("Sign-in"), APPS("Apps"), USENET("Usenet"), COUCHDOG("Couchdog"), QUICK("Quick settings") }
 
     /**
      * A page: [header] beside Relayarr's name (its name and version, once signed in), and Sign out; [step] puts the
-     * first run's stepper above the body. [wide] for the home page, else a narrow column.
+     * first run's stepper above the body, of those in [steps]. [wide] for the home page, else a narrow column.
      */
     fun layout(
         title: String,
@@ -21,6 +21,7 @@ internal object Ui {
         signedIn: Boolean = false,
         script: String = "",
         step: Step? = null,
+        steps: List<Step> = Step.entries,
         header: String = "",
         wide: Boolean = false,
     ): String = """<!doctype html>
@@ -31,15 +32,15 @@ internal object Ui {
 ${if (header.isNotEmpty()) """<span class="quiet">${esc(header)}</span>""" else ""}<span class="grow"></span>
 ${if (signedIn) """<form method="post" action="/sign-out" class="signout"><button class="link">Sign out</button></form>""" else ""}
 </header>
-<main class="${if (wide) "wide" else "narrow"}">${step?.let(::stepper) ?: ""}$body</main>
+<main class="${if (wide) "wide" else "narrow"}">${step?.let { stepper(it, steps) } ?: ""}$body</main>
 ${if (script.isNotEmpty()) "<script>$script</script>" else ""}
 </body></html>
 """
 
-    /** Bars for the first run's steps, the ones done and this one in the accent, and "Step 3 of 6 · Apps" under them. */
-    private fun stepper(step: Step): String {
-        val bars = Step.entries.joinToString("") { s -> """<li aria-label="${esc(s.label)}"${if (s.ordinal <= step.ordinal) " class=\"done\"" else ""}></li>""" }
-        return """<div class="stepper"><ol aria-label="Steps">$bars</ol><span>Step ${step.ordinal + 1} of ${Step.entries.size} · ${esc(step.label)}</span></div>"""
+    /** Bars for the first run's steps, the ones done and this one in the accent, and "Step 2 of 5 · Apps" under them. */
+    private fun stepper(step: Step, steps: List<Step>): String {
+        val bars = steps.joinToString("") { s -> """<li aria-label="${esc(s.label)}"${if (s.ordinal <= step.ordinal) " class=\"done\"" else ""}></li>""" }
+        return """<div class="stepper"><ol aria-label="Steps">$bars</ol><span>Step ${steps.indexOf(step) + 1} of ${steps.size} · ${esc(step.label)}</span></div>"""
     }
 
     /** A status as a coloured word: [kind] is `ok`, `busy`, `warn`, `error` or `quiet`. */
@@ -70,11 +71,12 @@ ${if (script.isNotEmpty()) "<script>$script</script>" else ""}
     fun notice(kind: String, text: String) = """<p class="notice $kind">${esc(text)}</p>"""
 
     private const val CSS = """
-:root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #15171a; --quiet: #5f6670; --line: #e3e6ea; --soft: #eceff2;
-  --accent: #14b8a6; --accent-fg: #052e2a; --link: #0f766e; --ok: #0f766e; --busy: #2f5fb3; --error: #b42318; --error-bg: #fde4e1;
-  --warn: #8a4b00; --warn-bg: #fdecc8; --idle: #c9ced4; --field: #fff; }
-@media (prefers-color-scheme: dark) { :root { --bg: #111315; --card: #1a1d20; --fg: #eceef0; --quiet: #9aa2ab; --line: #2c3136; --soft: #23272b;
-  --link: #5eead4; --ok: #5eead4; --busy: #9cbcf5; --error: #ff9b8f; --error-bg: #3d1a17; --warn: #f5c26b; --warn-bg: #3a2a10; --idle: #4a5158; --field: #121416; } }
+:root { color-scheme: light dark; --bg: #f6f7f8; --card: #fff; --fg: #15171a; --quiet: #5f6670; --line: #e3e6ea; --soft: #eceff2; --edge: #858d96;
+  --accent: #14b8a6; --accent-fg: #052e2a; --on: #0f766e; --on-fg: #fff; --link: #0f766e; --ok: #0f766e; --busy: #2f5fb3; --error: #b42318; --error-bg: #fde4e1;
+  --warn: #8a4b00; --warn-bg: #fdecc8; --idle: #858d96; --field: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111315; --card: #1e2226; --fg: #eceef0; --quiet: #a3abb4; --line: #444c54; --soft: #2b3035; --edge: #7b848e;
+  --on: #14b8a6; --on-fg: #052e2a;
+  --link: #5eead4; --ok: #5eead4; --busy: #9cbcf5; --error: #ff9b8f; --error-bg: #3d1a17; --warn: #f5c26b; --warn-bg: #3a2a10; --idle: #7b848e; --field: #121416; } }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; }
@@ -92,7 +94,7 @@ h1 { font-size: 1.6rem; margin: 0; } h2 { font-size: 1.15rem; margin: 0 0 .25rem
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr)); gap: 0 3rem; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr)); gap: .75rem; }
 .stepper { display: flex; flex-direction: column; gap: .5rem; } .stepper ol { list-style: none; margin: 0; padding: 0; display: flex; gap: .4rem; }
-.stepper li { flex: 1 1 0; height: 4px; border-radius: 2px; background: var(--line); } .stepper li.done { background: var(--accent); }
+.stepper li { flex: 1 1 0; height: 4px; border-radius: 2px; background: var(--line); } .stepper li.done { background: var(--on); }
 .stepper span { font-size: .9rem; font-weight: 600; color: var(--quiet); }
 .list { border: 1px solid var(--line); border-radius: .7rem; } .list > .item { padding: .9rem 1rem; display: flex; flex-direction: column; gap: .6rem; }
 .list > .item + .item { border-top: 1px solid var(--line); }
@@ -107,15 +109,15 @@ h1 { font-size: 1.6rem; margin: 0; } h2 { font-size: 1.15rem; margin: 0 0 .25rem
 .seg { display: flex; gap: 2px; padding: 3px; background: var(--soft); border-radius: .55rem; flex: 1 1 auto; }
 .seg label { flex: 1 1 0; text-align: center; white-space: nowrap; font-size: .9rem; font-weight: 600; padding: .4rem .8rem; border-radius: .4rem; color: var(--quiet); cursor: pointer; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg label:has(input:checked) { background: var(--card); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
-.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg label:has(input:checked) { background: var(--on); color: var(--on-fg); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--on); outline-offset: 1px; }
 .field { display: flex; flex-direction: column; gap: .2rem; } .field span { font-size: .9rem; font-weight: 600; }
 .field small { color: var(--quiet); } .field small.error { color: var(--error); font-weight: 600; } .field input[aria-invalid="true"] { border-color: var(--error); }
 input[type=text], input[type=password], input[type=number], input[type=url], select { font: inherit; color: var(--fg); background: var(--field);
-  border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .65rem; width: 100%; }
+  border: 1px solid var(--edge); border-radius: .5rem; padding: .5rem .65rem; width: 100%; }
 .control select { width: auto; max-width: 13rem; font-size: .9rem; padding: .35rem .5rem; } .control input[type=number] { width: 5rem; font-size: .9rem; padding: .35rem .5rem; }
-input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button, .button { font: inherit; font-weight: 600; font-size: .95rem; border-radius: .5rem; padding: .5rem 1rem; cursor: pointer; border: 1px solid var(--line);
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
+button, .button { font: inherit; font-weight: 600; font-size: .95rem; border-radius: .5rem; padding: .5rem 1rem; cursor: pointer; border: 1px solid var(--edge);
   background: var(--card); color: var(--fg); text-decoration: none; display: inline-block; }
 button.primary, .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button.link { background: none; border: none; color: var(--link); padding: 0; font-weight: 600; }
@@ -124,12 +126,17 @@ button.link { background: none; border: none; color: var(--link); padding: 0; fo
 .notice { border-radius: .6rem; padding: .7rem .9rem; margin: 0; } .notice.ok { background: var(--soft); color: var(--ok); }
 .notice.error { background: var(--error-bg); color: var(--error); } .notice.warn { background: var(--warn-bg); color: var(--warn); } .notice.quiet { background: var(--soft); }
 .banner { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; } .banner > span { flex: 1 1 18rem; font-weight: 600; }
-.code { font: 650 2.4rem/1.15 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .12em; }
-.code-dash::before { content: "\2013"; }
+.pairing { display: flex; flex-direction: column; align-items: center; gap: .75rem; padding: .75rem 0; } .pairing > * { margin: 0; } .pairing .line { justify-content: center; }
+.code { user-select: all; -webkit-user-select: all; cursor: text; white-space: nowrap; font: 650 clamp(2.4rem, 13vw, 4rem)/1.15 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .12em; }
+.code-dash::before { content: "-"; }
+.side .code { font-size: clamp(2.4rem, 11vw, 2.9rem); }
 .mono { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; }
 .copy { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; } code { background: var(--soft); padding: .15rem .4rem; border-radius: .35rem; overflow-wrap: anywhere; }
-progress { width: 100%; height: .5rem; accent-color: var(--accent); }
-details summary { cursor: pointer; color: var(--link); }
+progress { width: 100%; height: .5rem; accent-color: var(--on); }
+.check input { accent-color: var(--on); }
+.plain { margin: -.35rem 0 0; padding-left: 1.2rem; color: var(--quiet); } .plain b { color: var(--fg); }
+::placeholder { color: var(--quiet); opacity: 1; }
+details > * + * { margin: .6rem 0 0; } details summary { cursor: pointer; color: var(--link); }
 .quiet { color: var(--quiet); font-size: .92rem; }
 .group { font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--quiet); margin: .5rem 0 0; }
 .box { border: 1px solid var(--line); border-radius: .75rem; padding: .75rem 1rem .25rem; margin-top: .75rem; }
@@ -141,7 +148,7 @@ details summary { cursor: pointer; color: var(--link); }
 .setrow .said { grid-column: 1 / -1; margin: 0; font-size: .9rem; } .setrow .said:empty { display: none; }
 .switch { appearance: none; width: 2.75rem; height: 1.6rem; border-radius: .8rem; background: var(--idle); position: relative; cursor: pointer; margin: 0; flex: none; transition: background .15s; }
 .switch::after { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
-.switch:checked { background: var(--accent); } .switch:checked::after { left: 1.35rem; } .switch:disabled { opacity: .5; cursor: default; }
+.switch:checked { background: var(--on); } .switch:checked::after { left: 1.35rem; } .switch:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
 .stack { display: flex; flex-direction: column; gap: .9rem; margin: 0; } .stack > * { margin: 0; }
 fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
@@ -156,7 +163,6 @@ fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
 @media (max-width: 34rem) { .setrow:has(> .control select) { grid-template-columns: minmax(0, 1fr); } .setrow:has(> .control select) .control { justify-content: flex-start; } }
 .from { display: flex; flex-direction: column; gap: .3rem; border-top: 1px solid var(--soft); padding-top: .9rem; }
 .approw .full { flex-basis: 100%; order: 9; }
-.code.small { font-size: 2rem; }
 .installing progress { flex: 1 1 8rem; width: auto; } .installing .what { flex: 0 0 6rem; }
 """
 }

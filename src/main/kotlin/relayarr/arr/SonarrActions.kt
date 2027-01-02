@@ -147,10 +147,10 @@ class SonarrActions(
         val allHere = wanted.isNotEmpty() && wanted.all(::here)
         val title = kept["title"].str()
         val said = when {
-            new.isNotEmpty() -> gettingSaid(kept, new) + if (newFuture) " Later seasons will be got as they come out." else ""
-            newFuture -> "$title's later seasons will be got as they come out."
+            new.isNotEmpty() -> gettingSaid(kept, new) + if (newFuture) " Later seasons download as they come out." else ""
+            newFuture -> "$title's later seasons download as they come out."
             allHere -> "$title is already here."
-            else -> "$title is already being got."
+            else -> "$title is already on its way."
         }
         return GetAnswer(id, wantedIn(id, wanted, waitForEpisodes = false), Claim(new, alreadyHere = allHere, alreadyWanted = new.isEmpty() && !allHere && !newFuture), said)
     }
@@ -225,7 +225,7 @@ class SonarrActions(
         val name = kept?.get("title").str()
         val said = when {
             here -> "That episode of $name is already here."
-            wantedBefore -> "That episode of $name is already being got."
+            wantedBefore -> "That episode of $name is already on its way."
             else -> "Getting episode $number of season $season of $name."
         }
         return GetAnswer(id, listOf(episodeId), Claim(emptyList(), alreadyHere = here, alreadyWanted = wantedBefore && !here), said)
@@ -239,7 +239,7 @@ class SonarrActions(
             if (series["seasons"].arr().none { it["seasonNumber"].int() == season }) throw Refusal.notFound("Sonarr has no season $season of ${series["title"].str()}.")
             client.monitorSeason(id, season, monitored = false)
             val dropped = dropQueued(scopeOf(id, season), "includeEpisode" to true)
-            return Said(downloadsSaid("Season $season of ${series["title"].str()} isn't being got any more; what's on disk stays.", dropped))
+            return Said(downloadsSaid("Season $season of ${series["title"].str()} won't be downloaded. Files you have are kept.", dropped))
         }
         // The whole show: every season it wanted, the episodes wanted alone, and the show itself no longer wanted.
         for (s in series["seasons"].arr().filter { it["monitored"].bool() == true }.mapNotNull { it["seasonNumber"].int() }) {
@@ -253,7 +253,7 @@ class SonarrActions(
         // And the seasons to come no longer followed (spec §6.1: a stop without a season ends future).
         client.put("/api/v3/series/$id", JsonObject(mustHave("/api/v3/series/$id") + ("monitored" to JsonPrimitive(false)) + ("monitorNewItems" to JsonPrimitive(NONE))))
         val dropped = dropQueued(scopeOf(id))
-        return Said(downloadsSaid("${series["title"].str()} isn't being got any more; what's on disk stays.", dropped))
+        return Said(downloadsSaid("${series["title"].str()} won't be downloaded. Files you have are kept.", dropped))
     }
 
     override suspend fun replace(title: Int, request: Replace): Said {
@@ -377,7 +377,7 @@ class SonarrActions(
                 putJsonArray("episodeIds") { missing.forEach { add(JsonPrimitive(it)) } }
             })
         }
-        return Said("${files.size} file${if (files.size == 1) "" else "s"} of ${series["title"].str()} deleted${if (request.searchForReplacements) ", and others being looked for" else ""}.")
+        return Said("${files.size} file${if (files.size == 1) "" else "s"} of ${series["title"].str()} deleted.${if (request.searchForReplacements) " Looking for other copies." else ""}")
     }
 
     override suspend fun qualities(): Qualities = qualitiesOf()
@@ -401,7 +401,7 @@ class SonarrActions(
             put("episodeIds", ids)
         })
         val count = request.episodes.size
-        return Said("$count episode${if (count == 1) " is" else "s are"} ${if (request.wanted) "wanted" else "no longer wanted"}${if (request.wanted && request.search) ", and being looked for" else ""}.")
+        return Said("$count episode${if (count == 1) " is" else "s are"} ${if (request.wanted) "wanted" else "no longer wanted"}.${if (request.wanted && request.search) LOOKING else ""}")
     }
 
     override suspend fun chooseSeason(title: Int, season: Int, request: ChooseSeason): Said {
@@ -413,7 +413,7 @@ class SonarrActions(
             put("seriesId", title)
             put("seasonNumber", season)
         })
-        return Said("Season $season of ${series["title"].str()} is ${if (request.wanted) "wanted" else "no longer wanted"}${if (request.wanted && request.search) ", and being looked for" else ""}.")
+        return Said("Season $season of ${series["title"].str()} is ${if (request.wanted) "wanted" else "no longer wanted"}.${if (request.wanted && request.search) LOOKING else ""}")
     }
 
     override suspend fun lookup(query: String, kind: String?): FoundList {

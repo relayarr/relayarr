@@ -107,8 +107,8 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     protected fun replacedSaid(copies: List<TurnedDown>): Said {
         val unknown = copies.count { !it.blocklisted }
         val said = when {
-            copies.size == 1 && unknown == 0 -> "Replacing ${copies.single().removed ?: "that copy"}: it's turned down, and another is being looked for."
-            unknown == 0 -> "Replacing ${copies.size} copies: they're turned down, and others are being looked for."
+            copies.size == 1 && unknown == 0 -> "Replacing ${copies.single().removed ?: "that copy"}. Looking for another copy."
+            unknown == 0 -> "Replacing ${copies.size} copies. Looking for others."
             else -> "Looking for other copies. Which download ${if (copies.size == 1) "it" else "some"} came from couldn't be told, so the same one may come again."
         }
         return Said(said, buildJsonObject {
@@ -140,7 +140,7 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         val item = mustHave(path)
         if (item["qualityProfileId"].int() != profile["id"].int()) client.put(path, JsonObject(item + ("qualityProfileId" to profile["id"]!!)))
         search?.let { client.post("/api/v3/command", it) }
-        return Said("${item["title"].str() ?: "It"} is set to ${profile["name"].str()}${if (search != null) ", and it's being looked for" else ""}.")
+        return Said("${item["title"].str() ?: "It"} is set to ${profile["name"].str()}.${if (search != null) " Looking for a copy." else ""}")
     }
 
     /** A queue item by its id: the apps can't fetch one alone, so it's found in their queue; [Refusal.notFound] when it isn't there. */
@@ -326,14 +326,14 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
      * words. A title that's [gone] from the app is out of its queue too, so its downloads are in the downloader only.
      */
     protected fun downloadsSaid(said: String, dropped: Dropped, imported: Boolean = true, gone: Boolean = false): String {
-        val where = if (gone) "your downloader" else "${client.name}'s queue"
+        val where = if (gone) "your download app" else client.name
         return listOfNotNull(
             said,
-            "Some of its downloads couldn't be stopped, so they may still be running: stop them in $where.".takeIf { !dropped.all },
+            "Couldn't stop some of its downloads. Stop them in $where.".takeIf { !dropped.all },
             when (dropped.searches) {
                 Searches.OVER -> null
-                Searches.RUNNING -> "It was still being searched for, so a download of it may start: stop it in $where."
-                Searches.EVERYTHING -> "${client.name} is searching for everything that's missing, so a download of it may start: stop it in $where."
+                Searches.RUNNING -> "A search for it was still running, so it may start downloading. If it does, stop it in $where."
+                Searches.EVERYTHING -> "${client.name} is searching for everything that's missing, so it may start downloading. If it does, stop it in $where."
             },
             "A download of it was still being added to the library, so a file of it may be left there.".takeIf { !imported },
         ).joinToString(" ")
@@ -348,7 +348,7 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         val queued = queueItem(item)
         if (action == "remove") {
             client.delete("/api/v3/queue/$item", null, "removeFromClient" to true, "blocklist" to true)
-            return Said("${queued["title"].str() ?: "That download"} is removed and turned down; another copy is being looked for.")
+            return Said("Removed ${queued["title"].str() ?: "that download"}. Looking for another copy.")
         }
         val folder = queued["outputPath"].str() ?: throw Refusal.cannot("That download has no folder yet.")
         val candidates = client.get("/api/v3/manualimport", "folder" to folder, "filterExistingFiles" to false).arr()
@@ -395,14 +395,14 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
     protected suspend fun controlOf(request: Control): Said {
         val sab = sab ?: throw Refusal.unsupported()
         if (request.action != "pause" && request.action != "resume") throw Refusal.badRequest("A control is pause or resume.")
-        val job = request.item?.let { item -> queueItem(item)["downloadId"].str() ?: throw Refusal.cannot("That download isn't in the downloader yet.") }
+        val job = request.item?.let { item -> queueItem(item)["downloadId"].str() ?: throw Refusal.cannot("That download hasn't started yet.") }
         sab.control(request.action, job)
         return Said(
             when {
-                job == null && request.action == "pause" -> "Downloads are paused."
-                job == null -> "Downloads are going again."
+                job == null && request.action == "pause" -> "Downloads paused."
+                job == null -> "Downloads resumed."
                 request.action == "pause" -> "That download is paused."
-                else -> "That download is going again."
+                else -> "That download resumed."
             },
         )
     }
@@ -415,6 +415,9 @@ open class ArrActions(protected val client: ApiClient, private val sab: SabnzbdC
         private const val NOT_FOUND = 404
         private const val RENAMES_SHOWN = 30
         private const val HAND_OFF = 250L
+
+        /** Said after what's now wanted, when it's looked for at once. */
+        internal const val LOOKING = " Looking for copies."
 
         /** How often a command is looked at, and how many times: 25 seconds for a search, 10 for a refresh (two at most) and 35 for an import, inside the 2 minutes Couchdog gives an action. */
         private const val LOOK_AGAIN = 250L

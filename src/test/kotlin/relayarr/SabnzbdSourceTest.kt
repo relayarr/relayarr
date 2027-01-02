@@ -182,7 +182,7 @@ class SabnzbdSourceTest {
         val newer = releases("0.1.0", HttpStatusCode.OK, asked = asked)
         newer.look()
         assertEquals(ReleaseCheck.Release("0.2.0", "https://github.com/relayarr/relayarr/releases/tag/v0.2.0"), newer.newer)
-        assertEquals("Relayarr 0.2.0 is out (this is 0.1.0): https://github.com/relayarr/relayarr/releases/tag/v0.2.0", newer.said())
+        assertEquals("Relayarr 0.2.0 is available. https://github.com/relayarr/relayarr/releases/tag/v0.2.0", newer.said())
         val request = asked.single()
         assertEquals("https://github.com/relayarr/relayarr/releases/latest/download/relayarr.json", request.url.toString())
         assertEquals("Relayarr/0.1.0", request.headers["User-Agent"])

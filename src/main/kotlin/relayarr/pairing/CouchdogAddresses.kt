@@ -38,7 +38,14 @@ class CouchdogAddresses(
      * is (behind a reverse proxy, else beside Couchdog), so no setting is named to people.
      */
     private fun tell(address: String) =
-        "tell Relayarr that $address is Couchdog's (Relayarr's README, \"${if (forwarding.behindProxy) "Behind a reverse proxy" else "A Couchdog on the same machine"}\", says how)"
+        "Can't pair with this Couchdog yet. Relayarr needs to be told its address, $address. Relayarr's README says how, under " +
+            "\"${if (forwarding.behindProxy) "Behind a reverse proxy" else "A Couchdog on the same machine"}\"."
+
+    /** Refused with [said], and [why] in the log: who it came from and what it named help only whoever runs Relayarr. */
+    private fun refused(why: String, said: String): Refusal {
+        log.info("A pairing was refused: {}", why)
+        return Refusal.badRequest(said)
+    }
 
     private val allowed: Set<String> = allowed.map { given ->
         whole(given)?.takeIf { URI(given.trim()).let { it.rawPath.isNullOrEmpty() || it.rawPath == "/" } }
@@ -66,32 +73,29 @@ class CouchdogAddresses(
         val uri = runCatching { URI(named) }.getOrNull()
         val host = uri?.host?.removeSurrounding("[", "]")
         val key = whole(named)
-        if (uri == null || host.isNullOrEmpty() || key == null) throw Refusal.badRequest("Couchdog's address $named isn't an http or https address.")
+        if (uri == null || host.isNullOrEmpty() || key == null) throw Refusal.badRequest("Couchdog's address, $named, isn't a whole address. It starts with http:// or https://.")
         if (key in allowed) return named
 
         val sender = runCatching { canonical(InetAddress.getByName(from.removeSurrounding("[", "]"))) }.getOrNull()
-            ?: throw Refusal.badRequest("Relayarr can't tell where this pairing request came from ($from), so it can't send events back there.")
+            ?: throw Refusal.badRequest("Can't pair with this Couchdog. Relayarr can't tell which address it's at.")
         if (forwarding.forwarded(sender)) {
             val why = "This pairing request came through forwarding (from ${sender.hostAddress}: a proxy, or the container's gateway), " +
                 "which says nothing of who sent it, so Relayarr pairs only with a Couchdog address it has been told."
             // In a container, loopback is the container itself: never the address to add.
             if (forwarding.inContainer && loopback(host)) {
                 val machine = key.replaceFirst(Regex("//[^/]*:"), "//host.docker.internal:")
-                throw Refusal.badRequest(
-                    "$why $named names Relayarr's container itself, not Couchdog's machine: give Couchdog's address as the container " +
-                        "reaches it, $machine, and ${tell(machine)}.",
+                throw refused(
+                    "$why $named names Relayarr's container itself, not Couchdog's machine",
+                    "${tell(machine)} In Couchdog, enter that as Couchdog's address too.",
                 )
             }
-            throw Refusal.badRequest("$why If $named is Couchdog's address, ${tell(key)}.")
+            throw refused("$why It named $named", tell(key))
         }
         val literal = literal(host)
         val addresses = literal?.let(::listOf) ?: try {
             resolve(host).map(::canonical)
         } catch (e: UnknownHostException) {
-            throw Refusal.badRequest(
-                "Couchdog's address $named names $host, which can't be looked up from here, and this pairing request came from " +
-                    "${sender.hostAddress}. Name the address it comes from, or ${tell(key)}.",
-            )
+            throw refused("$named names $host, which can't be looked up from here, and it came from ${sender.hostAddress}", tell(key))
         }
         val mine = own().map(::canonical).toSet()
         val fromHere = sender.isLoopbackAddress || sender in mine
@@ -100,9 +104,8 @@ class CouchdogAddresses(
         if (checked != null) return if (literal != null) named else withHost(uri, checked)
 
         val resolved = if (literal == null) " (${addresses.joinToString { it.hostAddress }})" else ""
-        throw Refusal.badRequest(
-            "Couchdog's address $named names $host$resolved, but this pairing request came from ${sender.hostAddress}: Relayarr " +
-                "sends events only back to the Couchdog that paired. To pair with that address anyway, ${tell(key)}.",
+        throw refused(
+            "$named names $host$resolved, but it came from ${sender.hostAddress}, and events go only back to the Couchdog that paired", tell(key),
         )
     }
 
@@ -113,6 +116,7 @@ class CouchdogAddresses(
     }
 
     companion object {
+        private val log = org.slf4j.LoggerFactory.getLogger(CouchdogAddresses::class.java)
         const val SETTING = "RELAYARR_COUCHDOG_ADDRESSES"
 
         /** The setting's addresses: separated by commas or spaces. */

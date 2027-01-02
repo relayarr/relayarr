@@ -69,12 +69,12 @@ open class Arr(
         }.toMap()
         HealthWords.of(client.name, checks, gone) + listOfNotNull(full)
     } catch (e: NotItsApi) {
-        listOf("Something other than ${client.name} answered at its address.")
+        listOf("Can't reach ${client.name}. Check its address on Relayarr's page.")
     } catch (e: ApiException) {
         // It answered, but refused: the key is wrong (or something in front of it asks for a sign-in).
-        listOf(if (e.status in REFUSED) "${client.name} turned down Relayarr's key: check it on Relayarr's page." else "${client.name} isn't working as it should.")
+        listOf(if (e.status in REFUSED) "Can't use ${client.name}. Check its API key on Relayarr's page." else "${client.name} isn't working as it should.")
     } catch (e: java.io.IOException) {
-        listOf("${client.name} isn't answering.")
+        listOf("${client.name} isn't responding.")
     }
 
     // The whole library, so kept a while (a removed title stays flagged until it's deleted), and a read that failed or ran

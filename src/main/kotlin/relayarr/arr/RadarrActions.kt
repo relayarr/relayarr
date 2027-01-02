@@ -58,8 +58,8 @@ class RadarrActions(
             }
             val said = when {
                 here -> "${kept["title"].str()} is already here."
-                wanted -> "${kept["title"].str()} is already being got."
-                else -> "${kept["title"].str()} is wanted again, and being looked for."
+                wanted -> "${kept["title"].str()} is already on its way."
+                else -> "${kept["title"].str()} is wanted again. Looking for it."
             }
             return GetAnswer(id, emptyList(), Claim(emptyList(), alreadyHere = here, alreadyWanted = wanted && !here), said)
         }
@@ -79,7 +79,7 @@ class RadarrActions(
         val id = movie["id"].int()!!
         if (movie["monitored"].bool() == true) client.put("/api/v3/movie/$id", JsonObject(movie + ("monitored" to JsonPrimitive(false))))
         val dropped = dropQueued(scopeOf(id))
-        return Said(downloadsSaid("${movie["title"].str()} isn't being got any more; what's on disk stays.", dropped))
+        return Said(downloadsSaid("${movie["title"].str()} won't be downloaded. Files you have are kept.", dropped))
     }
 
     override suspend fun replace(title: Int, request: Replace): Said {

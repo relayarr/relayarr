@@ -23,7 +23,7 @@ How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/
 **Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe)
 and open it. It asks which folder your library goes in, finds the apps you
 already run, and gives you the address to open. Relayarr and its apps then run in the background while you're signed in to
-the PC. After a restart they're off until you sign in, so Setup also says how to have Windows sign you in by itself.
+the PC. After a restart they're off until you sign in, so Setup also says how to have Windows sign you in automatically.
 Windows uses Setup, not Docker: Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name
 a Windows folder to it.
 What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
@@ -68,21 +68,22 @@ tell Couchdog where that is on this machine. A mapping you set by hand is left a
 
 Then, in the browser:
 
-1. **Create your account**, from the link the installer prints: it carries a one-time setup code, so no one else on
-   your network can make the account first. Relayarr logs the same link at start until the account exists
+1. **Create your sign-in**, from the link the installer prints: it carries a one-time setup code, so no one else on
+   your network can make it first. Relayarr logs the same link at start until the sign-in exists
    (`docker compose logs relayarr`); opened without the code, the page asks for it.
-2. **Sign in.**
-3. **Apps.** For each app, **I have one** (preset where the installer found it, with its address and key, and
-   tested as you continue) or **Install it**. It can be changed any time from the home page.
-4. **Downloads.** For the apps Relayarr installs: your Usenet provider and at least one indexer, each with its own
-   Test button. You sign up for these yourself; Relayarr doesn't sell or recommend any. Switching from your own
-   SABnzbd or Prowlarr to Relayarr's, it offers to copy their provider and indexers (they don't hand out passwords or
-   keys, so you give those again). **I'll do this later** skips the step, as does leaving the provider blank: Relayarr
-   can't download anything until you add one, and its home page reminds you.
-5. **Couchdog.** The code to pair with, which you enter in Couchdog. It changes every 10 minutes and once used; it's
+2. **Apps.** Four apps find and download your movies and shows: Sonarr, Radarr, Prowlarr and SABnzbd. With none of them on
+   this computer, Relayarr installs them all. Otherwise, for each app, choose **I have one** (already chosen where the
+   installer found it, with its address and API key, and tested as you continue) or **Install it**. It can be changed any
+   time from the home page.
+3. **Usenet.** You need two accounts on other websites, and they usually cost money. A Usenet provider is where movies and
+   shows download from. An indexer is how Relayarr finds them. Each has its own Test button. **Skip for now** skips this
+   step. Relayarr can't download anything until you add a provider and an indexer. If you switch from your own SABnzbd or
+   Prowlarr to Relayarr's, it offers to copy their provider and indexers, and you enter their passwords and API keys again.
+4. **Couchdog.** The pairing code, which you enter in Couchdog, under You › This Couchdog › Sources. Where Couchdog is on
+   the same computer, **Open Couchdog** opens that page. The code changes every 10 minutes and once used; it's
    in the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
    `/connect`), so Couchdog can link to it while you pair.
-6. **Quick settings**, then **Done**: the home page, with each app, Couchdog, the same settings and Relayarr's own.
+5. **Quick settings**, then **Done**: the home page, with each app, Couchdog, the same settings and Relayarr's own.
 
 A saved key or password is never shown again, and is kept, when its box is left blank, only for the address it was
 saved with: change an app's or indexer's address (or the provider's server) and give its key again.
@@ -138,8 +139,10 @@ You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
 5. Terminal says **Relayarr is running** and shows an address. Press Return, and your browser opens it.
 6. In your browser, make a username and password, then choose which apps Relayarr installs for you. If you already run
    Sonarr, Radarr, Prowlarr or SABnzbd on this Mac, Relayarr offers to use them.
-7. Add your Usenet provider and an indexer. You can skip this and do it later.
-8. The **Couchdog** step shows a **pairing code**. In Couchdog, add Relayarr and enter that code. It changes every 10 minutes:
+7. Add your Usenet accounts. A Usenet provider is where movies and shows download from, and an indexer is how Relayarr finds
+   them. They usually cost money. You can choose **Skip for now** and add them later.
+8. The **Couchdog** step shows a **pairing code**. In Couchdog, go to **You › This Couchdog › Sources**, choose Relayarr and enter
+   that code. It changes every 10 minutes:
    the page always shows the current one.
 
 To open Relayarr later, go to `http://localhost:8789` on that Mac.

@@ -516,13 +516,13 @@ class SelfUpdateTest {
         assertFalse(switched)
         checked(state)
         assertNull(state.download)
-        assertEquals("Relayarr 0.1.7 didn't start well (it wasn't healthy within 180 seconds), so Relayarr went back to 0.1.5. Relayarr's log says more.", state.problem)
+        assertEquals("Couldn't update to Relayarr 0.1.7. Relayarr is still on 0.1.5.", state.problem)
         assertFalse(Files.exists(home.resolve("ready")))
         assertEquals(1, release.bundleRequests.size)
         // Refused before the launcher could say which: the one it switched to.
         Files.writeString(home.resolve("switched"), "version=0.1.7\ncode=7\n")
         Files.writeString(home.resolve("outcome"), "result=refused\nversion=\nfrom=0.1.5\nreason=its bundle.info doesn't read\nat=1765800000\n")
-        assertEquals("Relayarr's launcher refused Relayarr 0.1.7: its bundle.info doesn't read.", updates.update().second.problem)
+        assertEquals("Couldn't update to Relayarr 0.1.7. Relayarr is still on 0.1.5.", updates.update().second.problem)
         assertEquals(1, release.bundleRequests.size)
         // A newer one is out.
         release.publish(8)
@@ -555,7 +555,7 @@ class SelfUpdateTest {
         val (_, said) = blocked.update()
         assertTrue(said.behind)
         assertNull(checked(said).download)
-        assertTrue(said.blocked!!.startsWith("Relayarr 0.1.7 needs a newer image than this one."), said.blocked)
+        assertTrue(said.blocked!!.startsWith("To update to Relayarr 0.1.7, run `git pull`, then `./install.sh`,"), said.blocked)
         val byCommand = updates(published(minRuntime = 2), byCommand = true).update().second.blocked!!
         assertTrue(byCommand.endsWith(LINUX_INSTALL) && "git" !in byCommand.substringBefore(LINUX_INSTALL), byCommand)
         // The jar run by hand: no launcher, so it can't.
@@ -577,8 +577,8 @@ class SelfUpdateTest {
             assertFalse(switched)
             assertNull(checked(said).download, "nothing fetched for Windows runtime $runtime")
             assertEquals(
-                "Relayarr 0.1.7 needs a newer Relayarr Setup than the one installed on this PC. To update, run " +
-                    "Relayarr-Setup-0.1.7.exe from its release: its data and settings are kept, and from then on it updates itself again.",
+                "To update to Relayarr 0.1.7, download the newest Relayarr Setup on the PC it runs on, then open it. Your data and settings are kept. " +
+                    "https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe",
                 said.blocked,
             )
         }

@@ -543,13 +543,13 @@ class SetupTest {
         // The application step failed for now and was tried 5 times; the refused indexer was asked once.
         assertEquals(1, prowlarr.refused)
         // Health says it plainly; the page and log have the rest.
-        assertEquals(listOf("Relayarr couldn't finish setting up Prowlarr: it tries again by itself."), setup.problemsFor("shows"))
+        assertEquals(listOf("Couldn't finish setting up Prowlarr. Retrying automatically."), setup.problemsFor("shows"))
         assertTrue(setup.detailsOf("Prowlarr")!!.startsWith("Relayarr couldn't set Prowlarr up"), "${setup.detailsOf("Prowlarr")}")
         prowlarr.failing.clear()
         val second = Setup(listOf(owned(recipe)), retryEvery = kotlin.time.Duration.ZERO, attempts = 5)
         second.run()
         assertEquals(2, prowlarr.refused)
-        assertEquals(listOf("Relayarr couldn't finish setting up Prowlarr. Relayarr's page has the details."), second.problemsFor("shows"))
+        assertEquals(listOf("Couldn't finish setting up Prowlarr. Relayarr's page has the details."), second.problemsFor("shows"))
         assertTrue("couldn't add the indexer NZBgeek (Prowlarr: Unable to connect to indexer)" in second.detailsOf("Prowlarr")!!, "${second.detailsOf("Prowlarr")}")
         assertEquals(1, prowlarr.lists.getValue("/applications").size)
     }

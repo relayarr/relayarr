@@ -338,7 +338,7 @@ class ProtocolRoutesTest {
             val response = pairRaw(request(code, address = "http://192.0.2.1:8787"))
             refused(response, HttpStatusCode.BadRequest, "bad_request")
             val said = Json.parseToJsonElement(response.bodyAsText()).jsonObject["said"]!!.jsonPrimitive.content
-            assertTrue("http://192.0.2.1:8787" in said && "tell Relayarr" in said && "RELAYARR_" !in said, said)
+            assertTrue("http://192.0.2.1:8787" in said && "needs to be told its address" in said && "RELAYARR_" !in said, said)
         }
         assertEquals(code, code())
         assertTrue(connector.pairings.pairings.isEmpty())
@@ -356,7 +356,7 @@ class ProtocolRoutesTest {
             val code = code()
             val response = pairRaw(request(code, address = "http://127.0.0.1:9999"))
             refused(response, HttpStatusCode.BadRequest, "bad_request")
-            assertTrue("tell Relayarr" in response.bodyAsText() && "RELAYARR_" !in response.bodyAsText())
+            assertTrue("needs to be told its address" in response.bodyAsText() && "RELAYARR_" !in response.bodyAsText())
             assertEquals(code, code())
         }
         withConnector(addresses = relayarr.pairing.CouchdogAddresses(listOf("http://127.0.0.1:9999"), forwarding = on)) {

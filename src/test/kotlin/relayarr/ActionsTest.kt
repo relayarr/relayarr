@@ -582,7 +582,7 @@ class ActionsTest {
         val said = actions.deleteTitle(id)
         assertEquals(listOf("DELETE /movie/$id"), app.commands)
         assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool(), "unmonitored before it went")
-        assertTrue("downloads couldn't be stopped" in said.said)
+        assertTrue("Couldn't stop some of its downloads." in said.said)
         assertFalse("HTTP" in said.said || "500" in said.said)
     }
 
@@ -596,7 +596,7 @@ class ActionsTest {
         val actions = RadarrActions(app.client, null)
         actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
         app.justGrabbed += downloadOf(81, "movieId")
-        assertEquals("Pulp Fiction isn't being got any more; what's on disk stays.", actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
+        assertEquals("Pulp Fiction won't be downloaded. Files you have are kept.", actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
         app.justGrabbed += downloadOf(82, "movieId")
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
         assertEquals(
@@ -611,7 +611,7 @@ class ActionsTest {
         val actions = RadarrActions(app.client, null)
         actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
         app.refreshHangs = true
-        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        assertTrue("Couldn't stop some of its downloads." in actions.deleteTitle(1).said)
         assertEquals("DELETE /movie/1", app.commands.last())
     }
 
@@ -663,7 +663,7 @@ class ActionsTest {
         // One that goes on and on: deleted, and said. Another film's is no matter.
         app.searches += search(6, "MoviesSearch", """"movieIds":[1,2]""")
         app.searchLooks = Int.MAX_VALUE
-        assertEquals("Pulp Fiction is deleted. It was still being searched for, so a download of it may start: stop it in your downloader.", actions.deleteTitle(1).said)
+        assertEquals("Pulp Fiction is deleted. A search for it was still running, so it may start downloading. If it does, stop it in your download app.", actions.deleteTitle(1).said)
         app.searches[0] = search(7, "MoviesSearch", """"movieIds":[2]""")
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
     }
@@ -681,7 +681,7 @@ class ActionsTest {
             search(9, "SeasonSearch", """"seriesId":2,"seasonNumber":1""", "queued"),
         )
         app.searchLooks = Int.MAX_VALUE
-        assertEquals("Season 1 of Show isn't being got any more; what's on disk stays.", SonarrActions(app.client, null).stop(StopRequest(ids = mapOf("tvdb" to "9"), season = 1)).said)
+        assertEquals("Season 1 of Show won't be downloaded. Files you have are kept.", SonarrActions(app.client, null).stop(StopRequest(ids = mapOf("tvdb" to "9"), season = 1)).said)
         assertEquals(listOf("DELETE /command/5", "DELETE /command/6"), app.commands.filter { it.startsWith("DELETE") })
     }
 
@@ -714,13 +714,13 @@ class ActionsTest {
     fun `a download its downloader doesn't answer for is said when its film is deleted, where it can still be stopped`() = runTest {
         val (app, actions) = grabbedBy("SAB")
         app.downloaderFails["SAB"] = unreachable
-        assertEquals("Pulp Fiction is deleted. Some of its downloads couldn't be stopped, so they may still be running: stop them in your downloader.", actions.deleteTitle(1).said)
-        assertTrue("stop them in Radarr's queue" in actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
+        assertEquals("Pulp Fiction is deleted. Couldn't stop some of its downloads. Stop them in your download app.", actions.deleteTitle(1).said)
+        assertTrue("top them in Radarr" in actions.stop(StopRequest(ids = mapOf("tmdb" to "680"))).said)
         app.downloaderFails.clear()
         app.refreshEnds = "failed"
-        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        assertTrue("Couldn't stop some of its downloads." in actions.deleteTitle(1).said)
         val (_, off) = grabbedBy("Off")
-        assertTrue("may still be running" in off.deleteTitle(1).said)
+        assertTrue("Couldn't stop some of its downloads." in off.deleteTitle(1).said)
     }
 
     @Test
@@ -736,7 +736,7 @@ class ActionsTest {
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
         // Set up wrong and given up on for a while: the test doesn't end that, so the queue still leaves it out.
         app.items["/health"] = mutableListOf(Json.parseToJsonElement("""{"source":"DownloadClientStatusCheck","type":"error"}""").jsonObject)
-        assertTrue("may still be running" in actions.deleteTitle(1).said)
+        assertTrue("Couldn't stop some of its downloads." in actions.deleteTitle(1).said)
     }
 
     @Test
@@ -757,7 +757,7 @@ class ActionsTest {
         actions.get(GetRequest(ids = mapOf("tmdb" to "680")))
         app.searches += search(5, "MissingMoviesSearch", "\"monitored\":true")
         app.searchLooks = 100
-        assertEquals("Pulp Fiction is deleted. Radarr is searching for everything that's missing, so a download of it may start: stop it in your downloader.", actions.deleteTitle(1).said)
+        assertEquals("Pulp Fiction is deleted. Radarr is searching for everything that's missing, so it may start downloading. If it does, stop it in your download app.", actions.deleteTitle(1).said)
         assertEquals(99, app.searchLooks, "looked at once")
         app.searches[0] = search(6, "MissingMoviesSearch", "\"monitored\":true", "queued")
         assertEquals("Pulp Fiction is deleted.", actions.deleteTitle(1).said)
@@ -784,7 +784,7 @@ class ActionsTest {
         val said = actions.deleteTitle(id)
         assertEquals(listOf(71), app.queue.mapNotNull { it["id"].int() })
         assertEquals("DELETE /series/$id", app.commands.last())
-        assertTrue("downloads couldn't be stopped" in said.said)
+        assertTrue("Couldn't stop some of its downloads." in said.said)
         assertFalse("HTTP" in said.said || "500" in said.said)
     }
 
@@ -803,7 +803,7 @@ class ActionsTest {
             val said = actions.deleteTitle(id)
             assertEquals(listOf("DELETE /movie/$id"), app.commands)
             assertEquals(false, app.items.getValue("/movie").single()["monitored"].bool(), "unmonitored before it went")
-            assertTrue("downloads couldn't be stopped" in said.said)
+            assertTrue("Couldn't stop some of its downloads." in said.said)
             assertFalse("Connection" in said.said || "timeout" in said.said.lowercase())
         }
     }

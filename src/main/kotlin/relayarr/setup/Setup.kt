@@ -225,14 +225,14 @@ class Setup(
                     throw e
                 } catch (e: Final) {
                     if (repairing) toldByRepair += recipe.app
-                    failed[recipe.app] = "Relayarr couldn't finish setting up ${recipe.app}. Relayarr's page has the details."
+                    failed[recipe.app] = "Couldn't finish setting up ${recipe.app}. Relayarr's page has the details."
                     details[recipe.app] = "${recipe.app}: ${e.message}"
                     log.warn("{}: {}", recipe.app, e.message)
                     return
                 } catch (e: Exception) {
                     if (repairing) toldByRepair += recipe.app
-                    failed[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}. Relayarr's page has the details."
-                    else "Relayarr couldn't finish setting up ${recipe.app}: it tries again by itself."
+                    failed[recipe.app] = if (repairing) "Couldn't repair ${recipe.app}. Relayarr's page has the details."
+                    else "Couldn't finish setting up ${recipe.app}. Retrying automatically."
                     details[recipe.app] = if (repairing) "Relayarr couldn't repair ${recipe.app}: ${said(e)}" else "Relayarr couldn't set ${recipe.app} up: ${said(e)}"
                     if (++attempt >= tries) {
                         log.warn("Couldn't set {} up: {}", recipe.app, said(e))

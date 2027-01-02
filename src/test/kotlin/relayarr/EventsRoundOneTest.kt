@@ -158,7 +158,7 @@ class EventsRoundOneTest {
         val watch = HistoryCatchUp(listOf(app), events, dir)
         watch.look(app)
         val said = watch.problemsFor("shows").single()
-        assertEquals("Relayarr can't read Sonarr's history, so some news may be missed.", said)
+        assertEquals("Can't read Sonarr's history. Some notifications may be missed.", said)
         assertEquals(emptyList(), watch.problemsFor("films"))
         refuse = false
         watch.look(app)

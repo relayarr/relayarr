@@ -41,12 +41,12 @@ elif command -v podman >/dev/null 2>&1; then
   engine=podman
   if command -v podman-compose >/dev/null 2>&1; then compose="podman-compose"; else compose="podman compose"; fi
 else
-  echo "Relayarr runs in a container: install Docker (https://docs.docker.com/engine/install/) or Podman first." >&2
+  echo "Relayarr needs Docker or Podman. Install one, then run this again. https://docs.docker.com/engine/install/" >&2
   exit 1
 fi
 
 if [ "$dry_run" = 0 ] && ! $compose version >/dev/null 2>&1; then
-  echo "Relayarr starts with Compose, which isn't installed for $engine: install Docker Compose or podman-compose first." >&2
+  echo "Relayarr needs Docker Compose or podman-compose. Install one, then run this again." >&2
   exit 1
 fi
 
@@ -109,14 +109,14 @@ for app in sonarr radarr prowlarr sabnzbd; do
   upper=$(echo "$app" | tr '[:lower:]' '[:upper:]')
   found_url=""; found_key=""; found_how=""
   if find_container "$app" || { [ -z "$only" ] && find_native "$app"; }; then
-    if [ -n "$found_key" ]; then said="key read from its config"; else said="key not readable: give it on Relayarr's page"; fi
-    echo "Found $app at $found_url ($found_how; $said)."
+    case "$app" in sabnzbd) title=SABnzbd ;; *) title=$(echo "$app" | sed 's/^./\U&/') ;; esac
+    echo "Found $title on this computer. Relayarr will offer to use it."
+    case "$found_how" in *"not published"*) echo "Relayarr can't reach it yet. Put $title and Relayarr on the same container network." ;; esac
     any_found=1
     note "${upper}_URL" "$found_url"
     note "${upper}_API_KEY" "$found_key"
     note "${upper}_FOUND" "$found_how"
   else
-    echo "No $app found: Relayarr can install its own."
     note "${upper}_URL" ""
     note "${upper}_API_KEY" ""
     note "${upper}_FOUND" ""
@@ -145,7 +145,7 @@ if [ ! -f .env ]; then
     if [ -d "$candidate" ]; then suggested=$candidate; break; fi
   done
   if [ -z "$media" ] && [ -t 0 ]; then
-    printf 'The folder your library is on (its own disk, with room for downloads) [%s]: ' "$suggested"
+    printf 'Which folder should your movies and shows go in? [%s]: ' "$suggested"
     read -r media
   fi
   media="${media:-$suggested}"
@@ -182,7 +182,7 @@ want_paths=""
 if [ "$any_found" = 0 ] && [ "$couchdog_container" = 0 ]; then
   case "$library" in
     /data) ;;
-    *,*) echo "Not telling Relayarr where your library is for Couchdog: the folder's name has a comma in it. Add it under Plays from in Couchdog if needed." ;;
+    *,*) echo "Couchdog may not find your library, because its folder's name has a comma. Add the folder in Couchdog, under Plays from." ;;
     /?*) want_paths="/data=$library" ;;
   esac
 fi
@@ -258,14 +258,8 @@ export RELAYARR_CODE
 $compose up -d --build
 port=$(sed -n 's/^RELAYARR_PUBLISH=\([0-9]*\):.*/\1/p' .env | tail -n 1)
 echo
-# HTTPS as published: the host port of RELAYARR_PUBLISH_HTTPS (long or short form), else RELAYARR_HTTPS_PORT's.
-https_publish=$(sed -n 's/^RELAYARR_PUBLISH_HTTPS=//p' .env | tail -n 1)
-https_port=$(echo "$https_publish" | awk -F: '{ if (NF >= 2) print $(NF - 1) }')
-[ -n "$https_port" ] || https_port=$(sed -n 's/^RELAYARR_HTTPS_PORT=\([0-9][0-9]*\)$/\1/p' .env | tail -n 1)
 echo "Relayarr is running. To finish setting it up, open:"
 echo "  http://$host_ip:${port:-8789}/welcome?code=$setup_code"
 if grep -qiE '^RELAYARR_HTTPS(_PORT)?=(off|false|no|none|0)$' .env; then
-  echo "HTTPS is off: only a Couchdog on this same machine can connect to it."
-else
-  echo "Couchdog on another machine connects to it over HTTPS, at https://$host_ip:${https_port:-8790} (its Connect page says how)."
+  echo "Only a Couchdog on this computer can connect. HTTPS is off."
 fi

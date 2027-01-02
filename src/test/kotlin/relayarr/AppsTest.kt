@@ -378,7 +378,7 @@ class AppsTest {
         val trying = kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { wrong.fetch() }
         withTimeout(10.seconds) { while (wrong.state !is AppFetch.State.Failed) delay(10) }
         trying.cancel()
-        assertTrue((wrong.state as AppFetch.State.Failed).why.contains("aren't the build pinned"))
+        assertFalse((wrong.state as AppFetch.State.Failed).forGood, "fetched again")
         assertFalse(wrong.isReady())
     }
 
@@ -463,7 +463,7 @@ class AppsTest {
         // Downgraded: the older pin is refused on data 4.1 has run on.
         val older = relayarr.apps.OwnApps(setOf(OwnApp.SONARR), data, http, Supervisor(scope), "python3", manifest = mapOf("sonarr" to old), platform = "linux-x64", scope = scope)
         val refused = older.versionCheck(OwnApp.SONARR, older.readyBuild(OwnApp.SONARR))
-        assertEquals("its data is from Sonarr 4.1.0, and this Relayarr pins 4.0.1: a Relayarr at least as new runs it", refused)
+        assertEquals("Can't start Sonarr. Its data is from a newer version. Update Relayarr.", refused)
         assertTrue(relayarr.apps.OwnApps.compareVersions("4.0.20.3014", "4.1") < 0)
         assertTrue(relayarr.apps.OwnApps.compareVersions("7.0.10", "7.0.9") > 0)
         scope.cancel()

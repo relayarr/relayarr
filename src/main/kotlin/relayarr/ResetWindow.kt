@@ -55,7 +55,7 @@ class ResetWindow(private val settings: SettingsStore, private val address: Stri
         }
 
         val form = column()
-        form.add(text("Set a new password for Relayarr's admin account. Everyone signed in is signed out."))
+        form.add(text("Set a new password for Relayarr. Everyone will be signed out."))
         val username = JTextField(settings.get().account?.username ?: "admin")
         val password = JPasswordField()
         val confirm = JPasswordField()
@@ -71,7 +71,7 @@ class ResetWindow(private val settings: SettingsStore, private val address: Stri
         frame.rootPane.defaultButton = reset
         reset.addActionListener {
             val problem = when {
-                username.text.isBlank() -> "Give a username."
+                username.text.isBlank() -> "Enter a username."
                 else -> Passwords.problem(String(password.password), String(confirm.password))
             }
             if (problem != null) {
@@ -186,10 +186,9 @@ class ResetWindow(private val settings: SettingsStore, private val address: Stri
                 it is java.nio.file.AccessDeniedException || it is SecurityException || it.message.orEmpty().contains("denied", ignoreCase = true)
             }
             return if (denied) {
-                "The password wasn't changed: Windows didn't let this window change Relayarr's settings. " +
-                    "Restart this PC, then choose Relayarr › Reset password in the Start menu again."
+                "Couldn't change the password. Restart this PC, then try again."
             } else {
-                "The password wasn't changed: ${failed.message ?: failed.javaClass.simpleName}"
+                "Couldn't change the password. ${failed.message ?: failed.javaClass.simpleName}"
             }
         }
 
