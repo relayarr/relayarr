@@ -192,10 +192,11 @@ class Config(env: Map<String, String>) {
      */
     private val downloads: String? = env["RELAYARR_DOWNLOADS_FOLDER"]?.takeIf { it.isNotBlank() }
 
-    /** [name] beside [folder], on its drive. */
+    /** [name] beside [folder], on its drive; in it, where it's a whole share (`\\nas\movies`), with nothing beside it. */
     private fun beside(folder: String, name: String): String {
         val end = folder.trimEnd('/', '\\')
-        return join(end.substring(0, end.indexOfLast { it == '/' || it == '\\' }.coerceAtLeast(0)).ifEmpty { if (windows) "" else "/" }, name)
+        if (WHOLE_SHARE.matches(end)) return join(end, name)
+        return join(end.substring(0, end.indexOfLast { it == '/' || it == '\\' }.coerceAtLeast(0)), name)
     }
 
     val usenetFolder: String = env["RELAYARR_USENET_FOLDER"]?.takeIf { it.isNotBlank() } ?: downloads ?: join(appMedia, "usenet")
@@ -295,6 +296,7 @@ class Config(env: Map<String, String>) {
         private const val MAX_PORT = 65535
         /** Named for Relayarr, as it's beside the person's own folders. */
         const val RECYCLE = "Relayarr deleted files"
+        private val WHOLE_SHARE = Regex("""[\\/]{2}[^\\/]+[\\/][^\\/]+""")
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
         /** A Mac's library folder: the one given, else `Media` in the home folder, where Couchdog's own is by default. One that isn't
          * a whole path would be a folder in Relayarr's own program, which an update or an uninstall deletes. */

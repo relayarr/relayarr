@@ -69,6 +69,6 @@
        person has set up a new one (settings, notsetup). -->
   <movedfrom service="Relayarr" program="%ProgramFiles%\Relayarr" data="%ProgramData%\Relayarr" appid="{5C3B8E2A-7F14-4C2B-9E61-2B7D0A9F4E31}"
     updatetask="\Relayarr\Update" firewallrule="Relayarr" shortcuts="Relayarr\Open.url;Relayarr\Show log.lnk;Relayarr\Reset password.lnk"
-    settingsfile="relayarr.env" folders="RELAYARR_MEDIA;RELAYARR_TV_FOLDER;RELAYARR_MOVIES_FOLDER;RELAYARR_RECYCLE_FOLDER;RELAYARR_USENET_FOLDER" sharedwith="Couchdog" notcopied="launcher\run;tmp" marker="moved-to-sign-in"
+    settingsfile="relayarr.env" folders="RELAYARR_MEDIA;RELAYARR_TV_FOLDER;RELAYARR_MOVIES_FOLDER;RELAYARR_RECYCLE_FOLDER;RELAYARR_USENET_FOLDER;RELAYARR_DOWNLOADS_FOLDER" sharedwith="Couchdog" notcopied="launcher\run;tmp" marker="moved-to-sign-in"
     settings="settings.json" notsetup="setup-code" movedfrom="moved-from"/>
 </starter>
