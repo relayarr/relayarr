@@ -22,6 +22,7 @@ class RadarrFilms(
     override val actions: relayarr.arr.Actions? = null,
     newTitles: NewTitles = NewTitles(radarr, paths),
     override val own: Boolean = false,
+    override val folderNotes: relayarr.source.FolderNotes = relayarr.source.FolderNotes(),
 ) : Arr(radarr, paths, newTitles), Source {
     override val kind = "movie"
     override val name = "Movies"

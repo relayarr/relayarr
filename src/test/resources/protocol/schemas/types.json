@@ -741,10 +741,146 @@
         "from": {
           "type": "integer",
           "minimum": 1
+        },
+        "folders": {
+          "$ref": "types.json#/$defs/Folders",
+          "properties": {
+            "titles": {
+              "minItems": 1
+            }
+          }
         }
       },
       "required": [
         "error"
+      ]
+    },
+    "Folder": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "types.json#/$defs/Kind"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "not": {
+            "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+          }
+        },
+        "unmapped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ]
+    },
+    "Folders": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Folder"
+          },
+          "maxItems": 200
+        },
+        "skip": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "not": {
+              "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+            }
+          },
+          "maxItems": 200
+        },
+        "change": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "string",
+              "pattern": "^/([!-.0-\\[\\]-~][!-\\[\\]-~]*)?$",
+              "maxLength": 2000
+            },
+            "said": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "not": {
+                "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+              }
+            }
+          },
+          "required": [],
+          "anyOf": [
+            {
+              "required": [
+                "page"
+              ]
+            },
+            {
+              "required": [
+                "said"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    },
+    "Problem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "maxLength": 64
+        },
+        "said": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "not": {
+            "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+          }
+        },
+        "retrying": {
+          "type": "boolean"
+        },
+        "action": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "not": {
+                "pattern": "[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]"
+              }
+            },
+            "page": {
+              "type": "string",
+              "pattern": "^/([!-.0-\\[\\]-~][!-\\[\\]-~]*)?$",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "label",
+            "page"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "said"
       ]
     }
   }

@@ -37,7 +37,7 @@ jobs:
   conformance:
     runs-on: ubuntu-latest
     env:
-      PROTOCOL_REF: v1.r10
+      PROTOCOL_REF: 2a54df901302f28b9ba5595439b332525ca9e075
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

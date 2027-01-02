@@ -18,6 +18,9 @@ class PathMap(mappings: List<Pair<String, String>> = emptyList()) {
         return appPath
     }
 
+    /** Whether a mapping says where [spacePath] is for Couchdog. */
+    fun reaches(spacePath: String): Boolean = mappings.any { (_, space) -> isIn(spacePath, space) }
+
     /** A mapping read from the setting, or the empty one and why the setting was [ignored] (null when it was fine). */
     class Read(val map: PathMap, val ignored: String?)
 
@@ -58,7 +61,14 @@ class PathMap(mappings: List<Pair<String, String>> = emptyList()) {
             return isInNormal(path, folder)
         }
 
-        private fun windows(path: String): Boolean = DRIVE.containsMatchIn(path) || path.startsWith("\\\\")
+        /** Whether [a] and [b] are one folder, however they end and, on Windows, whatever their case. */
+        fun same(a: String, b: String): Boolean = a.trimEnd('/', '\\').let { x -> b.trimEnd('/', '\\').let { y -> isIn(x, y) && isIn(y, x) } }
+
+        /** Whether [path] is on a network share, as Windows writes it: the same folder from any computer. */
+        fun shared(path: String): Boolean = path.startsWith("\\\\")
+
+        /** Whether [path] is written as Windows writes one. */
+        fun windows(path: String): Boolean = DRIVE.containsMatchIn(path) || path.startsWith("\\\\")
 
         private val DRIVE = Regex("^[A-Za-z]:")
 

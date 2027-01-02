@@ -22,7 +22,7 @@ val ProtocolJson = Json {
 val SPOKEN_MAJORS = listOf(1)
 
 /** The revision of the spec this connector was written to (spec §3). */
-const val REVISION = 10
+const val REVISION = 11
 
 /** `handshake.json`: `GET /couchdog/source`. */
 @Serializable
@@ -162,7 +162,33 @@ data class Said(val said: String, val details: kotlinx.serialization.json.JsonEl
 
 /** `types.json#/$defs/Error`. */
 @Serializable
-data class WireError(val error: String, val said: String? = null, val from: Long? = null)
+data class WireError(val error: String, val said: String? = null, val from: Long? = null, val folders: Folders? = null)
+
+/**
+ * `types.json#/$defs/Folders` (revision 11, spec §5): in a `path_mismatch`, every folder Couchdog doesn't have; in
+ * health, every one the source uses. [skip]: those Relayarr's apps write to that hold no titles.
+ */
+@Serializable
+data class Folders(val titles: List<Folder>, val skip: List<String> = emptyList(), val change: ChangeFolders? = null)
+
+/** A folder titles are put or kept in. [unmapped]: its path is the app's own view, which may be another where Couchdog is. */
+@Serializable
+data class Folder(val kind: String, val path: String, val unmapped: Boolean? = null)
+
+/** How someone changes the folders: a [page] of Relayarr's, or a sentence on where. */
+@Serializable
+data class ChangeFolders(val page: String? = null, val said: String? = null)
+
+/** `calls.json#/$defs/FoldersRequest`: Couchdog's folders now, in place of those it paired with. */
+@Serializable
+data class FoldersRequest(val space: PathSpace)
+
+/** `calls.json#/$defs/FoldersAnswer`: each paired source's root folders that Couchdog has. */
+@Serializable
+data class FoldersAnswer(val sources: List<SourceRoots>)
+
+@Serializable
+data class SourceRoots(val key: String, val roots: List<String>)
 
 @Serializable
 data class TitlePage(val titles: List<Title>, val next: Int? = null)
@@ -195,6 +221,8 @@ data class Health(
     val said: List<String> = emptyList(),
     val reachesCouchdog: Boolean,
     val eventsSent: Map<String, Long> = emptyMap(),
+    /** The folders the source uses (revision 11). */
+    val folders: Folders? = null,
 )
 
 /** `calls.json#/$defs/EventPage`, before events exist: never anything in it. */

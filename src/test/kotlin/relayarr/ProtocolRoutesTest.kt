@@ -166,7 +166,7 @@ class ProtocolRoutesTest {
     }
 
     @Test
-    fun `health says needs_setup while the household has something to give, and problems when something's wrong too`() =
+    fun `health says needs_setup while the household has something to give, whatever else is wrong`() =
         withConnector(needsSetup = { listOf("Add an indexer and a Usenet provider on Relayarr's Setup page.") }) {
             val token = pair().token
             // Sonarr saying it has no indexer is what the setup line says already: said once.
@@ -175,7 +175,9 @@ class ProtocolRoutesTest {
             assertEquals("needs_setup", health["state"]!!.jsonPrimitive.content)
             assertEquals("Add an indexer and a Usenet provider on Relayarr's Setup page.", health["said"]!!.jsonArray.single().jsonPrimitive.content)
             shows.problems = listOf("Sonarr can't reach its indexer.")
-            assertEquals("problems", read(token, "health", "Health")["state"]!!.jsonPrimitive.content)
+            val both = read(token, "health", "Health")
+            assertEquals("needs_setup", both["state"]!!.jsonPrimitive.content)
+            assertTrue("Sonarr can't reach its indexer." in both["said"]!!.jsonArray.map { it.jsonPrimitive.content })
             shows.problems = emptyList()
         }
 
@@ -368,7 +370,7 @@ class ProtocolRoutesTest {
         val text = test.client.get("/couchdog/source").bodyAsText()
         Schemas.check("handshake.json", text)
         val handshake = Json.parseToJsonElement(text).jsonObject
-        assertEquals(10, handshake["revision"]!!.jsonPrimitive.int)
+        assertEquals(11, handshake["revision"]!!.jsonPrimitive.int)
         val pairing = handshake["pairing"]!!.jsonObject
         assertEquals("/", pairing["page"]!!.jsonPrimitive.content)
         assertNull(pairing["port"])
@@ -464,6 +466,77 @@ class ProtocolRoutesTest {
         assertTrue("/data/tv" in response.bodyAsText())
         // Inside one of Couchdog's, by whole segments, is fine.
         pair(request(code(), roots = """["/data","/elsewhere"]"""))
+    }
+
+    private suspend fun HttpResponse.folders(): JsonObject = Json.parseToJsonElement(bodyAsText()).jsonObject.getValue("folders").jsonObject
+
+    private fun JsonObject.titles() = getValue("titles").jsonArray.map { it.jsonObject.getValue("kind").jsonPrimitive.content to it.jsonObject.getValue("path").jsonPrimitive.content }
+
+    private fun JsonObject.skip() = getValue("skip").jsonArray.map { it.jsonPrimitive.content }
+
+    @Test
+    fun `every folder Couchdog doesn't have is named at once, and only after the right code`() = withConnector {
+        shows.roots = listOf("/data/tv", "/more/tv")
+        shows.folderNotes = relayarr.source.FolderNotes(listOf("/data/usenet/incomplete", "/more"), "Change them in Sonarr.")
+        val code = code()
+        val wrong = if (code == "000000") "000001" else "000000"
+        assertTrue("folders" !in pairRaw(request(wrong, roots = """["/data/tv"]""")).bodyAsText())
+        val response = pairRaw(request(code, roots = """["/data/tv"]"""))
+        refused(response, HttpStatusCode.Conflict, "path_mismatch")
+        val folders = response.folders()
+        assertEquals(listOf("show" to "/more/tv", "movie" to "/data/movies"), folders.titles())
+        // One that holds a folder of titles is never to be skipped.
+        assertEquals(listOf("/data/usenet/incomplete"), folders.skip())
+        assertEquals("Change them in Sonarr. Change them in the app.", folders.getValue("change").jsonObject.getValue("said").jsonPrimitive.content)
+        assertTrue("/more/tv and /data/movies" in response.bodyAsText(), "in its words too, for an older Couchdog")
+        // Added there, the same code pairs.
+        pair(request(code, roots = """["/data/tv","/more/tv","/data/movies"]"""))
+    }
+
+    @Test
+    fun `health says every folder in use, whatever its state, and one chosen that isn't used yet`() = withConnector {
+        val token = pair().token
+        shows.next = "/new/tv"
+        shows.folderNotes = relayarr.source.FolderNotes(listOf("/recycle"), unmapped = { _, here -> assertTrue(here, "on this computer"); true })
+        shows.problems = listOf("Sonarr isn't answering.")
+        val folders = read(token, "health", "Health").getValue("folders").jsonObject
+        assertEquals(listOf("show" to "/data/tv", "show" to "/new/tv"), folders.titles())
+        assertEquals(listOf(null, true), folders.getValue("titles").jsonArray.map { it.jsonObject["unmapped"]?.jsonPrimitive?.content?.toBoolean() }, "what Couchdog plays from is the same to both")
+        assertEquals(emptyList(), folders.skip(), "it may be another folder there")
+        shows.roots = emptyList()
+        shows.next = null
+        assertEquals(emptyList(), read(token, "health", "Health").getValue("folders").jsonObject.titles())
+    }
+
+    @Test
+    fun `told that Couchdog's folders changed, it answers its own among them, and new titles follow`() = withConnector {
+        val token = pair().token
+        suspend fun tell(vararg roots: String, with: String? = token) = test.client.post("/couchdog/v1/folders") {
+            with?.let { bearerAuth(it) }
+            contentType(ContentType.Application.Json)
+            setBody("""{"space":{"kind":"library","roots":[${roots.joinToString(",") { "\"$it\"" }}]}}""")
+        }
+        suspend fun told(vararg roots: String): List<List<String>> {
+            val text = tell(*roots).also { assertEquals(HttpStatusCode.OK, it.status) }.bodyAsText()
+            Schemas.check("calls.json#/\$defs/FoldersAnswer", text)
+            return Json.parseToJsonElement(text).jsonObject.getValue("sources").jsonArray.map { s -> s.jsonObject.getValue("roots").jsonArray.map { it.jsonPrimitive.content } }
+        }
+        refused(tell("/data", with = null), HttpStatusCode.Unauthorized, "unauthorized")
+        refused(tell("/data", with = "no-such-token"), HttpStatusCode.Unauthorized, "unauthorized")
+        refused(tell(), HttpStatusCode.BadRequest, "bad_request")
+        assertTrue(!connector.pairings.follows)
+
+        shows.roots = listOf("/data/tv", "/new/tv")
+        assertEquals(1, connector.pairings.without("shows", "/new/tv").size)
+        assertEquals(listOf(listOf("/data/tv", "/new/tv"), listOf("/data/movies")), told("/data", "/new"))
+        assertEquals(emptyList(), connector.pairings.without("shows", "/new/tv"))
+        assertTrue(connector.pairings.follows)
+        assertEquals(StateStore(dir).load().pairings, connector.pairings.pairings, "kept")
+
+        // None left there: nothing is refused, and the app is still known for the same one.
+        assertEquals(listOf(emptyList(), emptyList()), told("/elsewhere"))
+        connector.pairings.disconnect()
+        pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true}]""", roots = """["/data","/new"]"""))
     }
 
     @Test

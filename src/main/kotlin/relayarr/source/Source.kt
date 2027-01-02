@@ -78,4 +78,13 @@ interface Source {
 
     /** The folders its titles are kept in, in the connector's path space. */
     suspend fun roots(): List<String>
+
+    /**
+     * [roots], and the folder new titles are to go in where it isn't one yet: as last known while its app isn't answering,
+     * and null when it hasn't answered yet.
+     */
+    suspend fun folders(): List<String>?
+
+    /** What it says of its folders beside where its titles are. */
+    val folderNotes: FolderNotes get() = FolderNotes()
 }

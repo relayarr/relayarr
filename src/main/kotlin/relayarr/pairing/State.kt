@@ -57,6 +57,10 @@ data class Pairing(
     val pairedAt: String,
     val space: PathSpace,
     val sources: List<PairedSource>,
+    /** Whether that Couchdog is on this computer; absent for a pairing made before it was kept. */
+    val here: Boolean? = null,
+    /** Whether it has said what its folders are since (revision 11): it does each time they change, with no new pairing. */
+    val follows: Boolean = false,
 ) {
     /** Where its events go. */
     val eventsAddress: String get() = sendTo ?: address
@@ -65,9 +69,13 @@ data class Pairing(
 /**
  * A source of a pairing: its [key], the [sourceId] Couchdog gave it, its event [stream], the [roots] it answered with,
  * the [app] it was pointed at, and whether that was Relayarr's [own] (each absent for a pairing made before it was kept).
+ * [library]: every root folder its app had when Couchdog last said what its own are, where that's more than [roots].
  */
 @Serializable
-data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>, val app: String? = null, val own: Boolean? = null)
+data class PairedSource(val key: String, val sourceId: String, val stream: String, val roots: List<String>, val app: String? = null, val own: Boolean? = null, val library: List<String>? = null) {
+    /** Every root folder its app was last known to have. */
+    val had: List<String> get() = library ?: roots
+}
 
 /**
  * [State] in `state.json` in [folder]: written whole beside the old one and moved into its place, readable by its owner

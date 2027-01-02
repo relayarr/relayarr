@@ -92,6 +92,19 @@ class NewTitlesTest {
     }
 
     @Test
+    fun `a Couchdog that says when its folders change is never to be connected again`() = runTest {
+        val add = "In Couchdog, add D:\\Movies under Plays from in This Couchdog. New movies then go there."
+        assertEquals(
+            "New movies still go to C:\\Media\\movies, because Couchdog doesn't play from D:\\Movies yet. $add",
+            NewTitles(radarr(old, new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
+        )
+        assertEquals(
+            "Couchdog won't show new movies. They go to D:\\Movies, which it doesn't play from. $add",
+            NewTitles(radarr(new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
+        )
+    }
+
+    @Test
     fun `two Couchdogs are told apart`() = runTest {
         val without = { folder: String -> if (PathMap.isIn(folder, old)) emptyList() else listOf("the Couchdog at http://192.0.2.1:8787", "the Couchdog at http://192.0.2.2:8787") }
         val both = "the Couchdog at http://192.0.2.1:8787 and the Couchdog at http://192.0.2.2:8787"

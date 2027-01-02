@@ -106,6 +106,12 @@ class CouchdogAddresses(
         )
     }
 
+    /** Whether the Couchdog events go to at [sendTo] is on this computer: in a container, in the same one. */
+    fun here(sendTo: String): Boolean {
+        val host = runCatching { URI(sendTo) }.getOrNull()?.host?.removeSurrounding("[", "]") ?: return false
+        return loopback(host) || literal(host)?.let { it in own().map(::canonical) } == true
+    }
+
     companion object {
         const val SETTING = "RELAYARR_COUCHDOG_ADDRESSES"
 

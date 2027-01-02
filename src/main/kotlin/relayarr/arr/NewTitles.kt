@@ -21,7 +21,12 @@ class NewTitles(
     private val chosen: String? = null,
     /** The Couchdogs that weren't connected with a folder (in Couchdog's space), as the page calls them. */
     private val without: (String) -> List<String> = { emptyList() },
+    /** Whether every Couchdog says when its folders change, so none has to be connected again. */
+    private val follows: () -> Boolean = { false },
 ) {
+    /** The folder [chosen], in Couchdog's space. */
+    val chosenInSpace: String? get() = chosen?.let(paths::toSpace)
+
     /** A root folder of the app's, and how much is free there, where it says. */
     private class Root(val path: String, val free: Long?)
 
@@ -32,9 +37,14 @@ class NewTitles(
     suspend fun folderOrRefuse(): String = folder() ?: throw Refusal.notReady("${client.name} has no root folder yet.")
 
     /** Why new titles don't go in the folder [chosen], or go where Couchdog ignores them. In Couchdog's space. */
-    class Waiting(private val app: String, val chosen: String, val used: String?, private val missing: Boolean, private val withoutChosen: List<String>, private val withoutUsed: List<String>) {
+    class Waiting(private val app: String, val chosen: String, val used: String?, private val missing: Boolean, private val withoutChosen: List<String>, private val withoutUsed: List<String>, private val follows: Boolean = false) {
         /** For Relayarr's page, of its [titles] ("movies"). */
         fun said(titles: String): String {
+            if (follows && !missing) {
+                val add = "In Couchdog, add $chosen under Plays from in This Couchdog. New $titles then go there."
+                return if (withoutUsed.isEmpty()) "New $titles still go to $used, because Couchdog doesn't play from $chosen yet. $add"
+                else "Couchdog won't show new $titles. They go to $used, which it doesn't play from. $add"
+            }
             val connect = "In Couchdog, make sure $chosen is under Plays from in This Couchdog. Then choose Disconnect on this page, and connect Couchdog again."
             return when {
                 missing && used == null -> "$app can't use $chosen, so it has no folder for new $titles. $CHECK"
@@ -61,7 +71,7 @@ class NewTitles(
         val missing = roots.none { same(it.path, chosen) }
         val withoutChosen = without(paths.toSpace(chosen))
         if (!missing && withoutChosen.isEmpty()) return null
-        return Waiting(client.name, paths.toSpace(chosen), used?.let(paths::toSpace), missing, withoutChosen, used?.let(::withoutRoot).orEmpty())
+        return Waiting(client.name, paths.toSpace(chosen), used?.let(paths::toSpace), missing, withoutChosen, used?.let(::withoutRoot).orEmpty(), follows())
     }
 
     /** A drive ([path]: where it starts, in Couchdog's space) with new titles going to [folder] on it. */
@@ -112,7 +122,6 @@ class NewTitles(
 
         private fun trimmed(path: String): String = path.trimEnd('/', '\\')
 
-        /** Whether [a] and [b] are one folder, however they end and, on Windows, whatever their case. */
-        private fun same(a: String, b: String): Boolean = trimmed(a).let { x -> trimmed(b).let { y -> PathMap.isIn(x, y) && PathMap.isIn(y, x) } }
+        private fun same(a: String, b: String): Boolean = PathMap.same(a, b)
     }
 }

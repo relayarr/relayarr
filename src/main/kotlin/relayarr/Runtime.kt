@@ -29,8 +29,12 @@ import relayarr.events.EventLog
 import relayarr.events.Events
 import relayarr.events.HistoryCatchUp
 import relayarr.events.Seen
+import relayarr.pairing.CouchdogAddresses
+import relayarr.pairing.Forwarding
 import relayarr.pairing.Pairings
 import relayarr.setup.Setup
+import relayarr.source.FolderNotes
+import relayarr.source.PathMap
 import relayarr.source.Source
 
 /**
@@ -73,6 +77,7 @@ class Runtime(
     private val delivery: Delivery,
     private val eventsFolder: java.nio.file.Path,
     private val scope: CoroutineScope,
+    private val inContainer: Boolean = Forwarding.runningInContainer(),
 ) {
     private val lock = Mutex()
     private var job: Job? = null
@@ -172,6 +177,33 @@ class Runtime(
         CoroutineScope(scope.coroutineContext + current).launch { setup.run() }.join()
     }
 
+    /** What [app]'s source (answering at [url]) says of its folders beside where its titles are. */
+    private fun folderNotes(config: Config, app: OwnApp, url: String): FolderNotes {
+        val ours = own.runs(app)
+        val skip = buildList {
+            // The two SABnzbd writes in, never the folder they're in, which may be the household's.
+            if (own.runs(OwnApp.SABNZBD)) for (name in listOf("incomplete", "complete")) add(config.join(config.usenetFolder, name))
+            if (ours) add(config.join(config.recycleFolder, if (app == OwnApp.RADARR) "movies" else "tv"))
+        }
+        val change = when {
+            !ours -> "To change the folders ${app.title} uses, open ${app.title}'s Settings, then Media Management."
+            config.windows -> "To change Relayarr's folder, run Relayarr's Setup again."
+            config.mac -> "Relayarr's README says how to change its library folder."
+            else -> "To change Relayarr's folder, change MEDIA_DIR in its .env file, then start it again."
+        }
+        // The app sees this computer's own folders: Relayarr's beside it, or the household's answering on this computer.
+        val beside = !inContainer && config.pathsIgnored == null &&
+            (ours || runCatching { CouchdogAddresses.loopback(java.net.URI(url).host.removeSurrounding("[", "]")) }.getOrDefault(false))
+        return FolderNotes(skip.map(config.paths::toSpace), change) { folder, here ->
+            when {
+                config.paths.reaches(folder) || PathMap.shared(folder) -> false
+                !beside || !here -> true
+                // The household's on this computer can be in a container, where its folders are its own: never a drive's.
+                else -> !ours && !(config.windows && PathMap.windows(folder)) && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(folder))
+            }
+        }
+    }
+
     private fun coreOf(config: Config): Core {
         val sonarr = config.sonarr?.let { ApiClient(http, "Sonarr", it.url, it.apiKey) }
         val radarr = config.radarr?.let { ApiClient(http, "Radarr", it.url, it.apiKey) }
@@ -185,12 +217,12 @@ class Runtime(
         val pairings = pairings()
         // The folder chosen counts in the apps Relayarr installed: the household's own keep their first root folder.
         fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String) =
-            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }) { pairings.without(source, it) }
+            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }, without = { pairings.without(source, it) }, follows = { pairings.follows })
         val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
         val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
         val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows, own = own.runs(OwnApp.SONARR))) }
-            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!, newTitles = newFilms!!), newTitles = newFilms, own = own.runs(OwnApp.RADARR))) }
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows, own = own.runs(OwnApp.SONARR), folderNotes = folderNotes(config, OwnApp.SONARR, it.baseUrl))) }
+            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!, newTitles = newFilms!!), newTitles = newFilms, own = own.runs(OwnApp.RADARR), folderNotes = folderNotes(config, OwnApp.RADARR, it.baseUrl))) }
         }
         val hooks = Hooks(config, own, pairings.hookSecret)
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {

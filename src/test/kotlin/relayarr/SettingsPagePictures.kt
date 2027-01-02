@@ -37,7 +37,7 @@ import java.nio.file.Files
  * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). The apps open on
  * the ports after it (Sonarr's 2 after it, then Radarr's, Prowlarr's and SABnzbd's).
  *
- * After the port, any of: `folder-waiting` (movies' folder changed to one Couchdog wasn't connected with), `folder-hidden` (nor with the old one), `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
+ * After the port, any of: `folder-waiting` (movies' folder changed to one Couchdog wasn't connected with), `folder-hidden` (nor with the old one), `follows` (with either: a Couchdog that says when its folders change), `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
  * (its SABnzbd has a speed schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own), and `sonarr=<address> key=<API key>` for a real Sonarr in
  * place of the sample one, to try opening it through Relayarr.
  */
@@ -97,7 +97,7 @@ object SettingsPagePictures {
         }
         val roots = HttpClient(MockEngine { respond("""[{"path":"C:\\Media\\movies"},{"path":"D:\\Movies"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) })
         val changed = ApiClient(roots, "Radarr", OwnApp.RADARR.url, "k")
-        val waiting = relayarr.arr.NewTitles(changed, relayarr.source.PathMap(), "D:\\Movies") { Pairings(store, emptyList()).without("films", it) }
+        val waiting = relayarr.arr.NewTitles(changed, relayarr.source.PathMap(), "D:\\Movies", without = { Pairings(store, emptyList()).without("films", it) }, follows = { "follows" in args })
         val films = if (folder) relayarr.arr.RadarrFilms(changed, relayarr.source.PathMap(), newTitles = waiting) else FakeSource("films", "movie")
         val sources = listOf(FakeSource(), films)
         val connector = Connector(Pairings(store, sources), sources, pairingPage = Admin.PAIRING_PAGE)
@@ -116,8 +116,8 @@ object SettingsPagePictures {
             relayarr.setup.Setup(emptyList()), relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, apps, runtime = { core }, setupCode = relayarr.server.SetupCode(dir, "SAMPLE-CODE-2345"))
         embeddedServer(Netty, applicationEnvironment(), configure = {
-            connector { this.port = port }
-            for (appPort in config.appPorts.values) connector { this.port = appPort }
+            // This computer alone, so no firewall asks about it.
+            for (listens in listOf(port) + config.appPorts.values) connector { host = "127.0.0.1"; this.port = listens }
         }) {
             with(admin) { appPorts() }
             connector(connector, page = false) { with(admin) { routes() } }

@@ -21,7 +21,7 @@ import kotlin.test.fail
 
 /**
  * The protocol's own JSON Schemas (`src/test/resources/protocol`, copied from `couchdog-source-protocol` at its tag
- * `v1.r10`), formats checked too: every answer the tests read is checked against its schema.
+ * `v1.r11`), formats checked too: every answer the tests read is checked against its schema.
  */
 object Schemas {
     private const val BASE = "https://github.com/couchdog-tv/couchdog-source-protocol/schemas/v1/"
@@ -71,6 +71,7 @@ class FakeSource(
     var problems: List<String> = emptyList(),
     override var app: String? = "http://192.0.2.10:8989",
     override var own: Boolean = false,
+    override var folderNotes: relayarr.source.FolderNotes = relayarr.source.FolderNotes(change = "Change them in the app."),
 ) : Source {
     override val name = "Fake ${kind}s"
     override val pieces: List<String> = emptyList()
@@ -91,6 +92,10 @@ class FakeSource(
     override suspend fun files(titleId: Int): List<FileOf>? =
         title(titleId)?.let { listOf(FileOf(id = 9, path = "/data/tv/Title $titleId/a.mkv", sizeBytes = 5, season = 1, numbers = listOf(1))) }
     override suspend fun roots() = roots
+
+    /** One chosen for new titles that isn't a root folder yet. */
+    var next: String? = null
+    override suspend fun folders(): List<String>? = roots + listOfNotNull(next)
 
     companion object {
         fun title(id: Int) = Title(

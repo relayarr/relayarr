@@ -3,13 +3,18 @@ package relayarr.pairing
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
+import relayarr.protocol.Folders
+import relayarr.protocol.FoldersAnswer
 import relayarr.protocol.PairAnswer
 import relayarr.protocol.PairRequest
 import relayarr.protocol.PairedStream
+import relayarr.protocol.PathSpace
 import relayarr.protocol.ProtocolJson
 import relayarr.protocol.Refusal
+import relayarr.protocol.SourceRoots
 import relayarr.source.PathMap
 import relayarr.source.Source
+import relayarr.source.foldersSaid
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Clock
@@ -118,7 +123,7 @@ class Pairings(
         check(request)
         val sendTo = addresses.check(request.couchdog.address.trimEnd('/'), from)
         lock.withLock { admit(request)?.let { return it } }
-        val paired = sourcesFor(request)
+        val paired = sourcesFor(request, addresses.here(sendTo))
         return lock.withLock {
             // Used or run out while the apps were asked.
             freshen()
@@ -160,9 +165,9 @@ class Pairings(
     }
 
     /** Each source named, checked: the connector's (all of them before anything's asked), adoptable, its folders inside Couchdog's. */
-    private suspend fun sourcesFor(request: PairRequest): List<PairedSource> {
+    private suspend fun sourcesFor(request: PairRequest, here: Boolean): List<PairedSource> {
         val named = request.sources.map { asked -> asked to (sources.firstOrNull { it.key == asked.key } ?: throw Refusal.unknownSource(asked.key)) }
-        return named.map { (asked, source) ->
+        val rooted = named.map { (asked, source) ->
             val roots = try {
                 source.roots()
             } catch (e: Exception) {
@@ -170,17 +175,10 @@ class Pairings(
                 throw Refusal.notReady("${source.name} isn't answering, so its folders can't be checked: ${e.message}")
             }
             if (roots.isEmpty()) throw Refusal.notReady("${source.name} has no root folder yet.")
-            roots.firstOrNull { root -> request.space.roots.none { PathMap.isIn(root, it) } }?.let { outside ->
-                if (mappingIgnored) throw Refusal.pathMismatch(
-                    "${source.name} keeps its titles in $outside, which Couchdog doesn't play from, and the folder mapping set for " +
-                        "Relayarr couldn't be read, so $outside may not be where Couchdog sees them. See Relayarr's page, fix it, " +
-                        "then pair again.",
-                )
-                throw Refusal.pathMismatch(
-                    "${source.name} keeps its titles in $outside, which Couchdog doesn't play from " +
-                        "(${request.space.roots.joinToString()}). Add $outside under Plays from in This Couchdog, then pair again.",
-                )
-            }
+            Triple(asked, source, roots)
+        }
+        refuseMissing(rooted.associate { (_, source, roots) -> source to roots }, request.space.roots, here)
+        return rooted.map { (asked, source, roots) ->
             // After its folders are read: they can say whether it's the same app.
             if (asked.adopt && !mayAdopt(request.couchdog.instance, source, roots, asked.sourceId)) {
                 throw Refusal.cannotAdopt("${source.name} hasn't kept the titles \"${asked.sourceId}\" had, so it can't take its place.")
@@ -188,6 +186,65 @@ class Pairings(
             PairedSource(asked.key, asked.sourceId, newStream(asked.key), roots, source.app, source.own)
         }
     }
+
+    /** Refuses, naming every one of [folders] that isn't in those Couchdog plays from, when any isn't. */
+    private fun refuseMissing(folders: Map<Source, List<String>>, plays: List<String>, here: Boolean) {
+        val missing = folders.mapValues { (_, its) -> its.filter { folder -> plays.none { PathMap.isIn(folder, it) } } }.filterValues { it.isNotEmpty() }
+        if (missing.isEmpty()) return
+        val names = missing.values.flatten().distinct()
+        val all = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        val keeps = missing.keys.joinToString(" and ") { it.name } + (if (missing.size == 1) " keeps its" else " keep their") + " titles in $all"
+        throw Refusal.pathMismatch(
+            if (mappingIgnored) {
+                "$keeps, which Couchdog doesn't play from, and the folder mapping set for Relayarr couldn't be read, so " +
+                    "${if (names.size == 1) "that" else "those"} may not be where Couchdog sees them. See Relayarr's page, fix it, then pair again."
+            } else {
+                "$keeps, which Couchdog doesn't play from (${plays.joinToString()}). Add $all under Plays from in This Couchdog, then pair again."
+            },
+            foldersSaid(missing, plays, here),
+        )
+    }
+
+    /**
+     * `POST /couchdog/v1/folders` (revision 11, spec §5): what Couchdog's folders are now, for the pairing [token] is for,
+     * in place of those it was made with. Answers each source's root folders among them: one Couchdog doesn't have is left
+     * out, never refused. Null when the token is for none.
+     */
+    suspend fun folders(token: String, space: PathSpace): FoldersAnswer? {
+        if (space.roots.isEmpty()) throw Refusal.badRequest("Name Couchdog's folders.")
+        val keys = byToken(token)?.sources?.map { it.key } ?: return null
+        // Asked before the lock, as at pairing. An app that isn't answering has what it last had.
+        val now = sources.filter { it.key in keys }.associateWith { it.folders() }
+        return lock.withLock {
+            val pairing = byToken(token) ?: return@withLock null
+            val told = pairing.copy(
+                space = space,
+                follows = true,
+                sources = pairing.sources.map { paired ->
+                    val (source, known) = now.entries.firstOrNull { it.key.key == paired.key } ?: return@map paired
+                    val has = known ?: paired.had
+                    paired.copy(
+                        roots = has.filter { folder -> space.roots.any { PathMap.isIn(folder, it) } },
+                        // What tells later whether it's the same app: never another's folders.
+                        library = if (isSameApp(source, has, paired.app, paired.own, paired.had)) has else paired.had,
+                    )
+                },
+            )
+            if (told != pairing) {
+                state = state.copy(pairings = state.pairings.map { if (it == pairing) told else it })
+                store.save(state)
+                log.info("Couchdog {} now plays from {}", told.couchdog, space.roots.joinToString())
+            }
+            FoldersAnswer(told.sources.map { SourceRoots(it.key, it.roots) })
+        }
+    }
+
+    /** What [pairing]'s Couchdog is told, in [source]'s health, of the folders it uses ([paired]: its own in that pairing). */
+    suspend fun foldersOf(pairing: Pairing, paired: PairedSource, source: Source): Folders =
+        foldersSaid(mapOf(source to (source.folders() ?: paired.had)), pairing.space.roots, pairing.here ?: addresses.here(pairing.eventsAddress))
+
+    /** Whether every Couchdog connected says when its folders change ([folders]), so none has to be connected again for it. */
+    val follows: Boolean get() = state.pairings.isNotEmpty() && state.pairings.all { it.follows }
 
     private fun commit(request: PairRequest, paired: List<PairedSource>, sendTo: String): PairAnswer {
         val now = clock.instant()
@@ -202,6 +259,9 @@ class Pairings(
             pairedAt = now.toString(),
             space = request.space,
             sources = paired,
+            here = addresses.here(sendTo),
+            // The same Couchdog as before: it still says when they change.
+            follows = state.pairings.any { it.couchdog == request.couchdog.instance && it.follows },
         )
         val old = state.pairings.firstOrNull { it.couchdog == pairing.couchdog }
         val replaced = old != null
@@ -284,7 +344,7 @@ class Pairings(
      */
     private fun mayAdopt(couchdog: String, source: Source, roots: List<String>, sourceId: String): Boolean {
         return adopts[source.key] == sourceId ||
-            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == source.key && it.sourceId == sourceId && isSameApp(source, roots, it.app, it.own, it.roots) } } ||
+            state.pairings.any { p -> p.couchdog == couchdog && p.sources.any { it.key == source.key && it.sourceId == sourceId && isSameApp(source, roots, it.app, it.own, it.had) } } ||
             state.unpaired.any { it.couchdog == couchdog && it.key == source.key && it.sourceId == sourceId && isSameApp(source, roots, it.app, it.own, it.roots) }
     }
 
@@ -319,7 +379,7 @@ class Pairings(
             fun noted(paired: PairedSource): PairedSource {
                 if (paired.own != null) return paired
                 val (source, roots) = answers.entries.firstOrNull { it.key.key == paired.key } ?: return paired
-                return if (roots != null && isSameApp(source, roots, paired.app, null, paired.roots)) paired.copy(own = source.own) else paired
+                return if (roots != null && isSameApp(source, roots, paired.app, null, paired.had)) paired.copy(own = source.own) else paired
             }
             val now = state.copy(pairings = state.pairings.map { p -> p.copy(sources = p.sources.map(::noted)) })
             if (now != state) {
@@ -331,7 +391,7 @@ class Pairings(
     }
 
     private fun ended(pairing: Pairing): List<UnpairedSource> =
-        pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId, it.app, it.roots, it.own) }
+        pairing.sources.map { UnpairedSource(pairing.couchdog, it.key, it.sourceId, it.app, it.had, it.own) }
 
     private fun remember(kept: List<UnpairedSource>, more: List<UnpairedSource>): List<UnpairedSource> = (kept + more).distinct()
 

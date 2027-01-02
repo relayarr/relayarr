@@ -567,11 +567,14 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 
 ## What it does so far
 
-- The handshake (`GET /couchdog/source`, revision 10 of the protocol, naming its pairing page), pairing (`POST` and
+- The handshake (`GET /couchdog/source`, revision 11 of the protocol, naming its pairing page), pairing (`POST` and
   `DELETE /couchdog/pair`: codes in its log and on its page, tokens, the certificate's check over https, events only
   back to the Couchdog that paired) and every core read: titles a page at a time, a title, titles by
   any catalogue's id, a show's episodes, the show of an episode, a title's files, the disk, what's been imported, what's
   coming, its health.
+- Its folders, as Couchdog asks: every one Couchdog doesn't play from named at once when pairing, those in use with its
+  health, and its apps' downloads and recycle bin to skip. Couchdog says when its own folders change
+  (`POST /couchdog/v1/folders`), with no new pairing.
 - Setting up the apps it installed, once, and repairing what they need; adding what it needs to yours when you ask
   (above).
 - Where downloads stand (the `downloads` piece): searching, queued, downloading, importing, on disk, stopped or gone,
@@ -603,7 +606,7 @@ windows/test-run.ps1      # on Windows: checks how Setup runs its commands and t
 windows/starter-test.ps1  # on Windows: checks the starter's own parts
 ```
 
-The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r10`'s. Its conformance kit (the
+The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r11`'s. Its conformance kit (the
 [protocol's repository](https://github.com/couchdog-tv/couchdog-source-protocol)'s `kit/`, at the same tag) runs in CI
 against `./gradlew kitTarget --args=8789`: Relayarr's protocol over two sources kept in memory, which prints its code:
 

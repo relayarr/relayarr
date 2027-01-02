@@ -240,10 +240,79 @@
             "type": "integer",
             "minimum": 0
           }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/Problem"
+          },
+          "maxItems": 50
+        },
+        "folders": {
+          "$ref": "types.json#/$defs/Folders"
+        },
+        "reading": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "total": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "done"
+          ]
         }
       },
       "required": [
         "state"
+      ]
+    },
+    "FoldersRequest": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "$ref": "pairing.json#/$defs/Space"
+        }
+      },
+      "required": [
+        "space"
+      ]
+    },
+    "FoldersAnswer": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "roots": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "key",
+              "roots"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "sources"
       ]
     },
     "UpcomingList": {

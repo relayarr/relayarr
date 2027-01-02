@@ -77,7 +77,7 @@ class ConnectAgainTest {
         lateinit var runtime: Runtime
         val pairings = Pairings(StateStore(dir), { runtime.core.sources }, addresses = TestAddresses)
         val log = EventLog(dir.resolve("events"))
-        runtime = Runtime(radarr, own, { pairings }, log, Delivery(log, scope), dir.resolve("events"), scope)
+        runtime = Runtime(radarr, own, { pairings }, log, Delivery(log, scope), dir.resolve("events"), scope, inContainer = false)
         runtime.build(env)
         val connector = Connector(pairings, emptyList(), liveSources = { runtime.core.sources }, pairingPage = Admin.PAIRING_PAGE)
         val settings = SettingsStore(dir)
@@ -115,6 +115,12 @@ class ConnectAgainTest {
         val home = browser.get("/") { header("Cookie", cookie) }.bodyAsText()
         assertTrue("won&#39;t show new movies" in home || "won't show new movies" in home, home)
         assertTrue("choose Disconnect on this page, and connect Couchdog again" in home, home)
+
+        // What a Couchdog that reads it is told, for the same folder: to add it, and what to skip.
+        val folders = Json.parseToJsonElement(browser.get("/couchdog/v1/sources/films-2/health") { bearerAuth(first) }.bodyAsText()).jsonObject.getValue("folders")
+        Schemas.check("types.json#/\$defs/Folders", folders.toString())
+        assertEquals("""[{"kind":"movie","path":${quoted(new)}}]""", folders.jsonObject.getValue("titles").toString())
+        assertEquals(listOf(Config(env).join(runtime.core.config.recycleFolder, "movies")), folders.jsonObject.getValue("skip").jsonArray.map { it.jsonPrimitive.content })
 
         // It's done as said, and everything is as it was.
         browser.submitForm("/couchdog/disconnect", parameters { }) { header("Cookie", cookie) }
