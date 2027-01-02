@@ -2,6 +2,9 @@ package relayarr
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import io.ktor.server.engine.applicationEnvironment
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
@@ -31,7 +34,7 @@ import java.nio.file.Files
  * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). The apps open on
  * the ports after it (Sonarr's 2 after it, then Radarr's, Prowlarr's and SABnzbd's).
  *
- * After the port, any of: `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
+ * After the port, any of: `folder-waiting` (movies' folder changed to one Couchdog doesn't play from yet), `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
  * (its SABnzbd has a speed schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own), and `sonarr=<address> key=<API key>` for a real Sonarr in
  * place of the sample one, to try opening it through Relayarr.
  */
@@ -82,7 +85,12 @@ object SettingsPagePictures {
                 kotlinx.serialization.json.JsonObject((item as kotlinx.serialization.json.JsonObject) + ("score" to kotlinx.serialization.json.JsonPrimitive(-10000)))
             })))
         }
-        val sources = listOf(FakeSource(), FakeSource("films", "movie"))
+        // "folder-waiting": movies' folder changed to one Couchdog doesn't play from yet.
+        val roots = HttpClient(MockEngine { respond("""[{"path":"C:\\Media\\movies"},{"path":"D:\\Movies"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) })
+        val changed = ApiClient(roots, "Radarr", OwnApp.RADARR.url, "k")
+        val waiting = relayarr.arr.NewTitles(changed, relayarr.source.PathMap(), "D:\\Movies") { it.startsWith("C:") }
+        val films = if ("folder-waiting" in args) relayarr.arr.RadarrFilms(changed, relayarr.source.PathMap(), newTitles = waiting) else FakeSource("films", "movie")
+        val sources = listOf(FakeSource(), films)
         val connector = Connector(Pairings(StateStore(dir), sources), sources, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
         val own = OwnApps(setOf(OwnApp.RADARR), dir, apps, Supervisor(scope), "python3", scope = scope)
