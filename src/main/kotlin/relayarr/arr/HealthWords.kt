@@ -65,12 +65,19 @@ object HealthWords {
 
     private const val OWN_MAX = 200
 
-    /** The library's disk nearly full: under 5% or under 10 GB free. */
-    fun diskNearlyFull(freeBytes: Long, totalBytes: Long): String? {
-        if (totalBytes <= 0) return null
-        val gb = freeBytes / GB
-        return if (freeBytes * PERCENT < totalBytes * LOW_PERCENT || freeBytes < LOW_BYTES) "The library's disk is nearly full ($gb GB free)." else null
+    /**
+     * The drive new titles go on nearly full: under 5% or under 10 GB free. Said the same by both apps when they share
+     * it, so it's named by where it starts: its letter on Windows, else its folder, or the titles' own on the main drive.
+     */
+    fun driveNearlyFull(drive: NewTitles.Drive): String? {
+        val (free, total) = drive.disk
+        if (total <= 0 || (free * PERCENT >= total * LOW_PERCENT && free >= LOW_BYTES)) return null
+        val starts = drive.path.trimEnd('/', '\\')
+        val name = if (LETTER.matches(starts)) "Drive $starts" else "The drive with ${starts.ifEmpty { drive.folder }}"
+        return "$name is nearly full (${free / GB} GB free). Free up some space there so new downloads fit."
     }
+
+    private val LETTER = Regex("^[A-Za-z]:$")
 
     private const val GB = 1_000_000_000L
     private const val PERCENT = 100

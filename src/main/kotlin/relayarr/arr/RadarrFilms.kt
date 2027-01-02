@@ -20,7 +20,9 @@ class RadarrFilms(
     override val setup: List<relayarr.protocol.SetupField> = emptyList(),
     override val downloads: relayarr.downloads.Downloads? = null,
     override val actions: relayarr.arr.Actions? = null,
-) : Arr(radarr, paths), Source {
+    newTitles: NewTitles = NewTitles(radarr, paths),
+    override val own: Boolean = false,
+) : Arr(radarr, paths, newTitles), Source {
     override val kind = "movie"
     override val name = "Movies"
     override val app: String get() = appAddress

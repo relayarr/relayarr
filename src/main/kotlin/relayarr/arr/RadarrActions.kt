@@ -22,12 +22,13 @@ import relayarr.protocol.Said
 import relayarr.protocol.Search
 import relayarr.protocol.SetQuality
 import relayarr.protocol.StopRequest
+import relayarr.source.PathMap
 
 /**
  * Radarr's actions: getting and stopping a film, and the pieces a film has (moved from Couchdog's `RadarrManager` and
  * `MediaService`). A film is found by TMDB's id, else IMDb's; new ones are added with the profile [AddProfile] picks
  * (Relayarr's own in its own Radarr, the household's in theirs: [owns], [profile] as `RELAYARR_RADARR_PROFILE` chose),
- * in its first root folder, looked for at once.
+ * in the folder [NewTitles] says, looked for at once.
  */
 class RadarrActions(
     radarr: ApiClient,
@@ -36,6 +37,8 @@ class RadarrActions(
     profile: String? = null,
     /** Which profile new films get: shared with setup, which works it out first. */
     private val addProfile: AddProfile = AddProfile(radarr, "/api/v3/movie", owns, profile),
+    /** Where new films go, shared with the source. */
+    private val newTitles: NewTitles = NewTitles(radarr, PathMap()),
 ) : ArrActions(radarr, sab), Actions {
 
     override val pieces: List<String> = listOf(
@@ -63,7 +66,7 @@ class RadarrActions(
         val found = lookupOne(request.ids) ?: throw Refusal.notFound("No catalogue Radarr looks in knows that movie.")
         val added = client.post("/api/v3/movie", JsonObject(found + mapOf(
             "qualityProfileId" to JsonPrimitive(profileId()),
-            "rootFolderPath" to JsonPrimitive(rootFolder()),
+            "rootFolderPath" to JsonPrimitive(newTitles.folderOrRefuse()),
             "monitored" to JsonPrimitive(true),
             "minimumAvailability" to JsonPrimitive("released"),
             "addOptions" to buildJsonObject { put("searchForMovie", true) },
@@ -200,9 +203,6 @@ class RadarrActions(
     )
 
     private suspend fun profileId(): Int = addProfile.id()
-
-    private suspend fun rootFolder(): String = client.get("/api/v3/rootfolder").arr().firstOrNull()?.get("path").str()
-        ?: throw Refusal.notReady("Radarr has no root folder yet.")
 
     private fun moviesSearch(id: Int) = buildJsonObject {
         put("name", "MoviesSearch")

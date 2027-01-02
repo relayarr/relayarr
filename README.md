@@ -394,6 +394,11 @@ apps up, and again every few hours, or at once when that profile is gone: adding
 the first root folder, only the seasons asked for (later ones aren't got by themselves), a movie wanted once it's
 released.
 
+**Folders for new titles in Relayarr's own Sonarr and Radarr.** New titles go in the folder chosen for them
+(`RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, or Setup's folder). Changing it moves nothing: titles you already have
+stay where they are. Couchdog ignores files outside the folders it was connected with. Until it's connected with the new
+folder, new titles go to one it was connected with, if there is one. Relayarr's page says so, and what to do.
+
 **Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
 app: "Relayarr HD-1080p" (1080p) or "Relayarr 4K" (4K when there is one), or any profile you made in the app yourself.
 Unchosen, or when the app no longer has the one chosen, they get "Relayarr HD-1080p".

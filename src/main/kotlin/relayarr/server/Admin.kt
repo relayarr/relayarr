@@ -851,6 +851,12 @@ ${appDetails(app)}
 </div>"""
     }
 
+    /** A folder chosen for new titles that they don't go to yet, or where Couchdog won't show them: why, and what to do. */
+    private suspend fun foldersWaiting(): String = runtime().sources.filterIsInstance<relayarr.arr.Arr>().mapNotNull { arr ->
+        val waiting = withTimeoutOrNull(CARD_CHECK) { runCatching { arr.newTitles.waiting() }.getOrNull() } ?: return@mapNotNull null
+        Ui.notice("warn", waiting.said(if (arr.appName == OwnApp.RADARR.title) "movies" else "shows"))
+    }.joinToString("")
+
     /** What the app says itself, and what went wrong setting it up, in full: kept here and in the log, never sent to Couchdog. */
     private fun appDetails(app: OwnApp): String {
         val core = runtime()
@@ -1166,7 +1172,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
             "added" -> Ui.notice("ok", "Added to ${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "the app"}.")
             "repairing" -> Ui.notice("warn", "${OwnApp.entries.firstOrNull { it.key == q["app"] }?.title ?: "The app"} isn't done yet. If it's starting, try again in a moment; what it said is on its row.")
             "later" -> Ui.notice("warn", "No Usenet provider yet. $LATER_SAID")
-            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and movies from here.")
+            "disconnected" -> Ui.notice("ok", "Disconnected. Couchdog no longer gets shows and movies from here. To connect it again, enter the code below in Couchdog. If Relayarr isn't listed there, add it by the address under the code.")
             "name" -> Ui.notice("ok", "Saved. Couchdog shows the new name next time it looks.")
             "password" -> Ui.notice("ok", "Password changed. Everyone else was signed out.")
             else -> ""
@@ -1232,6 +1238,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
 ${savedNotice()}
 ${failureNotice()}
 $banners
+${foldersWaiting()}
 <div class="cols">
 <section class="card main" id="apps"><h2>Apps</h2><div>$rows</div>${savedPasswords()}${downloadsFrom()}</section>
 <section class="card side" id="couchdog"><h2>Couchdog</h2>${couchdog()}</section>

@@ -516,6 +516,35 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `the app Relayarr runs keeps its id whatever its folders, and the household's at the same address never takes it`() = withConnector {
+        shows.own = true
+        pair()
+        val adopting = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""
+        shows.roots = listOf("/data/other")
+        pair(request(code(), sources = adopting, roots = """["/data"]"""))
+        // The household's own in its place, at the same address and with the same folder: other titles, so other ids.
+        shows.own = false
+        refused(pairRaw(request(code(), sources = adopting, roots = """["/data"]""")), HttpStatusCode.Conflict, "cannot_adopt")
+    }
+
+    @Test
+    fun `a pairing from before it was kept whose app it has notes it, while the folders show it's the same one`() {
+        shows.own = true
+        films.own = true
+        val dir = Files.createTempDirectory("relayarr")
+        withConnector(dir = dir) { pair() }
+        val store = StateStore(dir)
+        store.save(store.load().let { s -> s.copy(pairings = s.pairings.map { p -> p.copy(sources = p.sources.map { it.copy(own = null) }) }) })
+        films.roots = listOf("/data/films")
+        withConnector(dir = dir) {
+            assertTrue(connector.pairings.noteApps())
+            assertEquals(listOf(true, null), StateStore(dir).load().pairings.single().sources.map { it.own }, "the movies' folder had changed already")
+            shows.roots = listOf("/data/other")
+            pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true}]""", roots = """["/data"]"""))
+        }
+    }
+
+    @Test
     fun `a source left out of a pairing again can take its id back later`() = withConnector {
         pair()
         pair(request(code(), sources = """[{"key":"shows","sourceId":"shows-2","adopt":true}]"""))
