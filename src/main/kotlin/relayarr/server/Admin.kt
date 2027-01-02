@@ -851,6 +851,12 @@ ${appDetails(app)}
 </div>"""
     }
 
+    /** A folder chosen for new titles that Couchdog doesn't play from yet: where they go meanwhile, and what to do. */
+    private suspend fun foldersWaiting(): String = runtime().sources.filterIsInstance<relayarr.arr.Arr>().mapNotNull { arr ->
+        val waiting = withTimeoutOrNull(CARD_CHECK) { runCatching { arr.newTitles.waiting() }.getOrNull() } ?: return@mapNotNull null
+        Ui.notice("warn", waiting.said(if (arr.appName == OwnApp.RADARR.title) "movies" else "shows"))
+    }.joinToString("")
+
     /** What the app says itself, and what went wrong setting it up, in full: kept here and in the log, never sent to Couchdog. */
     private fun appDetails(app: OwnApp): String {
         val core = runtime()
@@ -1232,6 +1238,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
 ${savedNotice()}
 ${failureNotice()}
 $banners
+${foldersWaiting()}
 <div class="cols">
 <section class="card main" id="apps"><h2>Apps</h2><div>$rows</div>${savedPasswords()}${downloadsFrom()}</section>
 <section class="card side" id="couchdog"><h2>Couchdog</h2>${couchdog()}</section>

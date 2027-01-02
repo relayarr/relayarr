@@ -24,7 +24,8 @@ class SonarrShows(
     override val setup: List<relayarr.protocol.SetupField> = emptyList(),
     override val downloads: relayarr.downloads.Downloads? = null,
     override val actions: relayarr.arr.Actions? = null,
-) : Arr(sonarr, paths), Source {
+    newTitles: NewTitles = NewTitles(sonarr, paths),
+) : Arr(sonarr, paths, newTitles), Source {
     override val kind = "show"
     override val name = "Shows"
     override val app: String get() = appAddress

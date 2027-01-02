@@ -30,6 +30,7 @@ import relayarr.protocol.Said
 import relayarr.protocol.Search
 import relayarr.protocol.SetQuality
 import relayarr.protocol.StopRequest
+import relayarr.source.PathMap
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
@@ -38,7 +39,7 @@ import kotlin.math.abs
  * Sonarr's actions: getting the seasons asked for (Couchdog has already decided how many), an episode alone, stopping,
  * following a show by TheTVDB's numbering, and the pieces (moved from Couchdog's `SonarrManager` and `MediaService`).
  * A show is found by TheTVDB's id, else TMDB's, else IMDb's. New ones are added with the profile [AddProfile] picks
- * (Relayarr's own in its own Sonarr, the household's in theirs), in its first root folder, wanting only what was asked; seasons that come out later aren't got by themselves
+ * (Relayarr's own in its own Sonarr, the household's in theirs), in the folder [NewTitles] says, wanting only what was asked; seasons that come out later aren't got by themselves
  * (`monitorNewItems = none`), and nothing is ever added with Sonarr's `monitor = none`, which would unmonitor it all.
  */
 class SonarrActions(
@@ -50,6 +51,8 @@ class SonarrActions(
     profile: String? = null,
     /** Which profile new shows get: shared with setup, which works it out first. */
     private val addProfile: AddProfile = AddProfile(sonarr, "/api/v3/series", owns, profile),
+    /** Where new shows go, shared with the source. */
+    private val newTitles: NewTitles = NewTitles(sonarr, PathMap()),
 ) : ArrActions(sonarr, sab), Actions {
 
     override val pieces: List<String> = listOf(
@@ -83,7 +86,7 @@ class SonarrActions(
             if (numbers.isNotEmpty() && wanted.isEmpty()) throw Refusal.cannot("Sonarr lists no season ${numbers.joinToString()} of ${found["title"].str()}.")
             val added = client.post("/api/v3/series", JsonObject(found + mapOf(
                 "qualityProfileId" to JsonPrimitive(profileId()),
-                "rootFolderPath" to JsonPrimitive(rootFolder()),
+                "rootFolderPath" to JsonPrimitive(newTitles.folderOrRefuse()),
                 "monitored" to JsonPrimitive(true),
                 // Later seasons only when asked for them (future): otherwise a season at a time.
                 "monitorNewItems" to JsonPrimitive(if (future) ALL else NONE),
@@ -177,7 +180,7 @@ class SonarrActions(
             val found = lookupOne(request.ids, byTvdbOnly = false) ?: throw Refusal.notFound("No catalogue Sonarr looks in knows that show.")
             client.post("/api/v3/series", JsonObject(found + mapOf(
                 "qualityProfileId" to JsonPrimitive(profileId()),
-                "rootFolderPath" to JsonPrimitive(rootFolder()),
+                "rootFolderPath" to JsonPrimitive(newTitles.folderOrRefuse()),
                 "monitored" to JsonPrimitive(true),
                 "monitorNewItems" to JsonPrimitive(if (request.future) ALL else NONE),
                 "seasonFolder" to JsonPrimitive(true),
@@ -522,9 +525,6 @@ class SonarrActions(
     }
 
     private suspend fun profileId(): Int = addProfile.id()
-
-    private suspend fun rootFolder(): String = client.get("/api/v3/rootfolder").arr().firstOrNull()?.get("path").str()
-        ?: throw Refusal.notReady("Sonarr has no root folder yet.")
 
     private companion object {
         const val LOOKED_UP = 10

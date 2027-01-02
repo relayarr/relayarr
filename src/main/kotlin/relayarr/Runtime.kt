@@ -14,6 +14,7 @@ import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.arr.AddProfile
 import relayarr.arr.ApiClient
+import relayarr.arr.NewTitles
 import relayarr.arr.RadarrActions
 import relayarr.arr.RadarrFilms
 import relayarr.arr.SabnzbdControl
@@ -179,11 +180,16 @@ class Runtime(
             sonarr?.let { AddProfile(it, "/api/v3/series", owns = own.runs(OwnApp.SONARR), config.sonarrProfile) },
             radarr?.let { AddProfile(it, "/api/v3/movie", owns = own.runs(OwnApp.RADARR), config.radarrProfile) },
         )
-        val sources = buildList<Source> {
-            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!))) }
-            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!))) }
-        }
         val pairings = pairings()
+        // The folder chosen counts in the apps Relayarr installed: the household's own keep their first root folder.
+        fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String) =
+            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }) { pairings.playedFrom(source, it) }
+        val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
+        val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
+        val sources = buildList<Source> {
+            sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows)) }
+            radarr?.let { add(RadarrFilms(it, config.paths, downloads = RadarrDownloads(it, sab), actions = RadarrActions(it, control, addProfile = profiles.films!!, newTitles = newFilms!!), newTitles = newFilms)) }
+        }
         val hooks = Hooks(config, own, pairings.hookSecret)
         if (hooks.of(OwnApp.SONARR) == null && sonarr != null || hooks.of(OwnApp.RADARR) == null && radarr != null) {
             log.warn("RELAYARR_HOOKS_URL isn't set: Sonarr and Radarr can't tell Relayarr what happens, so only their history is followed")

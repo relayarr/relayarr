@@ -250,9 +250,14 @@ class ArrSourcesTest {
             relayarr.arr.HealthWords.of("Radarr", listOf(relayarr.arr.HealthWords.Check("SomethingNew", "error", " "))),
             "an error saying nothing",
         )
-        assertEquals("The library's disk is nearly full (8 GB free).", relayarr.arr.HealthWords.diskNearlyFull(8_000_000_000, 4_000_000_000_000))
-        assertEquals("The library's disk is nearly full (40 GB free).", relayarr.arr.HealthWords.diskNearlyFull(40_000_000_000, 1_000_000_000_000), "under 5%")
-        kotlin.test.assertNull(relayarr.arr.HealthWords.diskNearlyFull(500_000_000_000, 2_000_000_000_000))
+        fun full(path: String, folder: String, free: Long, total: Long) = relayarr.arr.HealthWords.driveNearlyFull(
+            relayarr.arr.NewTitles.Drive(path, folder, relayarr.protocol.Disk(free, total)),
+        )
+        val fit = "Free up some space there so new downloads fit."
+        assertEquals("Drive D: is nearly full (8 GB free). $fit", full("D:\\", "D:\\Movies", 8_000_000_000, 4_000_000_000_000))
+        assertEquals("The drive with /data is nearly full (40 GB free). $fit", full("/data", "/data/tv", 40_000_000_000, 1_000_000_000_000), "under 5%")
+        assertEquals("The drive with /data/tv is nearly full (8 GB free). $fit", full("/", "/data/tv", 8_000_000_000, 1_000_000_000_000), "the main drive")
+        kotlin.test.assertNull(full("/data", "/data/tv", 500_000_000_000, 2_000_000_000_000))
     }
 
     @Test

@@ -17,7 +17,12 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** What Sonarr and Radarr have alike, through [client]: their disk, health, root folders and quality profiles. */
-open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
+open class Arr(
+    protected val client: ApiClient,
+    protected val paths: PathMap,
+    /** Where its new titles go, shared with its actions. */
+    val newTitles: NewTitles = NewTitles(client, paths),
+) {
     private val profiles = Kept(SETTINGS_FOR) {
         client.get("/api/v3/qualityprofile").arr().mapNotNull { p -> p["id"].int()?.let { id -> p["name"].str()?.let { Quality(id, it) } } }
     }
@@ -28,10 +33,8 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
     /** The quality profile with [id], by its name. */
     protected suspend fun quality(id: Int?): Quality? = id?.let { wanted -> runCatching { qualities() }.getOrNull()?.firstOrNull { it.id == wanted } }
 
-    /** The disk the library is on: of the disks it reports, the biggest (the others are config mounts). */
-    suspend fun disk(): Disk? = client.get("/api/v3/diskspace").arr().maxByOrNull { it["totalSpace"].long() ?: 0 }?.let {
-        Disk(freeBytes = it["freeSpace"].long() ?: 0, totalBytes = it["totalSpace"].long() ?: 0)
-    }
+    /** The disk new titles go on; null when the app reports none that is. */
+    suspend fun disk(): Disk? = newTitles.drive()?.disk
 
     /** The app's name ("Sonarr"). */
     val appName: String get() = client.name
@@ -60,7 +63,7 @@ open class Arr(protected val client: ApiClient, protected val paths: PathMap) {
             lines.forEach { log.info("{} says: {}", client.name, it) }
         }
         // The disk before the names: its being nearly full matters more than which titles a line names.
-        val full = withinOrNull(left()) { disk() }?.let { HealthWords.diskNearlyFull(it.freeBytes, it.totalBytes) }
+        val full = withinOrNull(left()) { newTitles.drive() }?.let(HealthWords::driveNearlyFull)
         val gone = checks.mapNotNull { it.source }.distinct().mapNotNull { source ->
             HealthWords.removedChecks[source]?.let { path -> source to goneTitles(path, left()) }
         }.toMap()

@@ -93,6 +93,10 @@ class Pairings(
     /** The pairings kept now. */
     val pairings: List<Pairing> get() = state.pairings
 
+    /** Whether every Couchdog paired with [source] plays from [folder] (in its space): inside the folders it was paired with. */
+    fun playedFrom(source: String, folder: String): Boolean =
+        state.pairings.flatMap { it.sources }.filter { it.key == source }.all { paired -> paired.roots.any { PathMap.isIn(folder, it) } }
+
     /** The code to show now, made afresh once the last has expired. */
     suspend fun currentCode(): Pair<String, Instant> = lock.withLock {
         freshen()
