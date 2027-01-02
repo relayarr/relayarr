@@ -943,8 +943,8 @@ begin
     Words := 'Close it, then choose Try again.'
   else
     Words := 'Close that program, then choose Try again. If you don''t know which it is, restart this PC. Relayarr starts when you sign in.';
-  Result := SuppressibleTaskDialogMsgBox('Relayarr can''t start yet', WhoHasThePort + #13#10#13#10 + Words, mbError, MB_RETRYCANCEL,
-    ['Try again', 'Not now'], 0, IDCANCEL) = IDRETRY;
+  Result := SuppressibleTaskDialogMsgBox('Relayarr can''t start yet', WhoHasThePort + #13#10#13#10 + Words, mbError,
+    MB_RETRYCANCEL, ['Try again', 'Not now'], 0, IDCANCEL) = IDRETRY;
 end;
 
 { Started, and answering or not: it gives up as soon as it's known that it can't start. }
