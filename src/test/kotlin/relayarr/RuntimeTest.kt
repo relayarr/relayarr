@@ -62,10 +62,34 @@ class RuntimeTest {
         assertEquals(true, notes(*theirs).unmapped(away, true), "their app is in a container")
         assertEquals(true, notes("RADARR_URL" to "http://nas:7878", "RADARR_API_KEY" to "k").unmapped(here, true), "their app is on another computer")
         assertEquals(emptyList(), notes(*theirs).skip, "nothing of theirs")
+        assertEquals(true, notes(*theirs).unmapped("/films\u0000", true), "a path that can't be one here")
 
         val mapped = notes("RELAYARR_RUN" to "radarr", "RELAYARR_PATHS" to "/data=/srv/media", inContainer = true)
         assertEquals(false, mapped.unmapped("/srv/media/movies", false))
         assertEquals(true, mapped.unmapped("/other", true))
+    }
+
+    @Test
+    fun `a container's folder is changed where it's mapped, and told of first where it isn't`() {
+        val mapped = notes("RELAYARR_RUN" to "radarr", "RELAYARR_PATHS" to "/data=/srv/media", inContainer = true).change!!
+        assertTrue("run its installer again" in mapped, mapped)
+        val unmapped = notes("RELAYARR_RUN" to "radarr", inContainer = true).change!!
+        if (!Config(emptyMap()).windows) assertTrue("says how to tell it where" in unmapped && "MEDIA_DIR" !in unmapped, unmapped)
+    }
+
+    @Test
+    fun `both apps' recycle bins are skipped, whichever is connected`() {
+        val skip = notes("RELAYARR_RUN" to "radarr,sonarr", "RELAYARR_RECYCLE_FOLDER" to "/bin").skip
+        assertEquals(listOf("/bin/tv", "/bin/movies"), skip.map { it.replace('\\', '/') })
+    }
+
+    @Test
+    fun `a folder whose drive doesn't answer isn't waited for`() {
+        val never = java.util.concurrent.CountDownLatch(1)
+        val started = System.nanoTime()
+        assertEquals(false, relayarr.source.FoldersHere.has("/gone-away") { never.await(); true })
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000)
+        never.countDown()
     }
 
     private fun CoroutineScope.cores() = coroutineContext.job.children.filter { it.isActive }.toList()

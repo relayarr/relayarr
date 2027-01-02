@@ -494,6 +494,14 @@ class ProtocolRoutesTest {
     }
 
     @Test
+    fun `a folder Couchdog may see somewhere else is never one to add, in the refusal's words either`() = withConnector {
+        shows.roots = listOf("/tv")
+        shows.folderNotes = relayarr.source.FolderNotes(unmapped = { _, _ -> true })
+        val said = Json.parseToJsonElement(pairRaw(request(code(), roots = """["/srv"]""")).bodyAsText()).jsonObject.getValue("said").jsonPrimitive.content
+        assertTrue("Couchdog may see /tv somewhere else." in said && "Add /data/movies under Plays from" in said, said)
+    }
+
+    @Test
     fun `health says every folder in use, whatever its state, and one chosen that isn't used yet`() = withConnector {
         val token = pair().token
         shows.next = "/new/tv"

@@ -10,6 +10,9 @@ class PathMap(mappings: List<Pair<String, String>> = emptyList()) {
     /** The most specific first: `/data/tv` before `/data`, whatever order they were given in. */
     private val mappings = mappings.sortedByDescending { it.first.trimEnd('/').length }
 
+    /** Whether it says nothing: every path is the same in both. */
+    val isEmpty: Boolean get() = mappings.isEmpty()
+
     /** [appPath] in Couchdog's space. */
     fun toSpace(appPath: String): String {
         for ((app, space) in mappings) {

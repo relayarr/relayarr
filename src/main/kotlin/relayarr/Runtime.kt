@@ -34,6 +34,7 @@ import relayarr.pairing.Forwarding
 import relayarr.pairing.Pairings
 import relayarr.setup.Setup
 import relayarr.source.FolderNotes
+import relayarr.source.FoldersHere
 import relayarr.source.PathMap
 import relayarr.source.Source
 
@@ -183,23 +184,26 @@ class Runtime(
         val skip = buildList {
             // The two SABnzbd writes in, never the folder they're in, which may be the household's.
             if (own.runs(OwnApp.SABNZBD)) for (name in listOf("incomplete", "complete")) add(config.join(config.usenetFolder, name))
-            if (ours) add(config.join(config.recycleFolder, if (app == OwnApp.RADARR) "movies" else "tv"))
+            // Both apps' bins, whichever is connected: Couchdog may play from the folder they're all in.
+            for ((one, bin) in listOf(OwnApp.SONARR to "tv", OwnApp.RADARR to "movies")) if (own.runs(one)) add(config.join(config.recycleFolder, bin))
         }
         val change = when {
             !ours -> "To change the folders ${app.title} uses, open ${app.title}'s Settings, then Media Management."
             config.windows -> "To change Relayarr's folder, run Relayarr's Setup again."
             config.mac -> "Relayarr's README says how to change its library folder."
-            else -> "To change Relayarr's folder, change MEDIA_DIR in its .env file, then start it again."
+            config.paths.isEmpty -> "Relayarr sees its folder as ${config.media}, which Couchdog may see somewhere else. Relayarr's README says how to tell it where."
+            // The installer writes where Couchdog sees it, beside MEDIA_DIR, unless someone did by hand.
+            else -> "To change Relayarr's folder, change MEDIA_DIR in its .env file, then run its installer again. If you set RELAYARR_PATHS there yourself, change that too."
         }
         // The app sees this computer's own folders: Relayarr's beside it, or the household's answering on this computer.
         val beside = !inContainer && config.pathsIgnored == null &&
             (ours || runCatching { CouchdogAddresses.loopback(java.net.URI(url).host.removeSurrounding("[", "]")) }.getOrDefault(false))
         return FolderNotes(skip.map(config.paths::toSpace), change) { folder, here ->
             when {
-                config.paths.reaches(folder) || PathMap.shared(folder) -> false
+                config.paths.reaches(folder) || PathMap.shared(folder) || config.windows && folder.startsWith("//") -> false
                 !beside || !here -> true
                 // The household's on this computer can be in a container, where its folders are its own: never a drive's.
-                else -> !ours && !(config.windows && PathMap.windows(folder)) && !java.nio.file.Files.isDirectory(java.nio.file.Path.of(folder))
+                else -> !ours && !(config.windows && PathMap.windows(folder)) && !FoldersHere.has(folder)
             }
         }
     }

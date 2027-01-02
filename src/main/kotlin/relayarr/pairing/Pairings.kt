@@ -192,14 +192,22 @@ class Pairings(
         val missing = folders.mapValues { (_, its) -> its.filter { folder -> plays.none { PathMap.isIn(folder, it) } } }.filterValues { it.isNotEmpty() }
         if (missing.isEmpty()) return
         val names = missing.values.flatten().distinct()
-        val all = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        fun listed(names: List<String>) = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        val all = listed(names)
+        // One Couchdog may see somewhere else is never one to add: Relayarr has to be told where first.
+        val elsewhere = missing.flatMap { (source, its) -> its.filter { source.folderNotes.unmapped(it, here) } }.distinct()
+        val add = names - elsewhere.toSet()
         val keeps = missing.keys.joinToString(" and ") { it.name } + (if (missing.size == 1) " keeps its" else " keep their") + " titles in $all"
         throw Refusal.pathMismatch(
             if (mappingIgnored) {
                 "$keeps, which Couchdog doesn't play from, and the folder mapping set for Relayarr couldn't be read, so " +
                     "${if (names.size == 1) "that" else "those"} may not be where Couchdog sees them. See Relayarr's page, fix it, then pair again."
             } else {
-                "$keeps, which Couchdog doesn't play from (${plays.joinToString()}). Add $all under Plays from in This Couchdog, then pair again."
+                listOfNotNull(
+                    "$keeps, which Couchdog doesn't play from (${plays.joinToString()}).",
+                    "Couchdog may see ${listed(elsewhere)} somewhere else. Tell Relayarr where, as its README says, then pair again.".takeIf { elsewhere.isNotEmpty() },
+                    "Add ${listed(add)} under Plays from in This Couchdog, then pair again.".takeIf { add.isNotEmpty() },
+                ).joinToString(" ")
             },
             foldersSaid(missing, plays, here),
         )
