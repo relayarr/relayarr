@@ -215,12 +215,12 @@ priority = -100
     def start(self, before="", answers=True, more=()):
         script = self.data / "run.py"
         parts = [(RESOURCES / "sabnzbd" / name).read_text(encoding="utf-8") for name in (["run-windows.py"] * WINDOWS + ["begin-again.py", "run.py"])]
-        found = f"import sys\nsys.path.insert(0, r'{self.source}')\n"
+        found = f"import sys, faulthandler, signal\n" + ("" if WINDOWS else "faulthandler.register(signal.SIGUSR1, all_threads=True)\n") + f"import sys\nsys.path.insert(0, r'{self.source}')\n"
         script.write_text("\n".join([found + before, *parts]), encoding="utf-8")
         env = os.environ | {"RELAYARR_BEGIN_AGAIN": str(self.again), "RELAYARR_RUNS": str(self.source / "SABnzbd.py"), "PYTHONDONTWRITEBYTECODE": "1"}
         with open(self.base / "sab.log", "ab") as log:
             self.process = subprocess.Popen(
-                [sys.executable, str(script), "--browser", "0", "--config-file", str(self.data / "sabnzbd.ini"), "--server", f"127.0.0.1:{self.port}", "--logging", "1", *more],
+                [sys.executable, str(script), "--browser", "0", "--config-file", str(self.data / "sabnzbd.ini"), "--server", f"127.0.0.1:{self.port}", "--logging", "2", *more],
                 env=env, stdout=log, stderr=log, cwd=self.source)
         if answers:
             until("SABnzbd answers", lambda: self.api("version"))
@@ -482,8 +482,13 @@ def main():
         try:
             (REAL if real else CASES)[names[0]](case)
         except BaseException:
+            if not WINDOWS:
+                import faulthandler, signal
+                print("TEST'S THREADS", flush=True); faulthandler.dump_traceback(sys.stdout, all_threads=True)
+                os.system("ss -tanp | grep 127.0.0.1")
+                case.process.send_signal(signal.SIGUSR1); time.sleep(1)
             log = (case.base / "sab.log").read_text(encoding="utf-8", errors="replace").splitlines()
-            print("\n".join([l for l in log if re.search("Relayarr|ERROR|Error|WARNING", l)][-40:] + ["...", *log[-25:]]))
+            print("\n".join([l for l in log if re.search("Relayarr|ERROR|Error|WARNING", l)][-40:] + ["...", *log[-260:]]))
             raise
         finally:
             case.close()
