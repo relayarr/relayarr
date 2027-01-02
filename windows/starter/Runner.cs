@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -25,15 +26,17 @@ static class Runner
         {
             try { if (!only.WaitOne(0)) return 0; } catch (AbandonedMutexException) { }
             using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, settings.StopEvent))
+            using (EventWaitHandle failing = new EventWaitHandle(false, EventResetMode.ManualReset, settings.FailingEvent))
             {
                 stop.Reset();
+                failing.Reset();
                 // Before the programs Windows ends with no warning (the launcher and the server have no window to be told through).
                 Native.SetProcessShutdownParameters(0x3F0, 0);
                 Thread window = new Thread(() => { using (new HiddenWindow(stop, settings.Saving, settings.KeepsAwake)) Application.Run(); });
                 window.SetApartmentState(ApartmentState.STA);
                 window.IsBackground = true;
                 window.Start();
-                try { KeepRunning(settings, stop); } finally { ended.Set(); only.ReleaseMutex(); }
+                try { KeepRunning(settings, stop, failing); } finally { ended.Set(); only.ReleaseMutex(); }
             }
         }
         return 0;
@@ -53,7 +56,7 @@ static class Runner
         repairWait = TimeSpan.FromSeconds(Math.Min(3600, repairWait.TotalSeconds * 2));
     }
 
-    static void KeepRunning(Settings settings, WaitHandle stop)
+    static void KeepRunning(Settings settings, WaitHandle stop, EventWaitHandle failing)
     {
         using (RollingLog log = new RollingLog(Path.Combine(settings.Logs, settings.Id.ToLowerInvariant() + ".log")))
         {
@@ -84,8 +87,11 @@ static class Runner
                 }
                 catch (System.ComponentModel.Win32Exception e) { log.Say("Couldn't start it: " + e.Message); }
                 // At once the first time, then each minute while it keeps ending.
-                if (DateTime.UtcNow - started > TimeSpan.FromMinutes(10)) quickly = true;
+                if (DateTime.UtcNow - started > TimeSpan.FromMinutes(10)) { quickly = true; failing.Reset(); }
                 TimeSpan wait = TimeSpan.FromSeconds(quickly ? 5 : 60);
+                Taken taken = PortTaken(settings);
+                if (taken != null) log.Say("Port " + taken.Port + " is taken: " + (taken.Kind == Taken.ByWindows ? "Windows is holding it." : (taken.By ?? "another program") + " is using it."));
+                if (!quickly) failing.Set();
                 quickly = false;
                 log.Say("It ended (" + code + "). Starting it again in " + wait.TotalSeconds + " s.");
                 if (stop.WaitOne(wait)) return;
@@ -189,19 +195,33 @@ static class Runner
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://" + host + ":" + port + "/health");
             request.Proxy = null;
-            request.Timeout = request.ReadWriteTimeout = 3000;
+            request.Timeout = request.ReadWriteTimeout = 3000; // for each read
             using (WebResponse response = request.GetResponse())
             using (StreamReader reader = new StreamReader(response.GetResponseStream()))
-                return reader.ReadToEnd().Contains("\"" + settings.HealthField + "\"");
+            {
+                // Another program's answer may be as long as it likes, or never end.
+                Stopwatch took = Stopwatch.StartNew();
+                StringBuilder said = new StringBuilder();
+                char[] some = new char[4096];
+                int read;
+                while ((read = reader.Read(some, 0, some.Length)) > 0)
+                {
+                    said.Append(some, 0, read);
+                    if (said.Length < 65536 && took.Elapsed.TotalSeconds < 5) continue;
+                    request.Abort(); // or closing it reads on
+                    return false;
+                }
+                return said.ToString().Contains("\"" + settings.HealthField + "\"");
+            }
         }
         catch (WebException) { return false; }
         catch (IOException) { return false; }
     }
 
-    // Whether it's this install's own program that answers, and nothing else has the port beside it.
+    // Whether it's this install's own program that answers, and nothing else has the port beside it, where it listens.
     public static bool Answers(Settings settings)
     {
-        var listening = Native.Listening(settings.Port);
+        var listening = Native.Listening(settings.Port, settings.Only);
         return listening.Count > 0 && listening.All(pid => IsFrom(settings.Base, pid)) && Healthy(settings);
     }
 
@@ -224,14 +244,60 @@ static class Runner
         return true;
     }
 
-    // What answers on the port: nothing, or this install's own (0), another program (1), or the same one for someone else on this PC (2).
-    public static int PortTaken(Settings settings)
+    // Waits until it answers: false once it has ended each time it was started, or hasn't answered in time.
+    public static bool WaitUntilAnswers(Settings settings)
     {
-        var listening = Native.Listening(settings.Port);
-        if (listening.Count > 0 && listening.All(pid => IsFrom(settings.Base, pid))) return 0; // though it may still be starting
-        try { using (TcpClient client = new TcpClient()) client.Connect(settings.Host, settings.Port); }
-        catch (SocketException) { return 0; }
-        return Healthy(settings) ? 2 : 1;
+        bool answers = false;
+        WaitUntil(() => (answers = Answers(settings)) || Failing(settings), settings.StartWithin);
+        return answers;
+    }
+
+    static bool Failing(Settings settings)
+    {
+        EventWaitHandle failing;
+        if (!EventWaitHandle.TryOpenExisting(settings.FailingEvent, out failing)) return false;
+        using (failing) return failing.WaitOne(0);
+    }
+
+    // The first port it can't start without that it can't have, and why. Null when they're all free or its own, though it may
+    // still be starting.
+    public static Taken PortTaken(Settings settings)
+    {
+        IPAddress only = settings.Only;
+        foreach (int port in settings.Ports)
+        {
+            var there = Native.Listening(port, only);
+            if (there.Count > 0 && there.All(pid => IsFrom(settings.Base, pid)) || Opens(only, port)) continue;
+            var listening = Native.Listening(port);
+            if (listening.Count == 0) return new Taken(port, Taken.ByWindows, null);
+            if (port == settings.Port && Healthy(settings)) return new Taken(port, Taken.BySomeoneElses, null);
+            return new Taken(port, Taken.ByAProgram, listening.Where(pid => !IsFrom(settings.Base, pid)).Select(Native.ProgramOf).FirstOrDefault(name => name != null));
+        }
+        return null;
+    }
+
+    // Whether a program could listen on PORT at every address, or at ONLY where that isn't null, with nobody else there.
+    // Windows refuses a port it has set aside for something of its own, though nothing listens on it.
+    public static bool Opens(IPAddress only, int port)
+    {
+        if (only != null) return Binds(only, port);
+        return Binds(IPAddress.Any, port) && Binds(IPAddress.Loopback, port)
+            && (!Socket.OSSupportsIPv6 || Binds(IPAddress.IPv6Any, port) && Binds(IPAddress.IPv6Loopback, port));
+    }
+
+    static bool Binds(IPAddress address, int port)
+    {
+        try
+        {
+            using (Socket socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp))
+            {
+                socket.ExclusiveAddressUse = true;
+                socket.Bind(new IPEndPoint(address, port));
+                return true;
+            }
+        }
+        // Only what says something has it: an address that isn't there yet is no one's port.
+        catch (SocketException e) { return e.SocketErrorCode != SocketError.AddressAlreadyInUse && e.SocketErrorCode != SocketError.AccessDenied; }
     }
 
     // This PC's address on its network, for other devices: where a packet to the outside would leave from (none is sent).
@@ -285,6 +351,16 @@ static class Runner
         }
         public void Dispose() { DestroyHandle(); }
     }
+}
+
+// A port that can't be had: another program has it (By: its name, where Windows tells), the same program of someone else
+// on this PC, or Windows itself, with no program there.
+sealed class Taken
+{
+    public const int ByAProgram = 1, BySomeoneElses = 2, ByWindows = 3;
+    public readonly int Port, Kind;
+    public readonly string By;
+    public Taken(int port, int kind, string by) { Port = port; Kind = kind; By = by; }
 }
 
 // What the program prints, and what the starter does, in one file kept small: at 1 MB it's set aside (.1, .2, .3). Nothing

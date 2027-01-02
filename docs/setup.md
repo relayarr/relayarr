@@ -212,6 +212,16 @@ How each part works, and what isn't done yet:
   before one starts, Relayarr gives its data folder to Relayarr's account to change and no more, by `OWNER RIGHTS` even as its
   owner, and refuses that account the right to say who may have it, should it be an administrator with UAC off. That leaves the app unable to open it to anyone (`PrivateData.kt`).
 
+  **Its ports**: Relayarr tries all ten before it starts anything (`Ports.kt`). Without its own two, its page's and
+  Couchdog's over HTTPS, it ends, saying which one and the setting that moves it; they never move by themselves, as Couchdog looks for it
+  there. The apps' pages' ports move to free ones, never onto Couchdog's or another connector's. Setup has the starter look at the
+  same two (`port`, `alsoport` in the xml), and names the program that has one, or says Windows is holding it: a port can't
+  be opened though nothing listens on it where Windows has set it aside (`netsh int ipv4 show excludedportrange tcp`). It has Try
+  again, and otherwise ends saying why, with the starter left running: it tries again each minute, so Relayarr runs once the
+  port is free. A port that was set is used as set, whatever its number. What ends each time it's started is known at once too (`FailingEvent`), so
+  Setup never waits it out. `install-test.ps1` tries each kind of port taken, on a new install and on an update (`ports-new`,
+  `ports-update`).
+
   Start menu: Open, Restart, Show log and Reset password (`relayarr reset-password --window`, a small window that sets a new
   password, which the running Relayarr takes at once; by the jar Setup installed, which keeps what a newer version has in
   `settings.json`). It updates itself

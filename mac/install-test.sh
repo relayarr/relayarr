@@ -54,7 +54,7 @@ export RELAYARR_MEDIA="$library"
 # Relayarr's own process, never the launcher's, whose command line ends with Relayarr's.
 relayarr_pid() { pgrep -f "^$program/Relayarr.app/Contents/runtime/Contents/Home/bin/java .*jar relayarr.jar\$"; }
 
-served='' other='' made=() made_config=''
+served='' other='' apps='' made=() made_config=''
 cleanup() {
     status=$?
     if [ $status -ne 0 ] && [ -d "$data/logs" ]; then
@@ -65,7 +65,7 @@ cleanup() {
             [ ! -f "$data/$app/relayarr-run.log" ] || { echo "== $app"; tail -n 15 "$data/$app/relayarr-run.log"; }
         done
     fi
-    for one in $served $other; do kill "$one" 2> /dev/null || true; done
+    for one in $served $other $apps; do kill "$one" 2> /dev/null || true; done
     [ -z "${drive:-}" ] || hdiutil detach -quiet -force "$drive" || true
     [ ! -x "$program/uninstall.sh" ] || "$program/uninstall.sh" --data || true
     # The made-up ones, made below and only while there were none.
@@ -190,18 +190,28 @@ if said=$(as_whoever 2>&1); then fail "installed with its port taken"; fi
 has "$said" "is using port 8789" || fail "it doesn't say its port is taken: $said"
 kill "$other"
 wait "$other" 2> /dev/null || true
-# One of the apps' own pages'.
-python3 -m http.server 8797 --bind 127.0.0.1 --directory "$work/port" > /dev/null 2>&1 &
+# Couchdog's.
+python3 -m http.server 8790 --bind 127.0.0.1 --directory "$work/port" > /dev/null 2>&1 &
 other=$!
-curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8797/ 2> /dev/null || fail "nothing has port 8797"
-if said=$(as_whoever 2>&1); then fail "installed with a port of its apps' pages taken"; fi
-has "$said" "is using port 8797" || fail "it doesn't say an app's port is taken: $said"
+curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8790/ 2> /dev/null || fail "nothing has port 8790"
+if said=$(as_whoever 2>&1); then fail "installed with Couchdog's port taken"; fi
+has "$said" "is using port 8790" || fail "it doesn't say Couchdog's port is taken: $said"
 kill "$other"
 wait "$other" 2> /dev/null || true
 other=''
 [ ! -e "$program" ] && [ ! -e "$program.new" ] && [ ! -e "$plist" ] && [ ! -e "$data/relayarr.env" ] || fail "an install that was refused left something"
 
-step "Installed, over what one stopped half way left, beside a Prowlarr of their own"
+step "Installed, over what one stopped half way left, beside a Prowlarr of their own, with a port of its apps' pages taken"
+# Until it's installed again over itself.
+python3 -m http.server 8797 --bind 127.0.0.1 --directory "$work/port" > /dev/null 2>&1 &
+apps=$!
+curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8797/ 2> /dev/null || fail "nothing has port 8797"
+# Its apps' pages over HTTPS, on others: past 8799, which the test's own release is served on.
+moved() {
+    local port
+    for port in 8790 8791 8794 8800 8803; do lsof -nP -a -p "$(relayarr_pid)" -iTCP:$port -sTCP:LISTEN > /dev/null || return 1; done
+    ! lsof -nP -a -p "$(relayarr_pid)" -iTCP:8795-8798 -sTCP:LISTEN > /dev/null
+}
 # Its settings, and an older version's, which has the same port and a key it no longer takes.
 mkdir -p "$program.new/app" "$HOME/.config/Prowlarr" "$HOME/Library/Application Support/Prowlarr"
 prowlarr_config() { printf '<Config>\n  <Port>19696</Port>\n  <UrlBase>/prowl</UrlBase>\n  <ApiKey>%s</ApiKey>\n</Config>\n' "$1"; }
@@ -234,6 +244,7 @@ for line in "RELAYARR_MEDIA=$library" PROWLARR_URL=http://localhost:19696/prowl 
 [ "$(stat -f '%Su %Lp' "$data")" = "$(id -un) 700" ] && [ "$(stat -f '%Lp' "$data/relayarr.env")" = 600 ] || fail "its data folder isn't theirs alone"
 has "$(healthy)" "\"versionCode\":${version##*.}}" || fail "it isn't version $version: $(healthy)"
 pid=$(relayarr_pid) || fail "Relayarr isn't running from $program"
+moved || fail "its apps' pages aren't on other ports: $(lsof -nP -a -p "$pid" -iTCP -sTCP:LISTEN)"
 [ ! -e "$program.new" ] || fail "what was left half way is still there"
 has "$(launchctl print "$service")" "program = $program/Relayarr.app/Contents/MacOS/Relayarr" || fail "launchd doesn't run Relayarr.app itself"
 has "$(curl -fsS "$page/welcome?code=$code")" 'name="password"' || fail "the address it gave doesn't open its setup"
@@ -386,6 +397,10 @@ printf 'RELAYARR_MDNS=false\nRELAYARR_PORT = "8789" \nLAUNCHER_RELEASES=http://1
 said=$(RELAYARR_MEDIA="$work/another" as_whoever 2>&1) || fail "it didn't install again: $said"
 has "$(cat "$data/relayarr.env")" "RELAYARR_MEDIA=$library" && has "$said" "  $library" || fail "installing again changed its library folder"
 [ "$(cat "$data/setup-code")" = "$code" ] || fail "installing again changed its setup code"
+moved || fail "installed again, its apps' pages aren't on other ports: $(lsof -nP -a -p "$(relayarr_pid)" -iTCP -sTCP:LISTEN)"
+kill "$apps"
+wait "$apps" 2> /dev/null || true
+apps=''
 
 step "Set up, with all four apps of its own"
 curl -fsS "$page/setup.json" -H 'Content-Type: application/json' \

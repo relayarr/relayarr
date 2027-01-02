@@ -183,6 +183,8 @@ jobs:
           - not-theirs
           - linked
           - port
+          - ports-new
+          - ports-update
           - service-held
           - orphaned
           - someone-elses

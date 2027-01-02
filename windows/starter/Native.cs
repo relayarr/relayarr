@@ -401,15 +401,44 @@ static class Native
 
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
 
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int length);
+
+    // What to call the program PID is, for someone who is to close it: "Its name (its.exe)", or its file's name alone. Null
+    // for Windows' own, which answer for other programs and say nothing of which.
+    public static string ProgramOf(int pid)
+    {
+        string file, title = null;
+        try { using (var process = System.Diagnostics.Process.GetProcessById(pid)) file = process.ProcessName + ".exe"; }
+        catch (ArgumentException) { return null; } // gone meanwhile
+        catch (InvalidOperationException) { return null; }
+        if (pid <= 4 || file.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        IntPtr opened = OpenProcess(0x1000, false, pid); // what anyone may ask of most programs, another person's too
+        if (opened != IntPtr.Zero)
+            try
+            {
+                StringBuilder path = new StringBuilder(32768);
+                int length = path.Capacity;
+                if (QueryFullProcessImageNameW(opened, 0, path, ref length)) title = System.Diagnostics.FileVersionInfo.GetVersionInfo(path.ToString()).FileDescription;
+            }
+            catch (System.IO.IOException) { } // its file is gone
+            finally { CloseHandle(opened); }
+        title = title == null ? "" : System.Text.RegularExpressions.Regex.Replace(title, @"\s+", " ").Trim();
+        return title == "" || title.Equals(file, StringComparison.OrdinalIgnoreCase) ? file : title + " (" + file + ")";
+    }
+
     // The programs listening on PORT, by their process's number, on any of the PC's addresses.
-    public static System.Collections.Generic.List<int> Listening(int port) { return Listeners().FindAll(l => l.Key == port).ConvertAll(l => l.Value); }
+    public static System.Collections.Generic.List<int> Listening(int port) { return Listening(port, null); }
+    // Or on the one address ONLY, where that isn't null.
+    public static System.Collections.Generic.List<int> Listening(int port, System.Net.IPAddress only) { return Listeners(only).FindAll(l => l.Key == port).ConvertAll(l => l.Value); }
 
     // Every port listened on, and by which process.
-    public static System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, int>> Listeners()
+    public static System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, int>> Listeners() { return Listeners(null); }
+    static System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, int>> Listeners(System.Net.IPAddress only)
     {
         var found = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, int>>();
-        // Each family's rows: how long one is, and where its port and process are in it.
-        foreach (int[] rows in new[] { new[] { 2, 24, 8, 20 }, new[] { 23, 56, 20, 52 } })
+        // Each family's rows: how long one is, and where its port, its process and its address are in it, and how long that is.
+        foreach (int[] rows in new[] { new[] { 2, 24, 8, 20, 4, 4 }, new[] { 23, 56, 20, 52, 0, 16 } })
         {
             int size = 0;
             GetExtendedTcpTable(IntPtr.Zero, ref size, false, rows[0], 3, 0);
@@ -421,6 +450,9 @@ static class Native
                 for (int i = 0, count = Marshal.ReadInt32(table); i < count; i++)
                 {
                     int row = 4 + i * rows[1];
+                    byte[] address = new byte[rows[5]];
+                    Marshal.Copy(IntPtr.Add(table, row + rows[4]), address, 0, address.Length);
+                    if (only != null && !System.Linq.Enumerable.SequenceEqual(address, only.GetAddressBytes())) continue;
                     int its = Marshal.ReadByte(table, row + rows[2]) << 8 | Marshal.ReadByte(table, row + rows[2] + 1);
                     found.Add(new System.Collections.Generic.KeyValuePair<int, int>(its, Marshal.ReadInt32(table, row + rows[3])));
                 }

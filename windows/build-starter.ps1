@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Name,
     [Parameter(Mandatory = $true)][string]$Icon,
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$Version = '1.0.0',
+    [string]$Version = '1.1.0',
     [switch]$Cut
 )
 $ErrorActionPreference = 'Stop'

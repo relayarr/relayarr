@@ -220,14 +220,13 @@ ports_free() {
         # In Docker, or someone else's who is signed in to this Mac too.
         *'"app":"relayarr"'*) fail "Couldn't install Relayarr. Another Relayarr is already running on this Mac. Stop that one, then install again." ;;
     esac
-    # Its page's port, Couchdog's over HTTPS, and each app's own page's, over both: it can't start without any of them.
-    four() { case $1 in '' | 0 | *[!0-9]*) ;; *) echo "$1 $(($1 + 1)) $(($1 + 2)) $(($1 + 3))" ;; esac; }
-    ports="$port $(four "$(setting RELAYARR_APPS_PORT 8791)")"
+    # Its page's port, and Couchdog's over HTTPS: it can't start without them. Its apps' pages move to others by themselves.
+    ports=$port
     case $(setting RELAYARR_HTTPS on | tr '[:upper:]' '[:lower:]') in
         off | false | no | none | 0) ;;
         *)
             https=$(setting RELAYARR_HTTPS_PORT 8790)
-            case $https in 0 | *[!0-9]*) ;; *) ports="$ports $https $(four "$(setting RELAYARR_APPS_HTTPS_PORT 8795)")" ;; esac
+            [ "$https" = 0 ] || ports="$ports $https"
             ;;
     esac
     bare=${at#\[}

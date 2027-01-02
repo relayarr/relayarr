@@ -46,6 +46,8 @@
 
   <data>%LOCALAPPDATA%\Relayarr</data>
   <port name="RELAYARR_PORT">8789</port>
+  <!-- Couchdog's, over HTTPS: it can't start without this one either, unless a setting turns it off. -->
+  <alsoport name="RELAYARR_HTTPS_PORT" unless="RELAYARR_HTTPS">8790</alsoport>
   <host name="RELAYARR_HOST"/>
   <settingsfile>%LOCALAPPDATA%\Relayarr\relayarr.env</settingsfile>
   <healthfield>versionCode</healthfield>
