@@ -16,8 +16,11 @@ import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.apps.Supervisor
 import relayarr.arr.ApiClient
+import relayarr.pairing.PairedSource
+import relayarr.pairing.Pairing
 import relayarr.pairing.Pairings
 import relayarr.pairing.StateStore
+import relayarr.protocol.PathSpace
 import relayarr.popular.ArrSettings
 import relayarr.server.Admin
 import relayarr.server.Connector
@@ -34,7 +37,7 @@ import java.nio.file.Files
  * night; all of them kept in memory ([PopularSettingsTest.FakeArr], [PopularSettingsTest.FakeSab]). The apps open on
  * the ports after it (Sonarr's 2 after it, then Radarr's, Prowlarr's and SABnzbd's).
  *
- * After the port, any of: `folder-waiting` (movies' folder changed to one Couchdog doesn't play from yet), `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
+ * After the port, any of: `folder-waiting` (movies' folder changed to one Couchdog wasn't connected with), `folder-hidden` (nor with the old one), `locked` (the household's apps not allowed to be changed yet), `refusing` (its Radarr refuses every change), `own-schedule`
  * (its SABnzbd has a speed schedule of its own shape), `own-score` (its Sonarr's x265 format has a score of the household's own), and `sonarr=<address> key=<API key>` for a real Sonarr in
  * place of the sample one, to try opening it through Relayarr.
  */
@@ -85,13 +88,19 @@ object SettingsPagePictures {
                 kotlinx.serialization.json.JsonObject((item as kotlinx.serialization.json.JsonObject) + ("score" to kotlinx.serialization.json.JsonPrimitive(-10000)))
             })))
         }
-        // "folder-waiting": movies' folder changed to one Couchdog doesn't play from yet.
+        // "folder-waiting", "folder-hidden": movies' folder changed to one Couchdog, connected here, wasn't connected with.
+        val folder = "folder-waiting" in args || "folder-hidden" in args
+        val store = StateStore(dir)
+        if (folder) {
+            val paired = PairedSource("films", "films", "films-1", listOf(if ("folder-hidden" in args) "E:\\Films" else "C:\\Media\\movies"))
+            store.save(store.load().copy(pairings = listOf(Pairing("sample", "http://192.0.2.1:8787", null, null, "-", "-", "2026-01-01T00:00:00Z", PathSpace("library", paired.roots), listOf(paired)))))
+        }
         val roots = HttpClient(MockEngine { respond("""[{"path":"C:\\Media\\movies"},{"path":"D:\\Movies"}]""", HttpStatusCode.OK, headersOf("Content-Type", "application/json")) })
         val changed = ApiClient(roots, "Radarr", OwnApp.RADARR.url, "k")
-        val waiting = relayarr.arr.NewTitles(changed, relayarr.source.PathMap(), "D:\\Movies") { it.startsWith("C:") }
-        val films = if ("folder-waiting" in args) relayarr.arr.RadarrFilms(changed, relayarr.source.PathMap(), newTitles = waiting) else FakeSource("films", "movie")
+        val waiting = relayarr.arr.NewTitles(changed, relayarr.source.PathMap(), "D:\\Movies") { Pairings(store, emptyList()).without("films", it) }
+        val films = if (folder) relayarr.arr.RadarrFilms(changed, relayarr.source.PathMap(), newTitles = waiting) else FakeSource("films", "movie")
         val sources = listOf(FakeSource(), films)
-        val connector = Connector(Pairings(StateStore(dir), sources), sources, pairingPage = Admin.PAIRING_PAGE)
+        val connector = Connector(Pairings(store, sources), sources, pairingPage = Admin.PAIRING_PAGE)
         val scope = CoroutineScope(SupervisorJob())
         val own = OwnApps(setOf(OwnApp.RADARR), dir, apps, Supervisor(scope), "python3", scope = scope)
         val log = relayarr.events.EventLog(dir.resolve("events"))

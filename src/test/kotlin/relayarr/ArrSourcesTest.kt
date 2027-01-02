@@ -63,7 +63,7 @@ class ArrSourcesTest {
         "/api/v3/qualityprofile" to resource("sonarr/qualityprofile.json"),
         "/api/v3/diskspace" to resource("sonarr/diskspace.json"),
         "/api/v3/health" to resource("sonarr/health.json"),
-        "/api/v3/rootfolder" to """[{"path":"/tv/","id":1}]""",
+        "/api/v3/rootfolder" to """[{"path":"/tv/","freeSpace":1392311427072,"id":1}]""",
         "/api/v3/calendar" to """[{"seriesId":1,"seasonNumber":3,"episodeNumber":1,"title":"Hello","airDate":"2026-12-19",
             |"airDateUtc":"2026-12-19T02:00:00Z","id":90},{"seriesId":1,"seasonNumber":3,"episodeNumber":2,"id":91}]""".trimMargin(),
         "/api/v3/history/since#episodeFileDeleted" to """[

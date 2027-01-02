@@ -183,7 +183,7 @@ class Runtime(
         val pairings = pairings()
         // The folder chosen counts in the apps Relayarr installed: the household's own keep their first root folder.
         fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String) =
-            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }) { pairings.playedFrom(source, it) }
+            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }) { pairings.without(source, it) }
         val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
         val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
         val sources = buildList<Source> {

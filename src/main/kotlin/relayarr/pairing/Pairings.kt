@@ -93,9 +93,13 @@ class Pairings(
     /** The pairings kept now. */
     val pairings: List<Pairing> get() = state.pairings
 
-    /** Whether every Couchdog paired with [source] plays from [folder] (in its space): inside the folders it was paired with. */
-    fun playedFrom(source: String, folder: String): Boolean =
-        state.pairings.flatMap { it.sources }.filter { it.key == source }.all { paired -> paired.roots.any { PathMap.isIn(folder, it) } }
+    /**
+     * The Couchdogs paired with [source] that weren't paired with [folder] (in their space), so ignore what's in it, as the
+     * page calls them: by address where there's more than one, as an older Relayarr could have.
+     */
+    fun without(source: String, folder: String): List<String> = state.pairings
+        .filter { pairing -> pairing.sources.any { it.key == source && it.roots.none { root -> PathMap.isIn(folder, root) } } }
+        .map { if (state.pairings.size == 1) "Couchdog" else "the Couchdog at ${it.address}" }
 
     /** The code to show now, made afresh once the last has expired. */
     suspend fun currentCode(): Pair<String, Instant> = lock.withLock {

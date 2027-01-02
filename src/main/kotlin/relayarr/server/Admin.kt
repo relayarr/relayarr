@@ -851,7 +851,7 @@ ${appDetails(app)}
 </div>"""
     }
 
-    /** A folder chosen for new titles that Couchdog doesn't play from yet: where they go meanwhile, and what to do. */
+    /** A folder chosen for new titles that they don't go to yet, or where Couchdog won't show them: why, and what to do. */
     private suspend fun foldersWaiting(): String = runtime().sources.filterIsInstance<relayarr.arr.Arr>().mapNotNull { arr ->
         val waiting = withTimeoutOrNull(CARD_CHECK) { runCatching { arr.newTitles.waiting() }.getOrNull() } ?: return@mapNotNull null
         Ui.notice("warn", waiting.said(if (arr.appName == OwnApp.RADARR.title) "movies" else "shows"))
