@@ -15,7 +15,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Name,
     [Parameter(Mandatory = $true)][string]$Icon,
     [Parameter(Mandatory = $true)][string]$Out,
-    [string]$Version = '1.1.0',
+    [string]$Version = '1.2.0',
     [switch]$Cut
 )
 $ErrorActionPreference = 'Stop'
@@ -32,11 +32,11 @@ using System.Reflection;
 [assembly: AssemblyVersion("$Version")]
 [assembly: AssemblyInformationalVersion("$Version")]
 "@
-$sources = Get-ChildItem (Join-Path $PSScriptRoot 'starter') -Filter *.cs | Sort-Object Name | ForEach-Object FullName
+$sources = Get-ChildItem (Join-Path $PSScriptRoot 'starter') -Recurse -Filter *.cs | Sort-Object Name | ForEach-Object FullName
 $define = if ($Cut) { '/define:CUT' } else { '/define:RELEASE' }
 try {
     & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /warnaserror /target:winexe /platform:x64 /optimize+ /codepage:65001 $define `
-        "/out:$Out" "/win32icon:$Icon" /r:Microsoft.CSharp.dll /r:System.Core.dll /r:System.Xml.Linq.dll /r:System.ServiceProcess.dll $info $sources
+        "/out:$Out" "/win32icon:$Icon" "/win32manifest:$(Join-Path $PSScriptRoot 'starter\shared\starter.manifest')" /r:Microsoft.CSharp.dll /r:System.Core.dll /r:System.Xml.Linq.dll /r:System.ServiceProcess.dll $info $sources
     if ($LASTEXITCODE -ne 0) { throw "The starter didn't compile ($LASTEXITCODE)" }
 } finally {
     Remove-Item $info
