@@ -188,7 +188,45 @@ static class Test
             Check("its ports with " + one[0].Replace("\n", ", ") + " are " + one[1], string.Join(" ", two.Ports) == one[1]);
         }
         File.WriteAllText(env, "A_HOST=0.0.0.0");
-        Check("else what it has for everyone", named.Page == "http://localhost:8789/" && named.Host == "127.0.0.1");
+        Check("else what it has for everyone", named.Page == "http://localhost:8789/" && named.Host == "127.0.0.1" && named.Only == null);
+
+        // On this PC alone, it's only in the way of what has that address.
+        File.WriteAllText(env, "A_HOST=localhost");
+        Check("one address is the one it listens on", IPAddress.Loopback.Equals(named.Only));
+        TcpListener beside = new TcpListener(IPAddress.Parse("127.0.0.2"), 0);
+        beside.ExclusiveAddressUse = true;
+        beside.Start();
+        int besides = ((IPEndPoint)beside.LocalEndpoint).Port;
+        File.WriteAllText(env, "A_HOST=127.0.0.1\nA_PORT=" + besides);
+        Check("a program on another address isn't in its way", Runner.Opens(named.Only, besides) && Native.Listening(besides, named.Only).Count == 0);
+        Check("but is where it listens on them all", !Runner.Opens(null, besides) && Native.Listening(besides).Count == 1);
+        Check("and on that one", !Runner.Opens(IPAddress.Parse("127.0.0.2"), besides) && Native.Listening(besides, IPAddress.Parse("127.0.0.2")).Count == 1);
+        beside.Stop();
+
+        // A program on its port whose answer never ends.
+        TcpListener endless = new TcpListener(IPAddress.Loopback, 0);
+        endless.Start();
+        Thread talks = new Thread(() =>
+        {
+            try
+            {
+                using (TcpClient asked = endless.AcceptTcpClient())
+                using (NetworkStream to = asked.GetStream())
+                {
+                    byte[] head = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n");
+                    to.Write(head, 0, head.Length);
+                    while (true) { to.WriteByte(46); Thread.Sleep(100); }
+                }
+            }
+            catch (IOException) { }
+            catch (SocketException) { }
+        });
+        talks.IsBackground = true;
+        talks.Start();
+        Settings asks = Settings.For(args[0], "<starter><id>A</id><healthfield>versionCode</healthfield></starter>");
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        Check("an answer that never ends is given up on", !Runner.Healthy(asks, "127.0.0.1", ((IPEndPoint)endless.LocalEndpoint).Port) && waited.Elapsed.TotalSeconds < 10);
+        endless.Stop();
         return failed;
     }
 }

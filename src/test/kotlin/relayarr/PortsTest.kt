@@ -40,6 +40,10 @@ class PortsTest {
         val https = settled(8797, 8799)
         assertEquals(8791, https.appPorts[OwnApp.SONARR])
         assertEquals(listOf(8800, 8801, 8802, 8803), https.appHttpsPorts.values.toList())
+        // Ones that were set aren't moved onto, though they're free.
+        val set = settled(8791, env = mapOf("RELAYARR_APPS_HTTPS_PORT" to "8800"))
+        assertEquals(8804, set.appPorts[OwnApp.SONARR])
+        assertEquals(8800, set.appHttpsPorts[OwnApp.SONARR])
         val both = settled(8791, 8798)
         assertEquals(8799, both.appPorts[OwnApp.SONARR])
         assertEquals(8803, both.appHttpsPorts[OwnApp.SONARR])
@@ -52,6 +56,23 @@ class PortsTest {
         assertEquals(8803, settled(8791, env = mapOf("RELAYARR_PORT" to "8802")).appPorts[OwnApp.SONARR])
         // Its page moved by hand onto an app's port: the apps' make way.
         assertEquals(8799, settled(env = mapOf("RELAYARR_PORT" to "8791")).appPorts[OwnApp.SONARR])
+    }
+
+    @Test
+    fun `ports that were set are used as set, whatever their numbers`() {
+        val set = mapOf("RELAYARR_APPS_PORT" to "8808")
+        for (env in listOf(set, set + ("RELAYARR_PUBLISH_APPS" to "8808-8811:8808-8811"))) {
+            assertEquals(env, Ports(Duration.ZERO) { _, _ -> true }.settle(env))
+        }
+        assertEquals(8787, settled(env = mapOf("RELAYARR_PORT" to "8787")).port)
+        // One that's taken still moves them.
+        assertEquals(8799, settled(8810, env = set).appPorts[OwnApp.SONARR])
+    }
+
+    @Test
+    fun `set onto a port of Relayarr's own, it isn't blamed on another program`() {
+        val said = refused(env = mapOf("RELAYARR_APPS_PORT" to "8787", "RELAYARR_PUBLISH_APPS" to "8787-8790:8787-8790"))
+        assertEquals("Relayarr uses port 8789 itself. Set RELAYARR_APPS_PORT to another port.", said)
     }
 
     @Test

@@ -114,8 +114,8 @@ function Get-Said([string]$Command) {
     $words -join ' '
 }
 
-# A program of its own, with a name, that has PORTS until it's closed.
-function Start-Other([int[]]$Ports) {
+# A program of its own, with a name, that has PORTS until it's closed, at ADDRESS alone or at every one.
+function Start-Other([int[]]$Ports, [string]$Address = '0.0.0.0') {
     $exe = "$env:SystemDrive\other\other.exe"
     if (-not (Test-Path $exe)) {
         New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
@@ -128,14 +128,14 @@ class Other
 {
     static void Main(string[] ports)
     {
-        var all = ports.Select(p => new TcpListener(IPAddress.Any, int.Parse(p))).ToList();
+        var all = ports.Skip(1).Select(p => new TcpListener(IPAddress.Parse(ports[0]), int.Parse(p))).ToList();
         all.ForEach(l => l.Start());
         System.Threading.Thread.Sleep(-1);
     }
 }
 '@
     }
-    $other = Start-Process $exe -ArgumentList $Ports -WindowStyle Hidden -PassThru
+    $other = Start-Process $exe -ArgumentList (@($Address) + $Ports) -WindowStyle Hidden -PassThru
     Wait-Until "another program has $Ports" 30 { @(Get-NetTCPConnection -State Listen -OwningProcess $other.Id -ErrorAction SilentlyContinue).Count -eq $Ports.Count } | Out-Host
     $other
 }
@@ -209,17 +209,17 @@ function Test-EachPort([scriptblock]$Before) {
     Check 'Setup says it has not started' ((Invoke-Asking 'Example Program \(other\.exe\) is using port 8790' 'Not now') -eq 1)
     Check 'and it does not answer' (-not (Test-Answers))
     Stop-Process $other.Id
-    Start-ScheduledTask "Relayarr-$sid"
+    Wait-Until 'it starts once that is closed, with nobody doing anything' 180 { Test-Answers }
     Assert-RunsAsMe
 
     Write-Host '--- Couchdog''s, by Windows itself'
     & $Before
     $hold = Get-Hold 8790
     try {
+        Check 'Setup says so' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs\.\s*Restart this PC' 'Not now') -eq 1)
         Assert-Ends 1 'Port 8790 is taken \(3\)'
-        Check 'the same said when asked' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs\.\s*Restart this PC' 'Not now') -eq 1)
     } finally { $hold.Close() }
-    Start-ScheduledTask "Relayarr-$sid"
+    Wait-Until 'it starts once Windows lets go, though nobody was asked' 180 { Test-Answers }
     Assert-RunsAsMe
 
     Write-Host '--- its page''s, by a program Windows answers for, which it does not name'
@@ -865,6 +865,15 @@ try {
             Stop-Process $other.Id
             Wait-Until 'and it starts once that is closed, with nobody doing anything' 120 { Test-Answers }
             Get-Content "$data\logs\relayarr.log" -Tail 60
+
+            Write-Host '--- and as it listens on this PC alone, beside a program on the network''s address'
+            Check 'it stops' ((Invoke-Exe $starter 'stop') -eq 0)
+            Add-Content "$data\relayarr.env" "`nRELAYARR_HOST=127.0.0.1"
+            $network = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.AddressState -eq 'Preferred' } | Select-Object -First 1).IPAddress
+            $other = Start-Other 8789, 8790 $network
+            Assert-Ends 0
+            Assert-RunsAsMe
+            Stop-Process $other.Id
         }
         'service-held' {
             Install-Old

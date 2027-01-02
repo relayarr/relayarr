@@ -66,6 +66,8 @@ list() {
 }
 publish() { tar -czf "$work/site/package.tar.gz" -C "$work/made" relayarr; list "$1" "$(sign "$work/site/package.tar.gz")"; }
 tar -xzf "$package" -C "$work/made"
+# Unpaired, it would update itself to the newest one published, half way through, where this is run at night.
+echo 'ENV RELAYARR_RELEASE_CHECK=off' >> "$work/made/relayarr/Dockerfile"
 python3 -m http.server 8899 --bind 127.0.0.1 --directory "$work/site" > /dev/null 2>&1 &
 served=$!
 awk -v key="$work/key.pem" '

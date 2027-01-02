@@ -217,7 +217,8 @@ How each part works, and what isn't done yet:
   there. The apps' pages' ports move to free ones, never onto Couchdog's or another connector's. Setup has the starter look at the
   same two (`port`, `alsoport` in the xml), and names the program that has one, or says Windows is holding it: a port can't
   be opened though nothing listens on it where Windows has set it aside (`netsh int ipv4 show excludedportrange tcp`). It has Try
-  again, and otherwise ends saying why. What ends each time it's started is known at once too (`FailingEvent`), so
+  again, and otherwise ends saying why, with the starter left running: it tries again each minute, so Relayarr runs once the
+  port is free. A port that was set is used as set, whatever its number. What ends each time it's started is known at once too (`FailingEvent`), so
   Setup never waits it out. `install-test.ps1` tries each kind of port taken, on a new install and on an update (`ports-new`,
   `ports-update`).
 

@@ -220,7 +220,7 @@ library.
 
 Relayarr's page is on port 8789, and Couchdog connects on port 8790. Relayarr can't start without them, and never moves them
 by itself, as Couchdog looks for it there. If another program has one, Setup says which. Close that program, then choose
-**Try again**. If Windows itself is holding the port, restart the PC.
+**Try again**. If Windows itself is holding the port, restart the PC. Relayarr starts by itself once the port is free.
 
 To give Relayarr other ports:
 
@@ -234,7 +234,7 @@ To give Relayarr other ports:
 3. Save the file. In the Start menu, choose **Relayarr › Restart**.
 4. If Couchdog was connected to Relayarr, connect it again at the new address, which Relayarr's Connect page shows.
 
-Leave out 8787, 8788, 8810 and 8811, which Couchdog and its other connectors use.
+Leave out 8785 to 8788, 8810 and 8811, which Couchdog and its other connectors use.
 
 The pages of Sonarr, Radarr, Prowlarr and SABnzbd, opened from Relayarr's page, use ports 8791 to 8798. Where another program
 has one, Relayarr uses others automatically.

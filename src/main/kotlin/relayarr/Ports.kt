@@ -35,21 +35,24 @@ internal class Ports(private val wait: Duration = LETTING_GO, private val opens:
         while ((its.map { it.first } + apps.flatMap { it.ports }).any { !open(it) } && began.elapsedNow() < wait) Thread.sleep(LOOK_AGAIN)
 
         its.firstOrNull { !open(it.first) }?.let { (port, setting) -> throw CantListen(whyNot(config.host, port, setting)) }
-        val used = (its.map { it.first } + NEVER).toMutableSet()
+        // What's set is used as set: only Relayarr's own ports, and the other kind's, are in its way.
+        val used = its.map { it.first }.toMutableSet()
         val moved = mutableMapOf<String, String>()
         for (app in apps) {
             val taken = app.ports.firstOrNull { it in used || !open(it) }
+            val why = if (taken in used) "Relayarr uses port $taken itself" else "Port $taken can't be opened"
             if (taken == null) {
                 used += app.ports
                 continue
             }
             // Published by compose at ports of their own, they can't move alone.
-            if (app.published) throw CantListen(whyNot(config.host, taken, app.setting))
-            val first = FREE.firstOrNull { first -> (first until first + app.ports.size).all { it !in used && open(it) } }
+            if (app.published) throw CantListen(if (taken in used) "$why. Set ${app.setting} to another port." else whyNot(config.host, taken, app.setting))
+            val others = NEVER + used + (apps - app).flatMap { it.ports }
+            val first = FREE.firstOrNull { first -> (first until first + app.ports.size).all { it !in others && open(it) } }
             moved[app.setting] = first?.toString() ?: "off"
             first?.let { used += it until it + app.ports.size }
             log.warn(
-                "Port {} can't be opened, so the apps' pages {}", taken,
+                "{}, so the apps' pages {}", why,
                 first?.let { "open on ports $it-${it + app.ports.size - 1}, not ${app.ports.first()}-${app.ports.last()}" } ?: "can't be opened from Relayarr's page",
             )
         }
@@ -71,7 +74,7 @@ internal class Ports(private val wait: Duration = LETTING_GO, private val opens:
         private val LETTING_GO = 5.seconds
         private const val LOOK_AGAIN = 250L
 
-        /** Couchdog's own, and the ports other connectors for it have: never taken, though nothing may have them yet. */
+        /** Couchdog's own, and the ports other connectors for it have: never moved to, though nothing may have them yet. */
         private val NEVER = setOf(8785, 8786, 8787, 8788, 8810, 8811)
 
         /** Where the apps' pages may move to: after Relayarr's usual ports, and short of Sonarr's. */

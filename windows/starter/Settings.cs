@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Principal;
 using System.Xml.Linq;
 
@@ -132,6 +134,25 @@ sealed class Settings
             host = Set(Named(e, null), file);
         }
         return string.IsNullOrWhiteSpace(host) || host == "0.0.0.0" || host == "::" ? "127.0.0.1" : host;
+    }
+    // The one address it listens on, where a setting names one. Null where it's every address.
+    public IPAddress Only
+    {
+        get
+        {
+            XElement e = root.Element("host");
+            string set = e == null ? null : Set(Named(e, null), Text("settingsfile"));
+            if (string.IsNullOrWhiteSpace(set)) return null;
+            IPAddress only;
+            if (!IPAddress.TryParse(set, out only))
+            {
+                IPAddress[] named;
+                try { named = Dns.GetHostAddresses(set); } catch (SocketException) { return null; }
+                // IPv4 first, as Java has it.
+                only = named.OrderBy(one => one.AddressFamily == AddressFamily.InterNetwork ? 0 : 1).FirstOrDefault();
+            }
+            return only == null || only.Equals(IPAddress.Any) || only.Equals(IPAddress.IPv6Any) ? null : only;
+        }
     }
     // Its page, for a browser here.
     public string Page { get { return "http://" + (Host == "127.0.0.1" ? "localhost" : Host) + ":" + Port + "/"; } }

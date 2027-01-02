@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -194,19 +195,33 @@ static class Runner
         {
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://" + host + ":" + port + "/health");
             request.Proxy = null;
-            request.Timeout = request.ReadWriteTimeout = 3000;
+            request.Timeout = request.ReadWriteTimeout = 3000; // for each read
             using (WebResponse response = request.GetResponse())
             using (StreamReader reader = new StreamReader(response.GetResponseStream()))
-                return reader.ReadToEnd().Contains("\"" + settings.HealthField + "\"");
+            {
+                // Another program's answer may be as long as it likes, or never end.
+                Stopwatch took = Stopwatch.StartNew();
+                StringBuilder said = new StringBuilder();
+                char[] some = new char[4096];
+                int read;
+                while ((read = reader.Read(some, 0, some.Length)) > 0)
+                {
+                    said.Append(some, 0, read);
+                    if (said.Length < 65536 && took.Elapsed.TotalSeconds < 5) continue;
+                    request.Abort(); // or closing it reads on
+                    return false;
+                }
+                return said.ToString().Contains("\"" + settings.HealthField + "\"");
+            }
         }
         catch (WebException) { return false; }
         catch (IOException) { return false; }
     }
 
-    // Whether it's this install's own program that answers, and nothing else has the port beside it.
+    // Whether it's this install's own program that answers, and nothing else has the port beside it, where it listens.
     public static bool Answers(Settings settings)
     {
-        var listening = Native.Listening(settings.Port);
+        var listening = Native.Listening(settings.Port, settings.Only);
         return listening.Count > 0 && listening.All(pid => IsFrom(settings.Base, pid)) && Healthy(settings);
     }
 
@@ -248,10 +263,12 @@ static class Runner
     // still be starting.
     public static Taken PortTaken(Settings settings)
     {
+        IPAddress only = settings.Only;
         foreach (int port in settings.Ports)
         {
+            var there = Native.Listening(port, only);
+            if (there.Count > 0 && there.All(pid => IsFrom(settings.Base, pid)) || Opens(only, port)) continue;
             var listening = Native.Listening(port);
-            if (listening.Count > 0 && listening.All(pid => IsFrom(settings.Base, pid)) || Opens(settings.Host, port)) continue;
             if (listening.Count == 0) return new Taken(port, Taken.ByWindows, null);
             if (port == settings.Port && Healthy(settings)) return new Taken(port, Taken.BySomeoneElses, null);
             return new Taken(port, Taken.ByAProgram, listening.Where(pid => !IsFrom(settings.Base, pid)).Select(Native.ProgramOf).FirstOrDefault(name => name != null));
@@ -259,12 +276,11 @@ static class Runner
         return null;
     }
 
-    // Whether a program could listen on PORT at every address, or at HOST where that's another, with nobody else there.
+    // Whether a program could listen on PORT at every address, or at ONLY where that isn't null, with nobody else there.
     // Windows refuses a port it has set aside for something of its own, though nothing listens on it.
-    public static bool Opens(string host, int port)
+    public static bool Opens(IPAddress only, int port)
     {
-        IPAddress only;
-        if (host != "127.0.0.1" && IPAddress.TryParse(host, out only)) return Binds(only, port);
+        if (only != null) return Binds(only, port);
         return Binds(IPAddress.Any, port) && Binds(IPAddress.Loopback, port)
             && (!Socket.OSSupportsIPv6 || Binds(IPAddress.IPv6Any, port) && Binds(IPAddress.IPv6Loopback, port));
     }

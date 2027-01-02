@@ -938,11 +938,11 @@ var
   Words: String;
 begin
   if PortTaken = 3 then
-    Words := 'Restart this PC. Relayarr starts when you sign in.'
+    Words := 'Restart this PC. Relayarr starts by itself once the port is free.'
   else if PortTakenBy <> '' then
     Words := 'Close it, then choose Try again.'
   else
-    Words := 'Close that program, then choose Try again. If you don''t know which it is, restart this PC. Relayarr starts when you sign in.';
+    Words := 'Close that program, then choose Try again. If you don''t know which it is, restart this PC. Relayarr starts by itself once the port is free.';
   Result := SuppressibleTaskDialogMsgBox('Relayarr can''t start yet', WhoHasThePort + #13#10#13#10 + Words, mbError,
     MB_RETRYCANCEL, ['Try again', 'Not now'], 0, IDCANCEL) = IDRETRY;
 end;
@@ -969,7 +969,8 @@ begin
   end;
 end;
 
-{ After a move too: one made meanwhile may have been for someone else. Left with a port taken, its task tries again by itself. }
+{ After a move too: one made meanwhile may have been for someone else. Left with a port taken, its task is started all the
+  same: it tries again each minute, so Relayarr runs once the port is free. }
 procedure StartIt;
 begin
   LookAtPorts;
@@ -985,8 +986,13 @@ begin
       if PortTaken = 0 then
         Exit;
     end;
-    if (PortTaken = 2) or not TryAgain then
+    if PortTaken = 2 then
       Exit;
+    if not TryAgain then
+    begin
+      Starter('start');
+      Exit;
+    end;
     { Its task may have started it meanwhile, and it waits a minute between tries: afresh instead. }
     Starter('stop');
     LookAtPorts;
@@ -1193,12 +1199,13 @@ begin
   begin
     Words := 'Relayarr is installed, but it can''t start. ' + WhoHasThePort + #13#10#13#10;
     if PortTaken = 3 then
-      Words := Words + 'Restart this PC. Relayarr starts when you sign in. If Windows still has the port then, give Relayarr another one: ' +
-        'github.com/relayarr/relayarr#another-port'
+      Words := Words + 'Restart this PC. Relayarr starts by itself once the port is free. If Windows still has it then, give Relayarr another one: '
     else if PortTakenBy <> '' then
-      Words := Words + 'Close it. Then open Relayarr from the Start menu.'
+      Words := Words + 'Close it. Relayarr then starts by itself, in a minute or two. To keep using that program, give Relayarr another port: '
     else
-      Words := Words + 'Close that program, or restart this PC. Then open Relayarr from the Start menu.';
+      Words := Words + 'Close that program, or restart this PC. Relayarr starts by itself once the port is free. To keep using that program, ' +
+        'give Relayarr another port: ';
+    Words := Words + 'github.com/relayarr/relayarr#another-port';
   end
   else if not Started then
     Words := 'Relayarr is installed, but it hasn''t started yet.' + #13#10#13#10 + 'To see why, choose Relayarr › Show log in the Start menu.'
