@@ -268,6 +268,8 @@ function Assert-StartMenu {
 }
 
 function Install-Old {
+    # Daytime on this PC: from 3 to 6 at night an unpaired Relayarr updates itself, which would change it half way through.
+    Set-TimeZone -Id $(if ((Get-Date).ToUniversalTime().Hour -lt 9) { 'Tokyo Standard Time' } else { 'UTC' })
     Check 'the old Setup installs' ((Invoke-Exe $OldSetup $silent) -eq 0)
     Wait-Until 'the service answers' 180 { Test-Answers }
     # What only the service's account may read (writeOwnerOnly), as its apps' keys are, and a folder deeper.
