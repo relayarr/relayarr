@@ -83,8 +83,12 @@ ArchitecturesAllowed=x64compatible
 ; Windows 10 1809 and Windows Server 2019, or later.
 MinVersion=10.0.17763
 SetupIconFile=relayarr.ico
+; The same in dark: without these, Setup following Windows into dark mode shows Inno's own pictures. The icon's
+; waves are white there, and dark on the light header.
 WizardImageFile=wizard-100.png,wizard-125.png,wizard-150.png,wizard-200.png
-WizardSmallImageFile=wizard-small-100.png,wizard-small-125.png,wizard-small-150.png,wizard-small-200.png
+WizardImageFileDynamicDark=wizard-100.png,wizard-125.png,wizard-150.png,wizard-200.png
+WizardSmallImageFile=wizard-small-light-100.png,wizard-small-light-125.png,wizard-small-light-150.png,wizard-small-light-200.png
+WizardSmallImageFileDynamicDark=wizard-small-100.png,wizard-small-125.png,wizard-small-150.png,wizard-small-200.png
 UninstallDisplayIcon={app}\relayarr.ico
 UninstallDisplayName=Relayarr
 WizardStyle=modern {#Theme} windows11
@@ -101,6 +105,9 @@ WizardInstalling=Installing
 InstallingLabel=Please wait while Setup installs Relayarr.
 FinishedHeadingLabel=Relayarr is running
 ClickFinish=
+; The uninstaller's last words.
+UninstalledAll=Relayarr is uninstalled. Your movies and shows weren't touched.%n%nRelayarr's settings and history are still in AppData\Local\Relayarr, in your user folder.
+UninstalledMost=Relayarr is uninstalled, but some of its files couldn't be deleted. Your movies and shows weren't touched.%n%nRelayarr's settings and history are still in AppData\Local\Relayarr, in your user folder.
 
 [Dirs]
 ; Made before Inno does (CurStepChanged), so it's told to take it away again.
@@ -139,9 +146,6 @@ Type: files; Name: "{app}\installing"
 Type: files; Name: "{app}\update-source.txt"
 ; Where the launcher unpacked the version it ran, made afresh at each start: nothing of theirs.
 Type: filesandordirs; Name: "{localappdata}\Relayarr\launcher\run"
-
-[Run]
-Filename: "{code:SetupLink}"; Description: "Open Relayarr in your browser"; Flags: postinstall shellexec nowait skipifsilent; Check: IsStarted
 
 [Code]
 { Run: every command Setup waits for, with its wizard still movable meanwhile (never Exec's ewWaitUntilTerminated). }
@@ -191,7 +195,8 @@ var
   Address: String;
   { Its page, for a browser on this PC. }
   PageHere: String;
-  SignInPage: TOutputMsgWizardPage;
+  { The last page closed by its X, which opens nothing. }
+  JustClose: Boolean;
   { Relayarr's one-time setup code, while there's no account. }
   SetupCode: String;
   { The apps found, for the Ready page: their names, whether found, and how. }
@@ -228,6 +233,10 @@ function ReleaseMutex(Mutex: Int64): Boolean;
   external 'ReleaseMutex@kernel32.dll stdcall';
 procedure ExitProcess(Code: Cardinal);
   external 'ExitProcess@kernel32.dll stdcall';
+function GetSystemMenu(Window: HWND; Revert: Boolean): Int64;
+  external 'GetSystemMenu@user32.dll stdcall';
+function EnableMenuItem(Menu: Int64; Item, How: Cardinal): Integer;
+  external 'EnableMenuItem@user32.dll stdcall';
 
 function Starter(const Params: String): Integer;
 begin
@@ -534,18 +543,17 @@ begin
     WizardForm.ReadyLabel.Caption :=
       'Relayarr was on this PC before. Its settings, apps and download history will be brought back.' + #13#10#13#10 +
       'Relayarr and its apps will run only while you''re signed in to this PC. Downloads wait until you are.' + #13#10#13#10 +
-      'When Windows asks for permission, choose Yes. Click Install to continue.'
+      'Click Install to continue.'
   else if ToMove then
     WizardForm.ReadyLabel.Caption :=
       'Relayarr will be updated. Your settings, apps and download history are kept.' + #13#10#13#10 +
       'Relayarr and its apps will now run only while you''re signed in to this PC. Downloads wait until you are.' + #13#10#13#10 +
-      'When Windows asks for permission, choose Yes. Click Install to continue.'
+      'Click Install to continue.'
   else if Update then
     WizardForm.ReadyLabel.Caption := 'Relayarr will be updated. Your settings are kept.'
   else
     WizardForm.ReadyLabel.Caption :=
-      'Relayarr will run in the background while you''re signed in to this PC. When Windows asks for permission, choose Yes. ' +
-      'Couchdog and your other devices can then connect.';
+      'Relayarr will run in the background while you''re signed in to this PC. Couchdog and your other devices can connect to it.';
   WizardForm.ReadyLabel.AdjustHeight;
 end;
 
@@ -772,10 +780,6 @@ begin
 end;
 
 procedure InitializeWizard;
-var
-  Steps: String;
-  HelloOnly: Cardinal;
-  N: Integer;
 begin
   { The files' names aren't shown as they're copied: they mean nothing to whoever is installing. The bar shows it's moving. }
   WizardForm.FilenameLabel.Visible := False;
@@ -784,33 +788,6 @@ begin
   if not ToMove and not Moving then
     StartFindingApps;
   ShowSteps;
-
-  N := 1;
-  { Windows leaves netplwiz's box out while it takes only Windows Hello for Microsoft accounts. }
-  if RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device', 'DevicePasswordLessBuildVersion', HelloOnly) and (HelloOnly = 2) then
-  begin
-    Steps := '1. Open Settings > Accounts > Sign-in options. Turn off "For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device".' + #13#10;
-    N := 2;
-  end;
-  Steps := Steps + IntToStr(N) + '. Press Windows+R, type netplwiz, then press Enter.' + #13#10 +
-    IntToStr(N + 1) + '. Choose your name. Clear "Users must enter a user name and password to use this computer", then click Apply.' + #13#10 +
-    IntToStr(N + 2) + '. Type your password, not your PIN, then click OK.';
-  SignInPage := CreateOutputMsgPage(wpInstalling, 'Sign in automatically',
-    'Relayarr starts when you sign in to this PC.',
-    'After a restart or a power cut, Relayarr and its apps are off until you sign in. Windows can sign you in automatically.' + #13#10#13#10 +
-    'Anyone who can get to this PC can then use it without a password.' + #13#10#13#10 +
-    'To turn it on:' + #13#10 + Steps + #13#10#13#10 +
-    'If you don''t see that box, sign in after each restart.');
-end;
-
-{ Whether Windows signs them in automatically already. }
-function SignsInAutomatically: Boolean;
-var
-  On, Name: String;
-begin
-  Result := RegQueryStringValue(HKLM, WinlogonKey, 'AutoAdminLogon', On) and (On = '1')
-    and RegQueryStringValue(HKLM, WinlogonKey, 'DefaultUserName', Name)
-    and (CompareText(Name, GetUserNameString) = 0);
 end;
 
 { And worth opening: not where that would have them make a new account, with what they had still to be brought over. }
@@ -821,9 +798,8 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = SignInPage.ID) and (not Started or (Update and not ToMove) or SignsInAutomatically))
-    { A move keeps the folders and the apps as they are. }
-    or ((PageID = LibraryPage.ID) and (ToMove or Moving));
+  { A move keeps the folders and the apps as they are. }
+  Result := (PageID = LibraryPage.ID) and (ToMove or Moving);
 end;
 
 { The Folders page's own Next: the folders checked before Setup's own check of them (which would say only "does not exist
@@ -1111,6 +1087,30 @@ begin
   MakeLibraryFolder(Beside(TvDir, 'Relayarr deleted files'), Sid);
 end;
 
+{ Not where it lets this do anything already: UAC off, or Windows' own Administrator. }
+function WindowsAsks: Boolean;
+var
+  Token: Int64;
+  Whole, Returned: Cardinal;
+begin
+  Result := True;
+  if OpenProcessToken(-1, 8, Token) then
+  begin
+    { TokenElevation }
+    Result := not (GetTokenInformation(Token, 20, Whole, 4, Returned) and (Whole <> 0));
+    CloseHandle(Token);
+  end;
+end;
+
+{ Just before Windows asks: why, what it shows, and what No means. }
+procedure SayWhyWindowsAsks(const Why, IfNo: String);
+begin
+  if not WizardSilent and WindowsAsks then
+    TaskDialogMsgBox('Windows will ask for permission next', Why + #13#10#13#10 +
+      'If your account isn''t an administrator''s, Windows will ask for an administrator''s password.' + #13#10#13#10 +
+      'If you choose No, ' + IfNo, mbInformation, MB_OK, ['Continue'], IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Window: String;
@@ -1154,6 +1154,12 @@ begin
   if ToMove then
   begin
     WizardForm.StatusLabel.Caption := 'Moving your settings and apps. This can take a few minutes...';
+    if KeptData then
+      SayWhyWindowsAsks('To bring back your settings, apps and download history, Windows will ask about Relayarr Setup.',
+        'Relayarr is installed without them. They stay where they are, and you can run Setup again.')
+    else
+      SayWhyWindowsAsks('To update Relayarr and keep your settings, apps and download history, Windows will ask about Relayarr Setup.',
+        'Relayarr isn''t updated. It still runs as it did before.');
     MoveResult := Starter('move-me "' + SetupToAskFor + '" ' + IntToStr(GetCurrentProcessId) + ' ' + Window);
     { What it waited for may have been ended once the new one had answered. }
     if (KeptData and not HasKeptData) or (not KeptData and HasMoved) then
@@ -1186,6 +1192,10 @@ begin
   else
   begin
     WizardForm.StatusLabel.Caption := 'Letting your other devices connect...';
+    if Starter('lets-in') <> 0 then
+      SayWhyWindowsAsks('So Couchdog and your other devices can reach Relayarr, Windows will ask about "Network Command Shell", a part of Windows. ' +
+        'Once Relayarr is set up, nobody gets in without signing in.',
+        'Relayarr works on this PC only, until you run Setup again.');
     LetIn := Starter('allow ' + Window) = 0;
   end;
   if (MoveResult = 0) or KeptData then
@@ -1249,10 +1259,28 @@ begin
     ExpandConstant('{commonappdata}') + '\Relayarr. Don''t delete that folder.';
 end;
 
+{ Setup's own does nothing with it on the last page. }
+procedure LastPageClosed(Sender: TObject; var Action: TCloseAction);
+begin
+  Action := caNone;
+  JustClose := True;
+  WizardForm.NextButton.OnClick(WizardForm.NextButton);
+end;
+
+{ The last page's one button. }
+<event('NextButtonClick')>
+function LastPageNext(CurPageID: Integer): Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  if (CurPageID = wpFinished) and IsStarted and not JustClose and not WizardSilent then
+    ShellExec('open', SetupLink(''), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 var
   Words: String;
-  Below: Integer;
 begin
   if CurPageID = LibraryPage.ID then
     LibraryPage.OnNextButtonClick := @LibraryNextClick;
@@ -1326,18 +1354,30 @@ begin
   else if SetupCode = '' then
     Words := 'Relayarr is running. On your other devices it''s at ' + Address + '.'
   else
-    Words := 'Next, create your account in the browser, then connect Relayarr to Couchdog.' + #13#10#13#10 +
-      'You can do it here, or on another device on your network:' + #13#10 + Address + '/welcome?code=' + SetupCode;
+  begin
+    Words := 'A few steps are left, in your browser.';
+    if LetIn then
+      Words := Words + #13#10#13#10 + 'You can also do them on another device on your network:' + #13#10 + Address + '/welcome?code=' + SetupCode;
+  end;
   if OthersFolder <> '' then
     Words := Words + #13#10#13#10 + 'The folder ' + OthersFolder + ' belongs to another Windows account, so Setup didn''t use it.';
   if Started and not LetIn and (MoveResult = 0) then
     Words := Words + #13#10#13#10 + 'Your other devices can''t connect yet. To let them, run Setup again. When Windows asks for permission, choose Yes.';
   WizardForm.FinishedLabel.Caption := Words;
-  { Inno made room for its own words: the box goes below these, however long. }
   WizardForm.FinishedLabel.AdjustHeight;
-  Below := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height + ScaleY(12);
-  WizardForm.RunList.Height := WizardForm.RunList.Height + WizardForm.RunList.Top - Below;
-  WizardForm.RunList.Top := Below;
+  WizardForm.BackButton.Visible := False;
+  if IsStarted then
+  begin
+    WizardForm.NextButton.Caption := 'Open Relayarr';
+    WizardForm.NextButton.Width := ScaleX(110);
+  end
+  else
+    WizardForm.NextButton.Caption := 'Close';
+  { Where Cancel was, which this page doesn't have. }
+  WizardForm.NextButton.Left := WizardForm.CancelButton.Left + WizardForm.CancelButton.Width - WizardForm.NextButton.Width;
+  { Inno turns the X off on this page (SC_CLOSE). }
+  WizardForm.OnClose := @LastPageClosed;
+  EnableMenuItem(GetSystemMenu(WizardForm.Handle, False), $F060, 0);
 end;
 
 { Not while a move is being made or undone, but for its own (/UNDOING), which has the lock. }
@@ -1349,8 +1389,17 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  On: String;
 begin
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usDone then
+  begin
+    { They may have set it for Relayarr, and it lets in anyone who walks up. }
+    if not UninstallSilent and RegQueryStringValue(HKLM, WinlogonKey, 'AutoAdminLogon', On) and (On = '1') then
+      MsgBox('This PC still signs in to Windows automatically.' + #13#10#13#10 +
+        'To have it ask for a password again, press Windows+R, type netplwiz, then press Enter. Select "Users must enter a user name and password to use this computer", then click OK.', mbInformation, MB_OK);
+  end
+  else if CurUninstallStep = usUninstall then
   begin
     { Its tasks first, or one would start it again. }
     Starter('unregister');

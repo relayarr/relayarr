@@ -597,6 +597,7 @@ rmdir "$data/apps/Films"
 # Else it can be uninstalled whatever the library folder is, and says how to delete its data only when that's safe.
 echo 'RELAYARR_MEDIA=~/Media' >> "$data/relayarr.env"
 said=$(soon sh "$work/install.sh" uninstall 2>&1) || fail "it can't be uninstalled: $said"
+has "$said" "Your movies and shows weren't touched." && has "$said" "Its settings and history are still in $data." || fail "it doesn't say what stays: $said"
 has "$said" "Relayarr is uninstalled." && ! has "$said" "rm -rf" || fail "uninstalling says to delete data its library may be in: $said"
 ! has "$(sh "$work/install.sh" uninstall 2>&1 || true)" "rm -rf" || fail "uninstalling again says to delete data its library may be in"
 cp "$work/relayarr.env" "$data/relayarr.env"

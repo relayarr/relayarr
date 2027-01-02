@@ -283,7 +283,7 @@ healthy > /dev/null && ! grep -q 'RUN exit 1' "$folder/Dockerfile" && [ ! -e "$f
 
 step "Uninstalled, keeping its data"
 said=$(install uninstall) || fail "it didn't uninstall: $said"
-echo "$said"
+has "$said" "Your movies and shows weren't touched." && has "$said" "Its settings and history are still in $with's volume relayarr_relayarr-data" || fail "it doesn't say what stays: $said"
 if healthy > /dev/null; then fail "it's still running"; fi
 [ -f "$folder/.env" ] && [ -n "$($with volume ls -q --filter name=relayarr_relayarr-data)" ] && [ -f "$library/written" ] || fail "its data is gone"
 

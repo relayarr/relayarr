@@ -159,8 +159,8 @@ case ${1:-} in
         cd "$folder"
         $compose down || fail "Couldn't uninstall Relayarr."
         echo
-        echo "Relayarr is uninstalled. Your library is as it was."
-        echo "Its settings and data are still here, for if you install it again. To delete them too:"
+        echo "Relayarr is uninstalled. Your movies and shows weren't touched."
+        echo "Its settings and history are still in $engine's volume relayarr_relayarr-data, and in $folder. To delete them too:"
         echo "  $engine volume rm relayarr_relayarr-data && $engine image rm localhost/relayarr:latest && rm -rf '$folder'"
         exit
         ;;

@@ -1,3 +1,5 @@
 * text=auto eol=lf
 *.bat text eol=crlf
 *.jar binary
+# The same in every program that has a copy, compared byte for byte (its check.py).
+windows/starter/shared/** text eol=lf

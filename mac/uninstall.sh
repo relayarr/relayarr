@@ -101,5 +101,6 @@ rm -rf "$data/program" "$data/program.new" "$data/program.old" "$data/program.do
 for folder in "$data/apps"/* "$data/apps"/.[!.]*; do
     [ ! -d "$folder" ] || [ -L "$folder" ] || rm -rf "$folder"
 done
-echo "Relayarr is uninstalled. Your data is still in $data."
-[ -n "$unsafe" ] || echo "To delete it too: rm -rf '$data'"
+echo "Relayarr is uninstalled. Your movies and shows weren't touched."
+echo "Its settings and history are still in $data."
+[ -n "$unsafe" ] || echo "To delete them too: rm -rf '$data'"
