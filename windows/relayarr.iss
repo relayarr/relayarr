@@ -83,10 +83,11 @@ ArchitecturesAllowed=x64compatible
 ; Windows 10 1809 and Windows Server 2019, or later.
 MinVersion=10.0.17763
 SetupIconFile=relayarr.ico
-; The same in dark: without these, Setup following Windows into dark mode shows Inno's own pictures.
+; The same in dark: without these, Setup following Windows into dark mode shows Inno's own pictures. The icon's
+; waves are white there, and dark on the light header.
 WizardImageFile=wizard-100.png,wizard-125.png,wizard-150.png,wizard-200.png
 WizardImageFileDynamicDark=wizard-100.png,wizard-125.png,wizard-150.png,wizard-200.png
-WizardSmallImageFile=wizard-small-100.png,wizard-small-125.png,wizard-small-150.png,wizard-small-200.png
+WizardSmallImageFile=wizard-small-light-100.png,wizard-small-light-125.png,wizard-small-light-150.png,wizard-small-light-200.png
 WizardSmallImageFileDynamicDark=wizard-small-100.png,wizard-small-125.png,wizard-small-150.png,wizard-small-200.png
 UninstallDisplayIcon={app}\relayarr.ico
 UninstallDisplayName=Relayarr
