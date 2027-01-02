@@ -425,10 +425,9 @@ class OwnApps(
             // Its source, on Python: the build's own where it brings one (on Windows, python.org's embeddable Python, as
             // SABnzbd's frozen Windows build exits when started under a service; on a Mac, a standalone one, as macOS has
             // none), else the machine's.
-            val again = appData.resolve(BEGIN_AGAIN)
-            val script = if (!Manifest.windows && !Files.exists(again)) build.run else appData.resolve("run-sabnzbd.py").also {
+            val script = appData.resolve("run-sabnzbd.py").also {
                 // It starts the build's own SABnzbd.py, which its Python finds (`._pth` on Windows; given, elsewhere).
-                Files.writeString(it, listOfNotNull("run-windows.py".takeIf { Manifest.windows }, "begin-again.py".takeIf { Files.exists(again) }, "run.py").joinToString("\n") { part ->
+                Files.writeString(it, listOfNotNull("run-windows.py".takeIf { Manifest.windows }, "begin-again.py", "run.py").joinToString("\n") { part ->
                     checkNotNull(OwnApps::class.java.getResourceAsStream("/sabnzbd/$part")).use { from -> from.readBytes().decodeToString() }
                 })
             }
@@ -438,7 +437,7 @@ class OwnApps(
                 appData,
                 // Its install is read-only: no compiled files written into it.
                 sabnzbdEnv() + ("PYTHONDONTWRITEBYTECODE" to "1") +
-                    if (!Files.exists(again)) emptyMap() else mapOf("RELAYARR_BEGIN_AGAIN" to again.toString()) + if (Manifest.windows) emptyMap() else mapOf("RELAYARR_RUNS" to build.run.toString()),
+                    mapOf("RELAYARR_BEGIN_AGAIN" to appData.resolve(BEGIN_AGAIN).toString()) + if (Manifest.windows) emptyMap() else mapOf("RELAYARR_RUNS" to build.run.toString()),
                 log,
                 check,
                 askToStop = stopByApi(app),
