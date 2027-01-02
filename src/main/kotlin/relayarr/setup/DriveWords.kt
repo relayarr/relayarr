@@ -27,13 +27,13 @@ class DriveWords(private val on: On) {
         return lettered.groupBy(::letter).map { (drive, on) ->
             "Can't find drive $drive. ${onIt(on)} ${waits(on.map { it.of })} Connect the drive. If it's connected, Windows may have given it " +
                 "another letter. In Disk Management, change it back to $drive."
-        } + others.map { "${missing(it)} ${waits(listOf(it.of))} ${toDo(it)}" }
+        } + others.map { "${missing(it)} ${waits(listOf(it.of), if (it.away) "it's back" else "that's fixed")} ${toDo(it)}" }
     }
 
     /** For someone waiting for a title: what's in the way, and what to do, in as few words as a notification has. */
     fun short(gone: Gone): String = when {
-        lettered(gone) -> "Can't find drive ${letter(gone)}. Connect it, and the download carries on."
-        gone.away -> "Can't find the ${name(gone.of)} folder. If it's on another drive, connect it, and the download carries on."
+        lettered(gone) -> "Can't find drive ${letter(gone)}. Connect it, and the download starts again."
+        gone.away -> "Can't find the ${name(gone.of)} folder. If it's on another drive, connect it, and the download starts again."
         else -> "Can't save in the ${name(gone.of)} folder."
     }
 
@@ -70,12 +70,12 @@ class DriveWords(private val on: On) {
         return "Your ${if (names.size < 2) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()} are on it."
     }
 
-    private fun waits(what: List<Of>) = when {
-        Of.DOWNLOADS in what -> "Downloads wait until it's back."
-        Of.MOVIES in what && Of.SHOWS in what -> "New movies and shows wait until it's back."
-        Of.MOVIES in what -> "New movies wait until it's back."
-        else -> "New episodes wait until it's back."
-    }
+    private fun waits(what: List<Of>, until: String = "it's back") = when {
+        Of.DOWNLOADS in what -> "Downloads"
+        Of.MOVIES in what && Of.SHOWS in what -> "New movies and shows"
+        Of.MOVIES in what -> "New movies"
+        else -> "New episodes"
+    } + " wait until $until."
 
     private companion object {
         val LETTER = Regex("^[A-Za-z]:")

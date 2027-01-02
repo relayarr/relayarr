@@ -6,17 +6,21 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import relayarr.Config.Place.Of
 import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.apps.Supervisor
 import relayarr.arr.ApiClient
 import relayarr.arr.HealthWords
+import relayarr.downloads.Sabnzbd
 import relayarr.downloads.WaitingForDrive
 import relayarr.events.Delivery
 import relayarr.events.EventLog
@@ -114,7 +118,9 @@ class DriveAwayTest {
                 "have given it another letter. In Disk Management, change it back to E:.",
             said,
         )
-        assertEquals("Can't find drive E:. Connect it, and the download carries on.", words.short(movies))
+        val unusable = words.of(listOf(movies.copy(state = State.Unusable("denied")))).single()
+        assertTrue("New movies wait until that's fixed." in unusable, unusable)
+        assertEquals("Can't find drive E:. Connect it, and the download starts again.", words.short(movies))
         // Its drive is there: nothing to connect.
         val moved = words.of(listOf(movies.copy(state = State.Away()))).single()
         assertTrue("drive" !in moved && "put it back" in moved, moved)
@@ -143,6 +149,41 @@ class DriveAwayTest {
         hold.keep(away = true)
         hold.keep(away = false)
         assertEquals(2, sent.size, "the person had turned it off")
+    }
+
+    @Test
+    fun `an app that doesn't take it, or turns it on again meanwhile, is asked again until it does`() = runBlocking {
+        var on = true
+        var takes = false
+        val app = ApiClient(HttpClient(MockEngine { request ->
+            if (request.method == HttpMethod.Put && !takes) return@MockEngine respond("busy", HttpStatusCode.InternalServerError)
+            if (request.method == HttpMethod.Put) on = "\"enableCompletedDownloadHandling\":true" in request.body.toByteArray().decodeToString()
+            respond("""{"id":1,"enableCompletedDownloadHandling":$on}""", headers = headersOf(HttpHeaders.ContentType, "application/json"))
+        }), "Radarr", "http://radarr:7878", "k")
+        val hold = ImportsHold(app, work.resolve("held"))
+        runCatching { hold.keep(away = true) }
+        assertEquals(true, on)
+        takes = true
+        hold.keep(away = true)
+        assertEquals(false, on)
+        on = true
+        hold.keep(away = true)
+        assertEquals(false, on)
+        takes = false
+        runCatching { hold.keep(away = false) }
+        takes = true
+        hold.keep(away = false)
+        assertEquals(true, on)
+    }
+
+    @Test
+    fun `what's paused doesn't keep Relayarr from looking for a drive`() {
+        fun jobs(paused: Boolean, queued: String, finished: String = "Completed") =
+            Sabnzbd.Jobs(mapOf("a" to buildJsonObject { put("status", queued) }), mapOf("b" to buildJsonObject { put("status", finished) }), paused)
+        assertTrue(jobs(paused = false, "Downloading").busy)
+        assertFalse(jobs(paused = true, "Queued").busy)
+        assertFalse(jobs(paused = false, "Paused").busy)
+        assertTrue(jobs(paused = true, "Paused", finished = "Extracting").busy)
     }
 
     @Test

@@ -102,6 +102,9 @@ begin
   Check('a folder of theirs', CanChange(Folder) and CanChange(Folder + '\a\b') and not DirExists(Folder + '\a'), '');
   ForceDirectories(Folder + '\denied');
   Run(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '\denied" /deny *S-1-1-0:(WD,AD)');
+  Check('beside a folder of theirs', BesideProblem(Folder + '\a') = '', '');
+  Check('beside one that isn''t', Pos(Folder + '\denied.', BesideProblem(Folder + '\denied\a')) > 0, '');
+  Check('a whole share has nothing beside it', BesideProblem('\\nas\movies') = '', '');
   Check('a folder that isn''t', not CanChange(Folder + '\denied') and not CanChange(Folder + '\denied\a'), '');
   SaveStringsToFile(ExpandConstant('{param:result}'), Results, False);
 end;

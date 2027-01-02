@@ -48,7 +48,10 @@ class Sabnzbd(private val client: ApiClient, private val apiKey: String) {
         val queued: Map<String, JsonElement> = emptyMap(),
         val finished: Map<String, JsonElement> = emptyMap(),
         val paused: Boolean? = null,
-    )
+    ) {
+        /** Whether it's in the middle of something: what's paused can wait for as long as it likes. */
+        val busy get() = paused != true && queued.values.any { it["status"].str() != "Paused" } || finished.values.any { it["status"].str() !in setOf("Completed", "Failed") }
+    }
 
     /** Its queue alone, by job id, with nothing [finished][Jobs.finished]; null when it doesn't answer. */
     suspend fun queue(): Jobs? = try {

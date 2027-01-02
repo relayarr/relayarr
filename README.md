@@ -413,9 +413,23 @@ stay where they are. Couchdog ignores files outside the folders it was connected
 folder, new titles go to one it was connected with, if there is one. Relayarr's page says so, and what to do.
 
 **When a drive is missing.** Relayarr's page names it. Your titles and requests are kept, downloads for it wait, and nothing
-is saved to another drive meanwhile. When the drive is back, Relayarr carries on by itself. In a container, Relayarr
-starts itself again every few minutes to look, as a running container can't see a drive that comes back. On Windows, a drive
-may come back with another letter: the page says how to give it the old one.
+is saved to another drive meanwhile. When the drive is back, Relayarr carries on by itself. Downloads that weren't finished
+start again from the beginning. On Windows, a drive may come back with another letter: the page says how to give it the old
+one. In a container:
+
+- With Docker, Relayarr starts itself again every few minutes to look, as a running container can't see a drive that
+  comes back.
+- Podman won't start a container while a folder it's given is missing. Connect the drive, then start Relayarr again.
+- A Linux desktop adds a drive in `/media/<you>` or `/run/media/<you>` when it's connected. The installer gives Relayarr
+  that whole folder, so the drive is seen as soon as it's back; so are your other drives there. Relayarr installed before
+  0.1.33, or from a copy of this repository, is given the drive itself, and then Docker makes an empty folder in its place
+  when Relayarr starts without it. So there Relayarr doesn't start itself again to look: connect the drive, then restart
+  Relayarr. If the drive comes back with another name (`Films1`), disconnect it, delete the empty folder with its
+  name, and connect it again. Adding the drive to `/etc/fstab`, at a folder of its own such as `/mnt/films`, avoids all of it.
+
+Before going back to Relayarr 0.1.32 or older, connect every drive, and wait until Relayarr's page has nothing to say about
+them: while one is away, its Sonarr or Radarr is set not to import (**Completed Download Handling**), and an older Relayarr
+doesn't turn that on again. An older one also can't be used with movies and TV on two drives.
 
 **Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
 app: "Relayarr HD-1080p" (1080p) or "Relayarr 4K" (4K when there is one), or any profile you made in the app yourself.
@@ -515,7 +529,8 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
 | `RELAYARR_DOWNLOADS_FOLDER` | Downloads in a folder of their own, in place of `RELAYARR_USENET_FOLDER`. With it set, deleted files are kept in `Relayarr deleted files` beside the movies folder and beside the TV folder. |
 | `RELAYARR_SONARR_FOLDER`, `RELAYARR_RADARR_FOLDER` | Which of your own Sonarr's and Radarr's folders new titles go in, as the app writes it; unset, its first. Its page's choice wins. |
-| `RELAYARR_STARTS_AGAIN` | `true` where its container is started again whenever it ends, as the compose file has it: Relayarr then ends itself to look for a missing drive. |
+| `RELAYARR_STARTS_AGAIN` | `true` where its container is started again whenever it ends, as the compose file has it: Relayarr then ends itself to look for a missing drive. The installer sets it to `false` where the library is on a drive a desktop adds as it's connected. |
+| `MEDIA_MOUNT`, `TV_MOUNT`, `DOWNLOADS_MOUNT` | `rslave` where `MEDIA_DIR`, `TV_DIR` or `DOWNLOADS_DIR` is the folder a desktop adds drives in (`/media/<you>`): Relayarr then sees each come and go. |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
 | `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
 | `RELAYARR_PORT` | Where it answers over plain HTTP (8789; in its container, inside it). Where it can't be opened, Relayarr doesn't start, and its log says which port. On Windows: [Another port](#another-port). |

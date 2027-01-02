@@ -26,7 +26,8 @@ services:
       # installer leaves it: none until you choose.
       RELAYARR_RUN: ${RELAYARR_RUN:-}
       # Relayarr ends itself now and then while a folder's drive is away: a container sees that it's back only when it starts.
-      RELAYARR_STARTS_AGAIN: "true"
+      # Not where the folder would be Docker's own by then (README, "When a drive is missing").
+      RELAYARR_STARTS_AGAIN: ${RELAYARR_STARTS_AGAIN:-true}
       # Where movies, shows and downloads go, as the container sees them, when they aren't all in MEDIA_DIR's own movies,
       # tv and usenet: in /data, or on other drives (TV_DIR and DOWNLOADS_DIR, below) in /tv and /downloads.
       RELAYARR_MOVIES_FOLDER: ${RELAYARR_MOVIES_FOLDER:-}
@@ -104,10 +105,12 @@ services:
     #   - "host.docker.internal:host-gateway"
     volumes:
       - relayarr-data:/relayarr
-      - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data
+      - ${MEDIA_DIR:?set MEDIA_DIR in .env}:/data:${MEDIA_MOUNT:-rw}
       # Only for what's on another drive: a finished download moves at once within one of these, and is copied between two.
-      - ${TV_DIR:-relayarr-unused}:/tv
-      - ${DOWNLOADS_DIR:-relayarr-unused}:/downloads
+      - ${TV_DIR:-relayarr-unused}:/tv:${TV_MOUNT:-rw}
+      - ${DOWNLOADS_DIR:-relayarr-unused}:/downloads:${DOWNLOADS_MOUNT:-rw}
+      # Each _MOUNT is rslave where the folder is the one this computer adds drives in as they're connected: the container
+      # then sees each come and go (linux/setup.sh).
     ports:
       # Relayarr's own page, over plain HTTP (8789); a Couchdog on this machine may pair here too, at an address
       # RELAYARR_COUCHDOG_ADDRESSES names.

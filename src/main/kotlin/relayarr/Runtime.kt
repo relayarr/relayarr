@@ -254,9 +254,7 @@ class Runtime(
     /** Whether SABnzbd is in the middle of something, its own folder being there. */
     private suspend fun downloading(core: Core): Boolean {
         val config = core.config.sabnzbd?.takeIf { own.runs(OwnApp.SABNZBD) && !own.isHeld(OwnApp.SABNZBD) } ?: return false
-        return Sabnzbd(ApiClient(http, "SABnzbd", config.url, ""), config.apiKey).jobs().let { jobs ->
-            jobs.queued.isNotEmpty() || jobs.finished.values.any { it["status"].str() !in setOf("Completed", "Failed") }
-        }
+        return Sabnzbd(ApiClient(http, "SABnzbd", config.url, ""), config.apiKey).jobs().busy
     }
 
     private suspend fun tellWaiting(core: Core, source: String, client: ApiClient) {
@@ -283,7 +281,7 @@ class Runtime(
     suspend fun makeAgain(of: Config.Place.Of) {
         val config = core.config
         val place = placesOf(config).firstOrNull { it.of == of && of in makeable() } ?: return
-        library.forget(place.folder)
+        library.makeAgain(place.folder)
         if (look(config, place)) retry()
     }
 

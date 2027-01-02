@@ -90,6 +90,15 @@ begin
     Result := 'Your Windows account can''t change ' + Dir + '. Choose another folder, or give your account permission to change this one.';
 end;
 
+{ Why the movies or TV folder Dir won't do for what's beside it, or nothing: deleted files are kept there. }
+function BesideProblem(const Dir: String): String;
+begin
+  Result := '';
+  if not IsShare(Dir) and not CanChange(ExtractFileDir(Dir)) then
+    Result := 'Relayarr keeps deleted files beside your movies and TV folders, and your Windows account can''t change ' + ExtractFileDir(Dir) +
+      '. Choose another folder, or give your account permission to change this one.';
+end;
+
 { Why these three won't do together, or nothing. }
 function FoldersProblem(const Movies, TV, Downloads: String): String;
 begin

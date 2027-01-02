@@ -163,6 +163,12 @@ refused "$work/link to Library" "Choose a folder just for your library"
 refused "$account" "Choose a folder just for your library"
 refused /Users "Choose a folder just for your library"
 refused /System/Media "Can't write in /System."
+# One they can write in, in one they can't.
+mkdir -p "$work/theirs/Movies"
+chmod 555 "$work/theirs"
+if said=$(RELAYARR_MEDIA='' RELAYARR_MOVIES_FOLDER="$work/theirs/Movies" as_whoever 2>&1); then fail "installed with nowhere for deleted films"; fi
+has "$said" "can't write in $work/theirs." || has "$said" "can't write in $(cd "$work/theirs" && pwd -P)." || fail "it doesn't say what can't be written in: $said"
+chmod 755 "$work/theirs"
 # In Relayarr's own data folder, however it's given.
 ln -s "$data" "$work/link"
 ln -s "$data/Media" "$work/link to nothing"

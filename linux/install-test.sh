@@ -97,6 +97,8 @@ media=$folder/library refused "is in Relayarr's own folder"
 media="$work/a:b" refused "Choose a folder without"
 MOVIES_DIR="$work/one" TV_DIR="$work/one" refused "Choose a different folder for TV"
 MOVIES_DIR="$work/one/Movies" TV_DIR="$work/one" refused "isn't inside your movies folder, or around it"
+MOVIES_DIR="$work/one/Movies, and more" refused "without any of"
+MOVIES_DIR="/run/media/$(id -un)/Nowhere/Movies" refused "The drive Nowhere isn't connected."
 MOVIES_DIR="$work/one/Movies" TV_DIR="$work/two/TV" DOWNLOADS_DIR="$work/two" refused "Choose a downloads folder that isn't"
 [ ! -e "$folder" ] || fail "something was left in $folder"
 if head -c 3000 "$work/install.sh" | HOME="$work/home" sh > /dev/null 2>&1 && [ -e "$folder" ]; then fail "a download cut short ran"; fi
@@ -307,4 +309,39 @@ has "$said" "Movies: $work/one/Movies" && has "$said" "TV: $work/two/TV" && has 
 in_container sh -c 'touch /data/Movies/a /tv/TV/b "/data/Relayarr downloads/c" "/tv/Relayarr deleted files/d"' || fail "it can't write in each of them"
 [ -e "$work/one/Movies/a" ] && [ -e "$work/two/TV/b" ] && [ -e "$work/one/Relayarr downloads/c" ] && [ -e "$work/one/Movies/theirs" ] || fail "they aren't where they were said to be"
 grep -qxF "RELAYARR_PATHS=/data=$work/one,/tv=$work/two" "$folder/.env" || fail "it doesn't tell Couchdog where they are: $(grep PATHS "$folder/.env")"
+
+step "Installed on a drive this computer adds as it's connected"
+(cd "$folder" && if [ "$with" = podman ] && command -v podman-compose > /dev/null; then podman-compose down -v; else $with compose down -v; fi) > /dev/null 2>&1
+rm -rf "$folder"
+# As a desktop adds one: udisks, asked by whoever's signed in.
+command -v udisksctl > /dev/null || sudo apt-get install -yq udisks2 > /dev/null
+echo 'polkit.addRule(function(action) { if (action.id.indexOf("org.freedesktop.udisks2.") == 0) return polkit.Result.YES; });' | sudo tee /etc/polkit-1/rules.d/00-relayarr-test.rules > /dev/null
+sudo systemctl restart polkit udisks2
+truncate -s 200M "$work/drive.img"
+mkfs.ext4 -q -L Films -E "root_owner=$(id -u):$(id -g)" "$work/drive.img"
+loop=$(sudo losetup --find --show "$work/drive.img")
+connect() { udisksctl mount -b "$loop" | sed -n 's/^Mounted .* at \(.*[^.]\)\.\{0,1\}$/\1/p'; }
+# Once udisks has seen what's on it.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    drive=$(connect 2> /dev/null) && [ -n "$drive" ] && break
+    sleep 1
+done
+[ -n "$drive" ] || fail "udisks doesn't add the drive"
+echo "it's added at $drive"
+said=$(media='' MOVIES_DIR="$drive/Movies" TV_DIR="$work/two/TV" install) || fail "it didn't install: $said"
+has "$said" "Movies: $drive/Movies" || fail "it doesn't say where they go: $said"
+grep -qxF "MEDIA_DIR=${drive%/*}" "$folder/.env" && grep -qxF MEDIA_MOUNT=rslave "$folder/.env" || fail "the container has the drive itself: $(grep MEDIA "$folder/.env")"
+missing() { in_container sh -c "! [ -e '/data/Films' ]"; }
+in_container sh -c 'setpriv --reuid="$PUID" --regid="$PGID" --clear-groups touch /data/Films/Movies/a "/data/Films/Relayarr deleted files/b"' || fail "it can't write on the drive"
+# Taken out while it's used, and the container started without it.
+sudo umount -l "$drive"
+sudo rmdir "$drive" 2> /dev/null || true
+missing || fail "the container still has it"
+$with restart "$($with ps -q --filter label=com.docker.compose.project=relayarr)" > /dev/null
+missing && [ ! -e "$drive" ] || fail "something was made in the drive's place"
+again=$(connect)
+[ "$again" = "$drive" ] || fail "it came back as $again, not $drive"
+in_container [ -e /data/Films/Movies/a ] || fail "the container doesn't see it's back"
+sudo umount "$drive"
+sudo losetup -d "$loop"
 step "All passed"

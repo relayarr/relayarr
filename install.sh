@@ -12,7 +12,7 @@
 # whose names start with it).
 
 # linux/setup.sh runs this for its settings alone, naming the engine in RELAYARR_ENGINE and RELAYARR_COMPOSE, with
-# RELAYARR_ONLY_SETTINGS, MEDIA_DIR, PUID and PGID, and TV_DIR, DOWNLOADS_DIR and each folder there, as compose.yaml has them.
+# RELAYARR_ONLY_SETTINGS, MEDIA_DIR, PUID and PGID, and TV_DIR, DOWNLOADS_DIR, each one's _MOUNT and each folder there, as compose.yaml has them.
 set -eu
 
 dry_run=0
@@ -153,13 +153,20 @@ if [ ! -f .env ]; then
   if [ -n "${RELAYARR_ONLY_SETTINGS:-}" ]; then
     note PUID "$PUID"
     note PGID "$PGID"
-    for name in TV_DIR DOWNLOADS_DIR RELAYARR_MOVIES_FOLDER RELAYARR_TV_FOLDER RELAYARR_DOWNLOADS_FOLDER; do
+    for name in MEDIA_MOUNT TV_DIR TV_MOUNT DOWNLOADS_DIR DOWNLOADS_MOUNT RELAYARR_MOVIES_FOLDER RELAYARR_TV_FOLDER RELAYARR_DOWNLOADS_FOLDER; do
       eval "value=\${$name:-}"
       [ -z "$value" ] || note "$name" "$value"
     done
   else
     note PUID "$(id -u)"
     note PGID "$(id -g)"
+    case $media in
+      /media/*/*/* | /run/media/*/*/*)
+        # Docker makes an empty folder where the drive was when it starts the container without it.
+        note RELAYARR_STARTS_AGAIN false
+        echo "That folder is on a drive this computer adds when it's connected. If the drive is ever disconnected, connect it, then restart Relayarr. README.md has a way around that, under \"When a drive is missing\"."
+        ;;
+    esac
   fi
 fi
 
@@ -186,15 +193,18 @@ want_paths=""
 if [ "$any_found" = 0 ] && [ "$couchdog_container" = 0 ]; then
   case "$library" in
     /data) ;;
-    *,*) echo "Couchdog may not find your library, because its folder's name has a comma. Add the folder in Couchdog, under Plays from." ;;
     /?*)
       want_paths="/data=$library"
       # What's on another drive.
       for mount in tv:TV_DIR downloads:DOWNLOADS_DIR; do
         eval "on=\${${mount#*:}:-}"
         [ -n "$on" ] || on=$(sed -n "s/^${mount#*:}=//p" .env 2>/dev/null | tail -n 1)
-        case $on in /?*) want_paths="$want_paths,/${mount%:*}=$on" ;; esac
+        case $on in
+          *,*) want_paths="" library=$on; break ;;
+          /?*) want_paths="$want_paths,/${mount%:*}=$on" ;;
+        esac
       done
+      case $library in *,*) want_paths=""; echo "Couchdog may not find your library, because its folder's name has a comma. Add the folder in Couchdog, under Plays from." ;; esac
       ;;
   esac
 fi

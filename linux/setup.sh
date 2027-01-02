@@ -241,7 +241,11 @@ far() { case $(stat -f -c %T "$(nearest "$1")") in nfs* | cifs | smb* | fuse.ssh
 inside() { case $1/ in "$2"/*) ;; *) return 1 ;; esac; }
 # Where downloads go for movies in $1: beside them, so finishing one is only a move. On this computer, in any case.
 downloads_for() { if far "$1"; then printf '%s/Relayarr downloads' "$suggested"; else printf '%s/Relayarr downloads' "$(up "$1")"; fi; }
-# Why $1 can't be one of them, $2 being one to suggest; nothing when it can.
+# The folder this computer adds drives in as they're connected, for $1, on one of them; nothing for any other.
+added_in() { printf '%s/' "$1" | sed -En 's#^((/run)?/media/[^/]+)/[^/]+/.*#\1#p'; }
+# Whether $1 is where a drive is now.
+is_drive() { [ -d "$1" ] && [ "$(stat -c %d "$1")" != "$(stat -c %d "$1/..")" ]; }
+# Why $1 can't be one of them, $2 being one to suggest, and $3 whether Relayarr writes beside it too; nothing when it can.
 folder_problem() {
     case $1 in
         /*) ;;
@@ -249,8 +253,16 @@ folder_problem() {
     esac
     case $1/ in */../* | */./*) echo "Give the whole path of a folder, such as $2."; return ;; esac
     # Compose reads these as its own in a folder's name.
-    case $1 in *:* | *'$'* | *'"'* | *"'"* | *'\'* | *'#'*) echo "Choose a folder without any of : \$ \" ' \\ # in its name."; return ;; esac
+    case $1 in *:* | *,* | *'$'* | *'"'* | *"'"* | *'\'* | *'#'*) echo "Choose a folder without any of : , \$ \" ' \\ # in its name."; return ;; esac
     if [ -e "$1" ] && [ ! -d "$1" ]; then echo "$1 isn't a folder. Choose a folder."; return; fi
+    drives=$(added_in "$1")
+    case $drives in
+        "/media/$(id -un)" | /run/media/*)
+            drive=${1#"$drives"/}
+            drive=${drive%%/*}
+            is_drive "$drives/$drive" || { echo "The drive $drive isn't connected. Connect it, or choose another folder."; return; }
+            ;;
+    esac
     # The folder it's in is Relayarr's to use too, for what it keeps beside it: never the whole home folder, or the system's.
     for look in "$1" "$(up "$1")"; do
         whole=$(cd "$look" 2> /dev/null && pwd -P || echo "$look")
@@ -266,13 +278,14 @@ folder_problem() {
         case $whole/ in "$HOME"/* | "$(cd "$HOME" && pwd -P)"/*) ;; *) echo "This computer's Docker, a snap, can only use folders in your home folder. Choose one there, such as $HOME/Media/${2##*/}."; return ;; esac
     fi
     # With root, its container makes one that isn't there.
-    if [ -n "$rootless" ] && ! { mkdir -p "$1" 2> /dev/null && [ -w "$1" ]; }; then echo "Can't make or write in $1. Choose another folder, such as $HOME/Media/${2##*/}."; fi
+    if [ -n "$rootless" ] && ! { mkdir -p "$1" 2> /dev/null && [ -w "$1" ]; }; then echo "Can't make or write in $1. Choose another folder, such as $HOME/Media/${2##*/}."
+    elif [ -n "$rootless" ] && [ -n "${3:-}" ] && [ ! -w "$(up "$1")" ]; then echo "Relayarr keeps deleted files beside this folder, and can't write in $(up "$1"). Choose another folder, such as $HOME/Media/${2##*/}."; fi
 }
-movies_problem() { folder_problem "$1" "$suggested/movies"; }
+movies_problem() { folder_problem "$1" "$suggested/movies" beside; }
 tv_problem() {
     if [ "$1" = "$movies" ]; then echo "Choose a different folder for TV. In the same one, Couchdog couldn't tell movies from shows."
     elif inside "$1" "$movies" || inside "$movies" "$1"; then echo "Choose a folder for TV that isn't inside your movies folder, or around it. Couchdog would find the same files twice."
-    else folder_problem "$1" "$suggested/tv"; fi
+    else folder_problem "$1" "$suggested/tv" beside; fi
 }
 downloads_problem() {
     for other in "$movies" "$tv"; do
@@ -346,11 +359,21 @@ if [ -n "$first" ]; then
     fi
     # The container is given the folder each is in. One for all of them where it can be: two are two drives to it, and a
     # finished download would be copied from one to the other.
-    media=$(up "$movies") tv_dir=$(up "$tv") downloads_dir=$(up "$downloads")
+    media=$(up "$movies") tv_dir=$(up "$tv") downloads_dir=$(up "$downloads") mounts=''
+    # For a drive this computer adds as it's connected, the folder it's added in, which the container sees it come and go in.
+    # Given the drive itself, Docker would make a folder in its place when it's away, and the drive would come back as another.
+    for each in media tv_dir downloads_dir; do
+        eval "drives=\$(added_in \"\$$each\")"
+        # The kernel shows it only what's in a shared mount, as all are where systemd runs.
+        [ -n "$drives" ] && findmnt -no PROPAGATION --target "$drives" 2> /dev/null | grep -q shared || continue
+        eval "$each=\$drives"
+        mounts="$mounts:$drives:"
+    done
     if inside "$media" "$tv_dir"; then media=$tv_dir; fi
     if inside "$media" "$downloads_dir"; then media=$downloads_dir; fi
     if inside "$tv_dir" "$media"; then tv_dir=''; fi
     if inside "$downloads_dir" "$media" || { [ -n "$tv_dir" ] && inside "$downloads_dir" "$tv_dir"; }; then downloads_dir=''; fi
+    mount_of() { case $mounts in *":${1:-none}:"*) echo rslave ;; esac; }
     # Relayarr writes as whoever's the library is: whoever runs this, or its owner where root does.
     PUID=$(id -u) PGID=$(id -g)
     if [ -n "$rootless" ]; then PUID=0 PGID=0
@@ -389,7 +412,8 @@ for file in $files; do cp -R "$from/$file" "$new/$file" || fail "$couldnt Check 
 if [ -n "$first" ]; then
     # Looks for the apps already running, and writes .env. Starting it is below.
     RELAYARR_ENGINE=$engine RELAYARR_COMPOSE=$compose RELAYARR_ONLY_SETTINGS=1 PUID=$PUID PGID=$PGID \
-        MEDIA_DIR=$media TV_DIR=$tv_dir DOWNLOADS_DIR=$downloads_dir RELAYARR_MOVIES_FOLDER=$(in_container "$movies") \
+        MEDIA_DIR=$media TV_DIR=$tv_dir DOWNLOADS_DIR=$downloads_dir \
+        MEDIA_MOUNT=$(mount_of "$media") TV_MOUNT=$(mount_of "$tv_dir") DOWNLOADS_MOUNT=$(mount_of "$downloads_dir") RELAYARR_MOVIES_FOLDER=$(in_container "$movies") \
         RELAYARR_TV_FOLDER=$(in_container "$tv") RELAYARR_DOWNLOADS_FOLDER=$(in_container "$downloads") "$new/install.sh"
 else
     cp -p "$folder/.env" "$new/.env"
@@ -404,7 +428,14 @@ if [ -n "$first" ]; then
     case $zone in '' | *[!A-Za-z0-9/_+-]*) ;; *) set_env TZ "$zone" ;; esac
 fi
 # Compose takes these from whoever runs this before .env: only a first install's count, and they're in .env now.
-unset MEDIA_DIR TV_DIR DOWNLOADS_DIR PUID PGID
+unset MEDIA_DIR TV_DIR DOWNLOADS_DIR PUID PGID MEDIA_MOUNT TV_MOUNT DOWNLOADS_MOUNT
+# The folders the container is given that are on a drive this computer adds as it's connected, each given as it is.
+given_drives() {
+    for each in MEDIA TV DOWNLOADS; do
+        on=$(setting ${each}_DIR)
+        [ -z "$(added_in "$on")" ] || [ "$(setting ${each}_MOUNT)" = rslave ] || echo "$on"
+    done
+}
 ours="# Written by Relayarr's installer (delete this line to keep the next one as it is):"
 # What .env has whatever it was: run again on the one there just before it's replaced.
 complete_env() {
@@ -422,6 +453,8 @@ complete_env() {
         index($0, name) == 1 && length($0) > length(name) { theirs = 1 }
         END { if (!theirs) { print ours; print name told } }
     ' "$env" | write_env
+    # Started without the drive, Docker would make an empty folder in its place: so Relayarr doesn't start itself again to look.
+    if [ -n "$(given_drives)" ] && [ -z "$(setting RELAYARR_STARTS_AGAIN)" ]; then set_env RELAYARR_STARTS_AGAIN false; fi
     # podman-compose gives a setting .env doesn't name as the text in compose.yaml, ${...} and all. So they're named, blank,
     # before the rest: the last one of a name counts, so theirs does.
     if [ $kind = podman ]; then
@@ -527,6 +560,14 @@ else
     echo "  $(setting MEDIA_DIR)"
 fi
 echo
+drives=$(given_drives)
+if [ -n "$drives" ]; then
+    echo "These are on a drive this computer adds when it's connected:"
+    echo "$drives" | sed 's/^/  /'
+    echo "If the drive is ever disconnected, connect it, then run: cd '$folder' && $compose restart"
+    echo "For a way around that, see \"When a drive is missing\" at https://github.com/relayarr/relayarr"
+    echo
+fi
 echo "Relayarr's settings are in $folder/.env."
 if [ $kind = podman ] && command -v systemctl > /dev/null 2>&1; then
     at_boot=''

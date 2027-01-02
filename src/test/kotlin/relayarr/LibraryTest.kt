@@ -52,19 +52,45 @@ class LibraryTest {
     }
 
     @Test
-    fun `one that lost only its mark is still the folder, and is marked again`() {
+    fun `what was left in a folder under the drive isn't the folder, until someone says so`() {
         library.look(movies)
-        Files.createFile(movies.resolve("A movie.mkv"))
-        Files.delete(movies.resolve(Library.MARK))
+        takeAway()
+        Files.createDirectories(movies.resolve("usenet/incomplete"))
+        assertFalse(library.isStillThere(movies))
+        assertEquals(Library.State.Away(), library.look(movies))
+        library.makeAgain(movies)
         assertEquals(Library.State.There, library.look(movies))
-        assertTrue(Files.exists(movies.resolve(Library.MARK)))
+        assertTrue(Files.exists(movies.resolve("usenet/incomplete")), "what's in it stays")
+    }
+
+    @Test
+    fun `a folder made again where a drive was isn't the drive, once that has been back`() {
+        library.look(movies)
+        val drive = takeAway()
+        library.makeAgain(movies)
+        assertEquals(Library.State.There, library.look(movies))
+        val under = Files.move(movies, work.resolve("under"))
+        Files.move(drive, movies)
+        assertEquals(Library.State.There, library.look(movies))
+        takeAway()
+        Files.move(under, movies)
+        assertFalse(library.isStillThere(movies))
+        assertEquals(Library.State.Away(), library.look(movies))
+    }
+
+    @Test
+    fun `another folder of Relayarr's isn't this one`() {
+        library.look(movies)
+        takeAway()
+        Library(work.resolve("another")).look(movies)
+        assertEquals(Library.State.Away(), library.look(movies))
     }
 
     @Test
     fun `one that's gone for good is made again when someone says so`() {
         library.look(movies)
         takeAway()
-        library.forget(movies)
+        library.makeAgain(movies)
         assertEquals(Library.State.There, library.look(movies))
     }
 

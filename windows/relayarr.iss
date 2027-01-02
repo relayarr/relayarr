@@ -850,6 +850,8 @@ begin
       Made := Made + #13#10 + LibraryPage.Values[I];
     if Wrong = '' then
       Wrong := FolderProblem(LibraryPage.Values[I]);
+    if (Wrong = '') and (I < 2) then
+      Wrong := BesideProblem(LibraryPage.Values[I]);
   end;
   if Wrong = '' then
     Wrong := FoldersProblem(MoviesDir, TvDir, DownloadsDir);

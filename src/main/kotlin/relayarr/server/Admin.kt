@@ -594,7 +594,7 @@ class Admin(
     private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Couldn't apply your last change. Relayarr is still using the settings from before.") }.orEmpty() +
         libraryProblems().joinToString("") { Ui.notice("error", it) } +
         // Never by itself: a folder made where a drive was would hide that it's away.
-        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice quiet banner"><span>Did you delete or empty your ${folderName(it)} folder?</span><button name="of" value="${it.name}">Make it again</button></form>""" }
+        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice quiet banner"><span>Did you delete or empty your ${folderName(it)} folder, or put in a new drive? Relayarr makes the folder again, and saves there from then on. If its drive is only disconnected, connect it instead.</span><button name="of" value="${it.name}">Make it again</button></form>""" }
 
     private fun folderName(of: relayarr.Config.Place.Of) = when (of) {
         relayarr.Config.Place.Of.MOVIES -> "movies"

@@ -151,7 +151,15 @@ problem_as() {
             if far; then echo "Choose a downloads folder on a drive in this Mac. Finished downloads are then moved to your movies and TV folders."; return; fi
             ;;
     esac
-    media_problem "$HOME/Media/$(named "$1")"
+    problem=$(media_problem "$HOME/Media/$(named "$1")")
+    if [ -z "$problem" ] && [ "$1" != downloads ]; then
+        # Deleted files are kept beside it.
+        beside=$(real "$media")
+        beside=${beside%/*}
+        until [ -d "${beside:-/}" ]; do beside=${beside%/*}; done
+        [ -w "${beside:-/}" ] || problem="Relayarr keeps deleted files beside this folder, and can't write in ${beside:-/}. Choose another folder, such as $HOME/Media/$1."
+    fi
+    echo "$problem"
 }
 named() { case $1 in downloads) echo "Relayarr downloads" ;; *) echo "$1" ;; esac; }
 # $media as it's to be: a folder for $1 on a drive chosen whole.
