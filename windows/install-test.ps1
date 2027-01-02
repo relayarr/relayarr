@@ -139,12 +139,13 @@ class Other
     Wait-Until "another program has $Ports" 30 { @(Get-NetTCPConnection -State Listen -OwningProcess $other.Id -ErrorAction SilentlyContinue).Count -eq $Ports.Count } | Out-Host
     $other
 }
-# Windows' own hold on a port, as it sets ranges aside for Hyper-V: nothing listens, and it can't be opened.
-function Set-Held([int]$Port, [string]$What = 'add') {
-    foreach ($ip in 'ipv4', 'ipv6') {
-        netsh int $ip $What excludedportrange protocol=tcp startport=$Port numberofports=1 | Out-Host
-        if ($LASTEXITCODE) { throw "FAILED: $What the hold on $Port" }
-    }
+# Windows' own hold on a port, as it sets ranges aside for Hyper-V (SIO_ACQUIRE_PORT_RESERVATION): nothing listens, and
+# nobody can open it until what's given back is closed. Not netsh's excludedportrange, which a program can still open.
+function Get-Hold([int]$Port) {
+    $hold = New-Object Net.Sockets.Socket 'InterNetwork', 'Stream', 'Tcp'
+    $hold.IOControl(-1744830364, [byte[]](($Port -shr 8), ($Port -band 255), 1, 0), (New-Object byte[] 16)) | Out-Null
+    Check "Windows holds $Port, with nobody listening" (-not (Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)) | Out-Host
+    $hold
 }
 
 # Setup with its questions on screen: waits for the one about a port, which must say WORDS, does THEN, and answers it.
@@ -213,11 +214,11 @@ function Test-EachPort([scriptblock]$Before) {
 
     Write-Host '--- Couchdog''s, by Windows itself'
     & $Before
-    Set-Held 8790
+    $hold = Get-Hold 8790
     try {
         Assert-Ends 1 'Port 8790 is taken \(3\)'
         Check 'the same said when asked' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs\.\s*Restart this PC' 'Not now') -eq 1)
-    } finally { Set-Held 8790 'delete' }
+    } finally { $hold.Close() }
     Start-ScheduledTask "Relayarr-$sid"
     Assert-RunsAsMe
 
