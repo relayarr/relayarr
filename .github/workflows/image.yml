@@ -1,0 +1,44 @@
+name: image
+
+# The image, built and started from a copy of this repository as ./install.sh does, when anything it may use changes: any
+# file but the notes, the tests, and what only the Windows and Mac installers have. The installers' own checks use an image
+# made from a release's package, so they don't see whether this one builds.
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - '!src/test/**'
+      - '!linux/**'
+      - '!mac/**'
+      - '!windows/**'
+      - '!.github/**'
+      # What the image's build takes from there.
+      - 'mac/io.github.relayarr.relayarr.plist'
+      - 'windows/relayarr.xml'
+      - 'windows/licenses/relaunch.txt'
+      - '.github/workflows/image.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install it from this copy
+        env:
+          MEDIA_DIR: ${{ runner.temp }}/media
+        run: mkdir "$MEDIA_DIR" && ./install.sh
+      - name: Relayarr answers
+        run: |
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 http://127.0.0.1:8789/couchdog/source || { docker compose logs; exit 1; }
