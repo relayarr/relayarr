@@ -34,7 +34,7 @@ PC**. To install Relayarr:
 1. Click **More info**.
 2. Click **Run anyway**.
 
-<!-- windows-warning -->
+<img src="assets/windows-warning.png" alt="Windows' blue window, twice: first with More info marked 1, then with Run anyway marked 2" width="720">
 
 If your PC has Smart App Control turned on, Windows may not let you install Relayarr yet.
 
