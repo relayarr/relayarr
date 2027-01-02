@@ -462,12 +462,16 @@ theirs_untouched
 step "Its library gone, and back"
 mv "$library" "$work/away"
 echo 'in the way' > "$library"
-gone() { has "$(curl -fsS -b "$work/cookies" "$page/")" "use your library folder"; }
-back() { ! gone; }
-until_so 60 gone || fail "it doesn't say its library can't be used"
+gone() { home=$(curl -fsS -b "$work/cookies" "$page/") && has "$home" "find your movies folder, $library"; }
+back() { home=$(curl -fsS -b "$work/cookies" "$page/") && ! has "$home" "find your movies folder"; }
+until_so 60 gone || fail "it doesn't say its movies folder is missing: $(grep -o "Can[^<]*folder[^<]*" <<< "$home" || true)"
+# What downloads waits with it, so it saves nothing in its place.
+waiting() { now=$(curl -fsS -b "$work/cookies" "$page/apps/status") && has "$now" '"state":"waiting"'; }
+until_so 60 waiting || fail "SABnzbd doesn't wait for its folder: $now"
 rm "$library"
 mv "$work/away" "$library"
-until_so 60 back || fail "it still says its library can't be used"
+until_so 60 back || fail "it still says its movies folder is missing"
+until_so 120 all_running || fail "SABnzbd doesn't start once its folder is back: $now"
 
 step "Ended, it starts again, and its apps with it"
 app_pids() { pgrep -f "^$data/apps/" | sort | tr '\n' ' '; }
