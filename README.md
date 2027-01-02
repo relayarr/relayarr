@@ -67,7 +67,7 @@ tell Couchdog where that is on this machine. A mapping you set by hand is left a
 `RELAYARR_PATHS` is the override for that (see below).
 
 To change the library folder, change it in both `MEDIA_DIR` and `RELAYARR_PATHS` in `.env`, then run `docker compose up -d`
-(or `podman compose up -d`) in that folder. Nothing is moved.
+(or `podman compose up -d`) in the folder `.env` is in. Nothing is moved.
 
 Then, in the browser:
 
