@@ -1,5 +1,5 @@
 # Puts Relayarr's newest Setup in place again after one that was cut off (a power cut, as it replaced its files), which the
-# starter asks for while the file `installing` is left in the install folder (starter\Runner.cs); nothing else starts it.
+# starter asks for while the file `installing` is left in the install folder (starter\Own.cs); nothing else starts it.
 # Relayarr's own updates are taken in place by Relayarr itself. Run as the person Relayarr runs as, by a task of theirs
 # (Relayarr-Update-<their SID>, registered by Relayarr.exe): a task, as Setup stops Relayarr and what it started. What runs
 # is decided here: the newest release on GitHub, from its list (relayarr.json), its Setup checked against the list's
@@ -77,11 +77,17 @@ $Uninstall = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{5C3B8E2
 $logs = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 $log = Join-Path $logs 'update.log'
+# They stopped it from its icon, until they start it or next sign in (the starter's Stopped): a Setup would start it again.
+function Test-Stopped { Test-Path -LiteralPath 'HKCU:\Software\Relayarr-Stopped' }
 function Say([string]$Text) { Add-Content -LiteralPath $log -Value "$(Get-Date -Format s) $Text" }
 
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     if ($sourceIgnored) { Say "update-source.txt names $sourceIgnored, which isn't https:// (nor this PC's own http://): ignored." }
+    if (Test-Stopped) {
+        Say "It's stopped, so it isn't installed again now."
+        exit 0
+    }
     Say "Looking at $List."
     $installed = (Get-ItemProperty -LiteralPath $Uninstall).DisplayVersion
     $agent = "Relayarr/$installed"
@@ -128,6 +134,11 @@ try {
         throw "$refusal So it isn't run."
     }
 
+    if (Test-Stopped) {
+        Remove-Item -Recurse -Force $dir
+        Say "It was stopped meanwhile, so it isn't installed again now."
+        exit 0
+    }
     Say "Installing Relayarr $($release.versionName)."
     $setupLog = Join-Path $logs 'update-setup.log'
     $run = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$setupLog`"" -Wait -PassThru

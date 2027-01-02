@@ -175,14 +175,18 @@ How each part works, and what isn't done yet:
   is), for whoever opens it, with an administrator's permission for the firewall rule alone:
   - `%LOCALAPPDATA%\Programs\Relayarr`: a Java runtime of Relayarr's own (`jlink`), the launcher, the Relayarr it came with
     in `app\`, and **the starter** (`Relayarr.exe`, built from `windows/starter` by the C# compiler Windows comes with), which
-    runs what `Relayarr.xml` beside it says. It's the same starter Couchdog's Windows install has, so nothing in it names
-    Relayarr: another program installed this way brings its own xml.
+    runs what `Relayarr.xml` beside it says. Running it and its icon are `windows/starter/shared`, the same files, byte for byte, in
+    every program installed this way: they're changed in Couchdog first, then the folder is copied whole. Its `check.py`, run by
+    the windows-setup workflow, fails where a file differs or this program lacks what they ask of it (`expects.md`).
   - `%LOCALAPPDATA%\Relayarr`: its data, theirs alone as the rest of their profile is, and `logs\relayarr.log`.
   - Two tasks of theirs: `Relayarr-<SID>` runs the starter as they sign in, and looks every five minutes that it runs;
     `Relayarr-Update-<SID>` runs `update.ps1`, only to put right a Setup that was cut off. Anyone on the PC can take those names
     first, so Setup makes both anew, for them and administrators alone to change, and says so where Windows refuses. The starter runs Relayarr again a
     few seconds after it ends, keeps what it prints, and at a sign-out or a shutdown has Windows wait while Relayarr stops its
     apps. Only one person's Relayarr runs on a PC: another's says so.
+  - **Its icon** in the system tray opens it, says whether it's running and why it can't start, and stops, starts and restarts
+    it. Stopped from there, it stays so until they start it or next sign in: a volatile key, `HKCU\Software\Relayarr-Stopped`,
+    which `update.ps1` leaves it stopped for too. Uninstalling takes the key away.
 
   `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
   `sabnzbd.ini` in their usual folders, their ports) and writes `relayarr.env` in the data folder, which Relayarr
@@ -223,7 +227,7 @@ How each part works, and what isn't done yet:
   same two (`port`, `alsoport` in the xml), and names the program that has one, or says Windows is holding it: a port can't
   be opened though nothing listens on it where Windows has set it aside (`netsh int ipv4 show excludedportrange tcp`). It has Try
   again, and otherwise ends saying why, with the starter left running: it tries again each minute, so Relayarr runs once the
-  port is free. A port that was set is used as set, whatever its number. What ends each time it's started is known at once too (`FailingEvent`), so
+  port is free. A port that was set is used as set, whatever its number. What ends each time it's started is known soon too (`AgainEvent`), so
   Setup never waits it out. `install-test.ps1` tries each kind of port taken, on a new install and on an update (`ports-new`,
   `ports-update`).
 

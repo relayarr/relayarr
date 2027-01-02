@@ -43,6 +43,8 @@ sealed class Settings
     }
 
     public string Id { get { return Text("id"); } }
+    // What people call it, where that isn't its id.
+    public string Name { get { return root.Element("name") == null ? Id : Text("name"); } }
     public string Description { get { return Text("description"); } }
     public string Base { get { return baseFolder; } }
     public string Executable { get { return Text("executable"); } }
@@ -60,8 +62,9 @@ sealed class Settings
     // There while a Setup of theirs, its files in place, has a move made (relayarr.iss).
     public string SetupLock { get { return "Global\\" + Id + "-Setup-" + Sid; } }
     public string StopEvent { get { return "Global\\" + Id + "-" + Sid + "-stop"; } }
-    // Set while what it runs ends each time it's started.
-    public string FailingEvent { get { return "Global\\" + Id + "-" + Sid + "-failing"; } }
+    public string StartEvent { get { return "Global\\" + Id + "-" + Sid + "-start"; } }
+    // Set once what it runs has ended and been started again (Own.Look).
+    public string AgainEvent { get { return "Global\\" + Id + "-" + Sid + "-again"; } }
 
     public IEnumerable<KeyValuePair<string, string>> Env
     {
@@ -75,7 +78,7 @@ sealed class Settings
     public Settings Installed() { return Of(Sid, localAppData); }
 
     // The port, where the PC's environment or its settings file names another, as the server reads it: the environment
-    // first. What the person set for their own work isn't in it (Runner.Start).
+    // first. What the person set for their own work isn't in it (Running.Start).
     public int Port { get { return PortIn(Text("settingsfile")); } }
     // The service's, which the person's is too once its data is theirs.
     public int OldPort { get { return PortIn(OldSettingsFile); } }

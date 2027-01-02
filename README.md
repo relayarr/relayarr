@@ -197,7 +197,8 @@ What it puts where, and how it runs, is in [docs/setup.md](docs/setup.md#on-a-ma
 
 Setup (`Relayarr-Setup.exe`, in each release; `windows/build-installer.ps1` builds it) installs Relayarr for the
 person who opens it, in `%LOCALAPPDATA%\Programs\Relayarr`, with its data in `%LOCALAPPDATA%\Relayarr`. It runs as them,
-with no window, from when they sign in until they sign out, and starts again if it ends. It isn't a Windows service, and
+with no window, from when they sign in until they sign out, and starts again if it ends. Its icon in the system tray opens it,
+and stops, starts or restarts it. If you stop it there, it stays stopped until you start it or next sign in to Windows. It isn't a Windows service, and
 only one person's Relayarr runs on a PC.
 
 Setup asks Windows for an administrator's permission once, to let other devices reach Relayarr through Windows Firewall. The
@@ -639,7 +640,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 ./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
 windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
 windows/test-run.ps1      # on Windows: checks how Setup runs its commands and treats the library folder
-windows/starter-test.ps1  # on Windows: checks the starter's own parts
+windows/starter-test.ps1  # on Windows: checks the starter's own parts (-EveryAddress on a GitHub runner, as Windows' firewall asks otherwise)
 ```
 
 The protocol's schemas in `src/test/resources/protocol` are its tag `v1.r11`'s. Its conformance kit (the

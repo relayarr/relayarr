@@ -18,9 +18,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The starter's shared folder is as the other programs have it
+        shell: bash
+        run: python3 windows/starter/shared/check.py
       - name: Test what starts Relayarr
         shell: powershell
-        run: windows/starter-test.ps1
+        run: windows/starter-test.ps1 -EveryAddress
       # Inno Setup 7.1.1, pinned and checked (its sha256 as its GitHub release lists it), installed for this user only.
       - name: Install Inno Setup
         shell: pwsh
