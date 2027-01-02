@@ -1,0 +1,85 @@
+package relayarr
+
+import relayarr.setup.Library
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+
+class LibraryTest {
+    private val work = Files.createTempDirectory("library")
+    private val movies = work.resolve("drive/movies")
+    private val library get() = Library(work.resolve("data"))
+
+    @AfterTest
+    fun tidy() {
+        work.toFile().deleteRecursively()
+    }
+
+    private fun takeAway(): Path = Files.move(movies, work.resolve("elsewhere"))
+
+    @Test
+    fun `a folder is made the first time, and known again after a restart`() {
+        assertEquals(Library.State.There, library.look(movies))
+        assertTrue(Files.exists(movies.resolve(Library.MARK)))
+        assertEquals(Library.State.There, library.look(movies))
+    }
+
+    @Test
+    fun `one whose drive is away is never made again, and is there again once it's back`() {
+        library.look(movies)
+        val away = takeAway()
+        var made = false
+        assertEquals(Library.State.Away, library.look(movies) { made = true })
+        assertFalse(made || Files.exists(movies), "nothing is made where the drive was")
+        Files.move(away, movies)
+        assertEquals(Library.State.There, library.look(movies))
+    }
+
+    @Test
+    fun `an empty folder where the drive was isn't the folder`() {
+        library.look(movies)
+        takeAway()
+        Files.createDirectory(movies)
+        assertFalse(library.isStillThere(movies))
+        assertEquals(Library.State.Away, library.look(movies))
+        Files.list(movies).use { assertEquals(0, it.count()) }
+    }
+
+    @Test
+    fun `one that lost only its mark is still the folder, and is marked again`() {
+        library.look(movies)
+        Files.createFile(movies.resolve("A movie.mkv"))
+        Files.delete(movies.resolve(Library.MARK))
+        assertEquals(Library.State.There, library.look(movies))
+        assertTrue(Files.exists(movies.resolve(Library.MARK)))
+    }
+
+    @Test
+    fun `one that's gone for good is made again when someone says so`() {
+        library.look(movies)
+        takeAway()
+        library.forget(movies)
+        assertEquals(Library.State.There, library.look(movies))
+    }
+
+    @Test
+    fun `a file in its way is said, and isn't a drive that's away`() {
+        Files.createDirectories(movies.parent)
+        Files.createFile(movies)
+        assertIs<Library.State.Unusable>(library.look(movies))
+    }
+
+    @Test
+    fun `a drive that doesn't answer is away, and nothing waits for it`() {
+        val slow = Library(work.resolve("data"), patience = 50.milliseconds)
+        val answered = java.util.concurrent.CountDownLatch(1)
+        assertEquals(Library.State.Away, slow.look(movies) { answered.await() })
+        answered.countDown()
+    }
+}
