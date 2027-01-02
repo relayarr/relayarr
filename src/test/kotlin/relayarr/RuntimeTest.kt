@@ -79,9 +79,9 @@ class RuntimeTest {
 
     @Test
     fun `both apps' recycle bins are skipped, whichever is connected`() {
-        val bin = Files.createTempDirectory("relayarr-bin").toString()
-        val skip = notes("RELAYARR_RUN" to "radarr,sonarr", "RELAYARR_RECYCLE_FOLDER" to bin).skip
-        assertEquals(listOf("tv", "movies").map { Config(emptyMap()).join(bin, it) }, skip)
+        val library = Files.createTempDirectory("relayarr-bins").toString()
+        val skip = notes("RELAYARR_RUN" to "radarr,sonarr", "RELAYARR_MEDIA" to library, "RELAYARR_APP_MEDIA" to library).skip
+        assertEquals(listOf("tv", "movies").map { Config(emptyMap()).run { join(join(library, "recycle"), it) } }, skip)
     }
 
     @Test
