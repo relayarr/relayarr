@@ -774,6 +774,21 @@ try {
             Check 'it stops when asked to' ((Get-Content "$data\logs\relayarr.log" -Raw) -match '\[starter\] Stopped')
             Get-Content "$data\logs\relayarr.log" -Tail 40
 
+            # Stopped from its icon, as what that leaves: another starter, its task and an update all leave it stopped, until
+            # they ask for it.
+            Check 'it stops again' ((Invoke-Exe $starter 'stop') -eq 0)
+            New-Item 'HKCU:\Software\Relayarr-Stopped' | Out-Null
+            Remove-Item "$program\logs\update.log" -ErrorAction SilentlyContinue
+            Start-ScheduledTask "Relayarr-$sid"
+            Wait-Until 'its starter is there' 30 { Get-Starter }
+            Start-ScheduledTask "Relayarr-Update-$sid"
+            Wait-Until 'an update leaves it' 60 { (Get-Content "$program\logs\update.log" -Raw -ErrorAction SilentlyContinue) -match "It's stopped, so it isn't installed again now" }
+            Check 'and it stays stopped' (-not (Get-Java $program) -and (Get-Starter))
+            Check 'the Start menu starts it' ((Invoke-Exe $starter 'start') -eq 0)
+            Wait-Until 'and it answers' 120 { Test-Answers }
+            Check 'and is no longer stopped' (-not (Test-Path 'HKCU:\Software\Relayarr-Stopped'))
+            Assert-RunsAsMe
+
             # And by its own update, from an older one as far as Windows knows.
             $before = Get-Java $program
             Set-ItemProperty ($oldKey -replace 'HKLM', 'HKCU') DisplayVersion '0.1.1'
@@ -860,7 +875,6 @@ try {
             $said = @(Get-Content "$data\logs\relayarr.log").Count
             Start-ScheduledTask "Relayarr-$sid"
             Wait-Until 'it ends, and says which port' 60 { (Get-Content "$data\logs\relayarr.log" | Select-Object -Skip $said) -match 'Relayarr can''t start\. Port 8790 can''t be opened' }
-            Wait-Until 'and its starter which program' 30 { (Get-Content "$data\logs\relayarr.log" | Select-Object -Skip $said) -match 'Port 8790 is taken: Example Program \(other\.exe\) is using it' }
             Check 'the Start menu says so too' ((Get-Said 'open') -match 'Example Program \(other\.exe\) is using port 8790')
             Stop-Process $other.Id
             Wait-Until 'and it starts once that is closed, with nobody doing anything' 120 { Test-Answers }

@@ -8,15 +8,6 @@ using Microsoft.Win32.SafeHandles;
 // Windows' own functions that .NET Framework has no class for.
 static class Native
 {
-    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool AttachConsole(int pid);
-    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool FreeConsole();
-    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
-    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint group);
-    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetProcessShutdownParameters(uint level, uint flags);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ShutdownBlockReasonCreate(IntPtr window, string reason);
-    [DllImport("user32.dll", SetLastError = true)] public static extern bool ShutdownBlockReasonDestroy(IntPtr window);
-
     public const int ERROR_CANCELLED = 1223;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -399,7 +390,6 @@ static class Native
 
     [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int what, uint reserved);
 
-    [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
 
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int length);
