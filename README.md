@@ -640,6 +640,7 @@ Rootless Podman also starts containers at boot only with `podman-restart.service
 ./gradlew bundle          # build/relayarr-<version>.tar.gz, the app bundle the launcher runs (-Prelayarr.code=<n> for a release's)
 windows/build-installer.ps1 -Version 0.1.0   # on Windows, from that jar: build/windows/Relayarr-Setup-0.1.0.exe
 windows/test-run.ps1      # on Windows: checks how Setup runs its commands and treats the library folder
+windows/click-test.ps1    # on a Windows PC that's thrown away after: clicks through Setup, and keeps pictures of it
 windows/starter-test.ps1  # on Windows: checks the starter's own parts (-EveryAddress on a GitHub runner, as Windows' firewall asks otherwise)
 ```
 

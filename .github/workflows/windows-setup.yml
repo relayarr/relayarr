@@ -1,8 +1,8 @@
 name: windows-setup
 
 # How Setup runs its commands (windows/run.iss) and sets the library's permissions (windows/library.iss), and what starts
-# Relayarr for a person (windows/starter), checked on Windows whenever they or their tests change. Setup itself is tried
-# by the release workflow (windows/install-test.ps1).
+# Relayarr for a person (windows/starter), checked on Windows whenever they or their tests change. Setup itself is
+# clicked through (windows/click-test.ps1); what it does to a PC is tried by the release workflow (windows/install-test.ps1).
 on:
   pull_request:
     paths: [windows/**, .github/workflows/windows-setup.yml]
@@ -36,3 +36,50 @@ jobs:
       - name: Test how Setup runs commands
         shell: pwsh
         run: windows/test-run.ps1 -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+
+  # The whole of Setup, built and clicked through as a person does, in Windows' light and dark.
+  click-through:
+    strategy:
+      fail-fast: false
+      matrix:
+        theme: [light, dark]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: runtime
+        shell: bash
+        run: echo "java=$(sed -n 's/^java=//p' windows/runtime.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ steps.runtime.outputs.java }}
+      # These machines never ask for permission, so Setup is told that Windows will: the question before it is shown.
+      - shell: bash
+        run: |
+          perl -0pi -e 's/(function WindowsAsks: Boolean;.*?Result := True;)/$1\n  Exit;/s' windows/relayarr.iss
+          ! git diff --quiet
+      - name: Build Setup
+        shell: pwsh
+        run: |
+          $jdk = $env:JAVA_HOME
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          ./gradlew.bat --no-daemon --quiet bundle relaunchJar '-Prelayarr.code=9000'
+          if ($LASTEXITCODE) { exit 1 }
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw "Inno Setup's sha256 is $hash" }
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/SP-', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          windows/build-installer.ps1 -Version 0.1.9000 -Jdk $jdk -Iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+      - name: Click through it
+        shell: powershell
+        run: windows/click-test.ps1 -Setup build\windows\Relayarr-Setup-0.1.9000.exe -Theme ${{ matrix.theme }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-${{ matrix.theme }}
+          path: pictures/
+          retention-days: 7
