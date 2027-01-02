@@ -106,7 +106,7 @@ class HistoryCatchUp(
             throw e
         } catch (e: Exception) {
             val said = relayarr.setup.said(e)
-            if (failing.put(app.source, "Relayarr can't read ${app.client.name}'s history, so some news may be missed.") == null) {
+            if (failing.put(app.source, "Can't read ${app.client.name}'s history. Some notifications may be missed.") == null) {
                 log.warn("{}'s history can't be read ({}): trying again every {}", app.client.name, said, every)
             }
         }

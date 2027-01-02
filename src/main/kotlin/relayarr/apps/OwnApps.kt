@@ -206,8 +206,11 @@ class OwnApps(
         data object Starting : Status
         data object Running : Status
         data class Restarting(val exitCode: Int) : Status
-        data class Failed(val why: String) : Status
-        data class Refused(val why: String) : Status
+        /** Its download failed: [said], in whole sentences, with whether it's tried again. */
+        data class Failed(val said: String, val forGood: Boolean) : Status
+
+        /** Not started: why, and what to do, in whole sentences. */
+        data class Refused(val said: String) : Status
     }
 
     fun status(app: OwnApp): Status {
@@ -224,7 +227,7 @@ class OwnApps(
             // A build made of parts says which part ("SABnzbd 5.1.3: Python 3.14.6"), its percent of the whole build.
             is AppFetch.State.Fetching -> Status.Downloading((fetch.done * PERCENT / fetch.size.coerceAtLeast(1)).toInt(), fetch.what?.let { "$what: $it" } ?: what)
             is AppFetch.State.Unpacking -> Status.Unpacking(what)
-            is AppFetch.State.Failed -> Status.Failed(fetch.why)
+            is AppFetch.State.Failed -> Status.Failed(failed(app, fetch), fetch.forGood)
             AppFetch.State.Waiting, null -> Status.Downloading(null, what)
             AppFetch.State.Ready -> Status.Starting
         }
@@ -279,9 +282,9 @@ class OwnApps(
     fun problemsFor(key: String): List<String> = chosen.filter { key in it.source }.mapNotNull { app ->
         when (val run = supervisor.state(app.key)) {
             is Supervisor.State.Running -> return@mapNotNull null
-            is Supervisor.State.Refused -> return@mapNotNull "${app.title} isn't started: ${run.why}."
+            is Supervisor.State.Refused -> return@mapNotNull run.why
             is Supervisor.State.Restarting -> if (fetches.getValue(app).state == AppFetch.State.Ready) {
-                return@mapNotNull "${app.title} stopped: Relayarr starts it again by itself."
+                return@mapNotNull stopped(app)
             }
             Supervisor.State.Stopped -> return@mapNotNull "${app.title} isn't running."
             else -> Unit
@@ -289,14 +292,11 @@ class OwnApps(
         // SABnzbd starts once unrar is beside it, so until then, unrar is what's in the way.
         val own = fetches.getValue(app).state
         val unrarNext = unrar?.state?.takeIf { app == OwnApp.SABNZBD && own == AppFetch.State.Ready && it != AppFetch.State.Ready }
-        val name = if (unrarNext != null) "unrar" else app.key
-        val title = if (unrarNext != null) "unrar for ${app.title}" else app.title
-        val again = afresh[name]?.let { " again (its files weren't the build pinned)" }.orEmpty()
         when (val fetch = unrarNext ?: own) {
-            is AppFetch.State.Fetching -> "Relayarr is fetching $title$again (${fetch.done * PERCENT / fetch.size.coerceAtLeast(1)}%)."
-            is AppFetch.State.Unpacking -> "Relayarr is unpacking $title$again."
-            is AppFetch.State.Failed -> "Relayarr couldn't fetch $title (${fetch.why}): it tries again by itself."
-            AppFetch.State.Waiting -> "Relayarr is about to fetch $title."
+            is AppFetch.State.Fetching -> "Downloading ${app.title}. ${fetch.done * PERCENT / fetch.size.coerceAtLeast(1)}% done."
+            is AppFetch.State.Unpacking -> "Installing ${app.title}."
+            is AppFetch.State.Failed -> failed(app, fetch)
+            AppFetch.State.Waiting -> "Waiting to download ${app.title}."
             AppFetch.State.Ready -> null
         }
     }
@@ -340,13 +340,7 @@ class OwnApps(
     }
 
     private suspend fun checked(fetch: AppFetch) {
-        val wrong = if (fetch.isReady()) fetch.verify() else null
-        if (wrong != null) afresh[fetch.name] = wrong
-        try {
-            fetch.fetch()
-        } finally {
-            afresh.remove(fetch.name)
-        }
+        fetch.fetch()
     }
 
     /**
@@ -356,7 +350,7 @@ class OwnApps(
     internal fun versionCheck(app: OwnApp, build: AppFetch): String? {
         val ran = ranOn(app)
         if (ran != null && compareVersions(build.version, ran) < 0) {
-            return "its data is from ${app.title} $ran, and this Relayarr pins ${build.version}: a Relayarr at least as new runs it"
+            return "Can't start ${app.title}. Its data is from a newer version. Update Relayarr."
         }
         if (ran == null || compareVersions(build.version, ran) > 0) {
             Files.createDirectories(ranFile(app).parent)
@@ -515,8 +509,15 @@ class OwnApps(
 
         /** Why [app] isn't started when another program has its port. */
         fun portRefusal(app: OwnApp, mac: Boolean = Manifest.mac): String =
-            "Port ${app.port} on this ${if (mac) "Mac" else "PC"} is in use by another program, so Relayarr's ${app.title} can't start. Close that " +
-                "program, or choose I have one for ${app.title} if it's your own ${app.title}."
+            "Can't start ${app.title}. Another program on this ${if (mac) "Mac" else "PC"} is using port ${app.port}. Close it, or if it's your own " +
+                "${app.title}, choose I have one."
+
+        /** One wording for each, on Relayarr's page and in Couchdog. */
+        fun stopped(app: OwnApp) = "${app.title} stopped. Restarting automatically."
+
+        private fun failed(app: OwnApp, fetch: AppFetch.State.Failed) =
+            if (fetch.forGood) "${app.title} can't be installed on this computer. Use one on another computer."
+            else listOf("Couldn't download ${app.title}.", fetch.why, "Retrying automatically.").filter { it.isNotEmpty() }.joinToString(" ")
 
         private const val PORT_CHECK_MS = 500
 

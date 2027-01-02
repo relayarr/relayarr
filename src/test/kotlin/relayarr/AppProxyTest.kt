@@ -270,11 +270,11 @@ class AppProxyTest {
         assertEquals("$pageAt/app-sign-in/sonarr", asked)
         val form = get(asked!!).bodyAsText()
         assertTrue("Sign in to Sonarr" in form && "name=\"save\"" in form)
-        assertTrue("Saved, Relayarr signs in to Sonarr by itself from now on, and never shows the password again." in form, form)
+        assertTrue("If you save it, Relayarr signs you in automatically next time." in form, form)
 
         val wrong = post("/app-sign-in/sonarr", "username" to "them", "password" to "nope")
         assertEquals(HttpStatusCode.Unauthorized, wrong.status)
-        assertTrue("Sonarr turned down that username and password." in wrong.bodyAsText())
+        assertTrue("Sonarr didn&#39;t accept that username and password." in wrong.bodyAsText())
         assertEquals("/open/sonarr", post("/app-sign-in/sonarr", "username" to "them", "password" to "their password").headers["Location"])
         assertNull(logins.get("sonarr", sonarr.origin), "not saved: this session only")
 
@@ -298,7 +298,7 @@ class AppProxyTest {
         assertNull(logins.get("sonarr", "http://elsewhere:8989"), "kept only for that address")
         val apps = get("$pageAt/").bodyAsText()
         val card = apps.substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
-        assertTrue("""href="/open/sonarr"""" in card && "Relayarr signs in to Sonarr with your saved password." in card, card)
+        assertTrue("""href="/open/sonarr"""" in card && "Relayarr signs you in to Sonarr automatically." in card, card)
         assertTrue("their password" !in apps, "never shown again")
 
         signIn()
@@ -309,14 +309,14 @@ class AppProxyTest {
         signIn()
         val asked = get("$sonarrAt/", open()).headers["Location"]!!
         assertEquals("$pageAt/app-sign-in/sonarr?refused=1", asked)
-        assertTrue("turned down the password Relayarr had for it" in get(asked).bodyAsText())
+        assertTrue("didn&#39;t accept the saved password" in get(asked).bodyAsText())
         assertNull(logins.get("sonarr", sonarr.origin))
 
         post("/app-sign-in/sonarr", "username" to "them", "password" to "a new one", "save" to "on")
         assertNotNull(logins.get("sonarr", sonarr.origin))
         assertEquals("/?forgot=sonarr", post("/apps/forget-password", "app" to "sonarr").headers["Location"])
         assertNull(logins.get("sonarr", sonarr.origin))
-        assertTrue("Relayarr forgot Sonarr&#39;s saved password." in get("$pageAt/?forgot=sonarr").bodyAsText())
+        assertTrue("Sonarr&#39;s saved password is removed." in get("$pageAt/?forgot=sonarr").bodyAsText())
         assertEquals("$pageAt/app-sign-in/sonarr", get("$sonarrAt/", open()).headers["Location"], "forgotten for this session too")
     }
 
@@ -420,13 +420,13 @@ class AppProxyTest {
             signIn()
             val r = get("$sonarrAt/", open())
             assertEquals(HttpStatusCode.BadGateway, r.status, "$status")
-            assertTrue("Sonarr didn't answer as it should (it answered HTTP ${status.value}): it may be starting or updating." in r.bodyAsText(), r.bodyAsText())
+            assertTrue("Can't open Sonarr. It may be starting or updating. Try again." in r.bodyAsText(), r.bodyAsText())
             assertEquals("their password", logins.get("sonarr", sonarr.origin)?.password, "kept through $status")
         }
         // And typed on the form, it's said as not answering, not as a wrong password.
         val typed = post("/app-sign-in/sonarr", "username" to "them", "password" to "their password")
         assertEquals(HttpStatusCode.BadGateway, typed.status)
-        assertTrue("didn&#39;t answer as it should" in typed.bodyAsText() || "didn't answer as it should" in typed.bodyAsText())
+        assertTrue("It may be starting or updating. Try again." in typed.bodyAsText())
         sonarr.loginAnswers = null
         signIn()
         assertEquals(HttpStatusCode.OK, get("$sonarrAt/", open()).status, "back, it signs in with the password it kept")
@@ -540,7 +540,7 @@ class AppProxyTest {
         signIn()
         assertEquals("/", get("https://127.0.0.1:${page + 5}/open/sonarr").headers["Location"])
         val card = get("https://127.0.0.1:${page + 5}/").bodyAsText().substringAfter("data-app=\"sonarr\"").substringBefore("</section>")
-        assertTrue("Over HTTPS, Relayarr opens Sonarr only over HTTPS" in card && "/open/sonarr" !in card, card)
+        assertTrue("To open Sonarr, go to Relayarr" in card && "/open/sonarr" !in card, card)
         assertTrue("/open/sonarr" in get("$pageAt/").bodyAsText(), "over plain HTTP, its plain port")
     }
 

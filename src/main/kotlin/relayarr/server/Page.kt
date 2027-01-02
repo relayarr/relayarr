@@ -29,7 +29,7 @@ internal suspend fun page(connector: Connector): String {
 @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ececf0; --quiet: #9a9aa2; } }
 body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 36rem; padding: 2rem 1rem; }
 .code { font: 600 2.5rem/1.2 ui-monospace, monospace; letter-spacing: .1em; }
-.code-dash::before { content: "\2013"; }
+.code-dash::before { content: "-"; }
 .quiet { color: var(--quiet); font-size: .9rem; }
 ul { padding-left: 1.2rem; }
 </style></head><body>

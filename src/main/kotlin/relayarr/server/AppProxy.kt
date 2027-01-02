@@ -180,7 +180,7 @@ internal class AppProxy(
     /** Why [app] doesn't open from an HTTPS page though it would from a plain one, or null. */
     fun noOpenOverHttps(app: OwnApp, https: Boolean): String? =
         if (https && target(app) != null && openPort(app, true) == null && openPort(app, false) != null) {
-            "Over HTTPS, Relayarr opens ${app.title} only over HTTPS, and the apps' HTTPS ports are off (RELAYARR_APPS_HTTPS_PORT). Open Relayarr's page over plain HTTP to open it, or turn them on."
+            "To open ${app.title}, go to Relayarr's http:// address."
         } else {
             null
         }
@@ -266,7 +266,7 @@ internal class AppProxy(
         if ((upgrade || call.request.httpMethod !in setOf(HttpMethod.Get, HttpMethod.Head)) && !sameOrigin(call)) {
             return call.here().respondText("That didn't come from ${app.title}'s own page.", status = HttpStatusCode.Forbidden)
         }
-        val target = target(app) ?: return call.here().respondText("Relayarr doesn't use a ${app.title} now. Choose one on Your apps.", status = HttpStatusCode.NotFound)
+        val target = target(app) ?: return call.here().respondText("${app.title} isn't set up. Choose it on Relayarr's page, under Apps.", status = HttpStatusCode.NotFound)
         val state = signedFor(session, target)
         if (upgrade) return call.respond(WebSocketUpgrade(call) { webSocket(this, call, target, state) })
         proxy(call, target, state, navigation)
@@ -376,7 +376,7 @@ internal class AppProxy(
     /** [target] didn't answer as it should: its state said, the password kept. */
     private suspend fun unavailable(call: ApplicationCall, target: Target, why: String) {
         log.info("{} didn't answer its login through Relayarr: {}", target.app.title, why)
-        call.here().respondText("${target.app.title} didn't answer as it should ($why): it may be starting or updating. Try again in a moment.", status = HttpStatusCode.BadGateway)
+        call.here().respondText(cantOpen(target.app), status = HttpStatusCode.BadGateway)
     }
 
     /** The cookies an app set (or took away), kept for its session. */
@@ -425,7 +425,7 @@ internal class AppProxy(
                     SignIn.NoCredentials -> return@forward ask(call, target, navigation, refused = false)
                     is SignIn.Unavailable -> { unavailable(call, target, signedIn.why); return@forward false }
                 }
-                call.here().respondText("Relayarr signed in to ${target.app.title} again: try that once more.", status = HttpStatusCode.Conflict)
+                call.here().respondText("Couldn't do that. Try again.", status = HttpStatusCode.Conflict)
                 false
             }
             if (!retry) return
@@ -579,6 +579,9 @@ internal class AppProxy(
     }
 
     companion object {
+        /** Said when [app] answers, but not as it should, here and on Relayarr's page. */
+        fun cantOpen(app: OwnApp) = "Can't open ${app.title}. It may be starting or updating. Try again."
+
         private val log = LoggerFactory.getLogger(AppProxy::class.java)
         private val REDIRECTS = 300..399
         private val OK = 200..299

@@ -18,7 +18,7 @@ class ResetPassword(private val settings: SettingsStore) {
         fun line(prompt: String): String? = console?.readLine(prompt) ?: run { out.print(prompt); out.flush(); reader.readLine() }
         fun secret(prompt: String): String? = console?.readPassword(prompt)?.let(::String) ?: line(prompt)
         val current = settings.get().account
-        out.println("Set a new password for Relayarr's account. Everyone signed in is signed out.")
+        out.println("Set a new password for Relayarr. Everyone will be signed out.")
         val username = line("Username [${current?.username ?: "admin"}]: ")?.trim()?.ifEmpty { null } ?: current?.username ?: "admin"
         while (true) {
             val password = secret("New password: ") ?: return 1

@@ -58,7 +58,10 @@ class AppFetch(
         data class Fetching(val done: Long, val size: Long, val what: String? = null) : State
         data object Unpacking : State
         data object Ready : State
-        data class Failed(val why: String, val nextTry: Instant) : State
+        data class Failed(val why: String, val nextTry: Instant) : State {
+            /** Whether it's never tried again: there's no build for this computer. */
+            val forGood: Boolean get() = nextTry == Instant.MAX
+        }
     }
 
     @Volatile
@@ -435,11 +438,12 @@ class AppFetch(
             }
         }
 
-        /** Why a fetch failed, in words for the page and health. */
+        /** Why a fetch failed, as a sentence for the page and health, or empty where there's nothing to do about it. */
         fun why(e: Throwable): String = when (e) {
-            is java.net.UnknownHostException -> "it couldn't look up ${e.message} (is this machine online?)"
-            is java.net.ConnectException, is java.net.SocketTimeoutException -> "its makers' server didn't answer"
-            else -> e.message ?: e.toString()
+            is java.net.UnknownHostException -> "Check this computer's internet connection."
+            is java.net.ConnectException, is java.net.SocketTimeoutException -> "The download site isn't responding."
+            // Nothing a person can act on: the log has it.
+            else -> ""
         }
 
         /** Deletes [path] and all in it, read-only installs included (made writable first). */

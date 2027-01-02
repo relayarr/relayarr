@@ -146,18 +146,18 @@ class ArrSourcesTest {
         // Sonarr's own four lines become the household's words: two that matter (no indexer, no download client), and
         // Allowed Hosts left to Relayarr's log and page, where its own lines are kept in full.
         assertEquals(
-            listOf("Sonarr has no indexer to search with, so it can't find downloads.", "Sonarr can't reach its download client, so nothing downloads."),
+            listOf("Can't find shows to download. Sonarr has no indexer.", "Can't download shows. Sonarr can't reach its download app."),
             shows.problems(),
         )
         assertEquals(4, shows.ownLines.size)
         assertTrue(shows.ownLines.any { "Allowed Hosts" in it })
         assertTrue(shows.disk()!!.totalBytes > 0)
         val down = SonarrShows(ApiClient(HttpClient(MockEngine { throw java.io.IOException("refused") }), "Sonarr", "http://x", "key"), PathMap())
-        assertEquals(listOf("Sonarr isn't answering."), down.problems())
+        assertEquals(listOf("Sonarr isn't responding."), down.problems())
         val refusing = SonarrShows(client("Sonarr", emptyMap()).let {
             ApiClient(HttpClient(MockEngine { respondError(HttpStatusCode.Unauthorized) }), "Sonarr", "http://x", "key")
         }, PathMap())
-        assertEquals(listOf("Sonarr turned down Relayarr's key: check it on Relayarr's page."), refusing.problems())
+        assertEquals(listOf("Can't use Sonarr. Check its API key on Relayarr's page."), refusing.problems())
     }
 
     private val radarrAnswers = mapOf(
@@ -204,7 +204,7 @@ class ArrSourcesTest {
     fun `what isn't the app's API is the app's fault, said as such`() = kotlinx.coroutines.runBlocking<Unit> {
         val html = ApiClient(HttpClient(MockEngine { respond("<html>Sign in</html>", HttpStatusCode.OK) }), "Sonarr", "http://x", "key")
         val shows = SonarrShows(html, PathMap())
-        assertEquals(listOf("Something other than Sonarr answered at its address."), shows.problems())
+        assertEquals(listOf("Can't reach Sonarr. Check its address on Relayarr's page."), shows.problems())
         kotlin.test.assertFailsWith<relayarr.arr.NotItsApi> { shows.titles() }
     }
 
@@ -212,7 +212,7 @@ class ArrSourcesTest {
     fun `a slow app's health is said within Couchdog's 5 s`() = kotlinx.coroutines.runBlocking<Unit> {
         val slow = ApiClient(HttpClient(MockEngine { kotlinx.coroutines.delay(10_000); respond("[]", HttpStatusCode.OK) }), "Sonarr", "http://x", "key")
         val started = System.nanoTime()
-        assertEquals(listOf("Sonarr isn't answering."), SonarrShows(slow, PathMap()).problems())
+        assertEquals(listOf("Sonarr isn't responding."), SonarrShows(slow, PathMap()).problems())
         assertTrue(System.nanoTime() - started < 5_000_000_000L)
     }
 
@@ -236,10 +236,10 @@ class ArrSourcesTest {
         )
         assertEquals(
             listOf(
-                "Radarr can't reach its download client, so nothing downloads.",
+                "Can't download movies. Radarr can't reach its download app.",
                 "Radarr can't move finished downloads into the library.",
                 "Radarr's library folder is missing or can't be written to.",
-                "Radarr's indexers aren't answering, so it can't find downloads.",
+                "Can't find movies to download. Radarr's indexers aren't responding.",
                 "Radarr reports a problem: SomethingNew said in Sonarr's own words.",
             ),
             words,

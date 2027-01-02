@@ -14,13 +14,18 @@ data class Applied(
     val refused: String? = null,
     /** Why nothing was written though something may have been asked: what was kept, and how to change it. */
     val kept: String? = null,
+    /** Why nothing could be asked of the app at all, as a whole sentence of Relayarr's own. */
+    val cannot: String? = null,
 ) {
+    /** Whether it couldn't be saved. */
+    val failed: Boolean get() = refused != null || cannot != null
+
     /** One sentence for the page. */
     fun said(): String = when {
-        refused != null -> "$app refused: $refused"
+        cannot != null -> cannot
+        refused != null -> "Couldn't save. ${saidBy(app, refused)}"
         kept != null -> kept
-        changes.isEmpty() -> "$app already has that: nothing to change."
-        else -> "Done: ${changes.joinToString("; ").replaceFirstChar(Char::uppercase)}."
+        else -> "Saved."
     }
 }
 
@@ -52,6 +57,9 @@ suspend fun apply(app: String, setting: String, changes: suspend () -> List<Chan
 
 /** How [reason] begins when the app didn't answer, rather than refused. */
 const val NO_ANSWER = "it didn't answer"
+
+/** [why] ([reason]) as a sentence of [app]'s: what it said, or that it isn't responding. */
+fun saidBy(app: String, why: String): String = if (why.startsWith(NO_ANSWER)) "$app isn't responding." else "$app says: ${why.trimEnd('.')}."
 
 /** An app's reason for a refusal, or that it didn't answer. */
 fun reason(e: Exception): String = when (e) {

@@ -133,7 +133,7 @@ class ReleaseCheck(
     }
 
     /** The line for its sources' health and its page, while there's a newer release. */
-    fun said(): String? = newer?.let { "Relayarr ${it.version} is out (this is $version): ${it.url}" }
+    fun said(): String? = newer?.let { "Relayarr ${it.version} is available. ${it.url}" }
 
     private fun pageOf(version: String) = "https://github.com/$repo/releases/tag/v$version"
 
