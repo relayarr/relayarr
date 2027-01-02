@@ -93,13 +93,12 @@ class NewTitlesTest {
 
     @Test
     fun `a Couchdog that says when its folders change is never to be connected again`() = runTest {
-        val add = "In Couchdog, add D:\\Movies under Plays from in This Couchdog. New movies then go there."
         assertEquals(
-            "New movies still go to C:\\Media\\movies, because Couchdog doesn't play from D:\\Movies yet. $add",
+            "New movies still go to C:\\Media\\movies, because Couchdog doesn't play from D:\\Movies yet. In Couchdog, add D:\\Movies under Plays from in This Couchdog. New movies then go there.",
             NewTitles(radarr(old, new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
         )
         assertEquals(
-            "Couchdog won't show new movies. They go to D:\\Movies, which it doesn't play from. $add",
+            "Couchdog won't show new movies, because it doesn't play from D:\\Movies yet. In Couchdog, add it under Plays from in This Couchdog.",
             NewTitles(radarr(new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
         )
     }

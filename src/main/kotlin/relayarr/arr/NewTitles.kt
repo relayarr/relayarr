@@ -41,9 +41,8 @@ class NewTitles(
         /** For Relayarr's page, of its [titles] ("movies"). */
         fun said(titles: String): String {
             if (follows && !missing) {
-                val add = "In Couchdog, add $chosen under Plays from in This Couchdog. New $titles then go there."
-                return if (withoutUsed.isEmpty()) "New $titles still go to $used, because Couchdog doesn't play from $chosen yet. $add"
-                else "Couchdog won't show new $titles. They go to $used, which it doesn't play from. $add"
+                return if (withoutUsed.isEmpty()) "New $titles still go to $used, because Couchdog doesn't play from $chosen yet. In Couchdog, add $chosen under Plays from in This Couchdog. New $titles then go there."
+                else "Couchdog won't show new $titles, because it doesn't play from $chosen yet. In Couchdog, add it under Plays from in This Couchdog."
             }
             val connect = "In Couchdog, make sure $chosen is under Plays from in This Couchdog. Then choose Disconnect on this page, and connect Couchdog again."
             return when {
