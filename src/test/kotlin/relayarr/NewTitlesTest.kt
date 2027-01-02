@@ -23,6 +23,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class NewTitlesTest {
     private val old = "C:\\Media\\movies"
@@ -92,6 +93,18 @@ class NewTitlesTest {
     }
 
     @Test
+    fun `a Couchdog that says when its folders change is never to be connected again`() = runTest {
+        assertEquals(
+            "New movies still go to C:\\Media\\movies, because Couchdog doesn't play from D:\\Movies yet. In Couchdog, add D:\\Movies under Plays from in This Couchdog. New movies then go there.",
+            NewTitles(radarr(old, new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
+        )
+        assertEquals(
+            "Couchdog won't show new movies, because it doesn't play from D:\\Movies yet. In Couchdog, add it under Plays from in This Couchdog.",
+            NewTitles(radarr(new), PathMap(), new, playing(old)) { true }.waiting()!!.said("movies"),
+        )
+    }
+
+    @Test
     fun `two Couchdogs are told apart`() = runTest {
         val without = { folder: String -> if (PathMap.isIn(folder, old)) emptyList() else listOf("the Couchdog at http://192.0.2.1:8787", "the Couchdog at http://192.0.2.2:8787") }
         val both = "the Couchdog at http://192.0.2.1:8787 and the Couchdog at http://192.0.2.2:8787"
@@ -103,6 +116,14 @@ class NewTitlesTest {
             "T${both.drop(1)} won't show new movies. They go to D:\\Movies, which they weren't connected with. $connect",
             NewTitles(radarr(new), PathMap(), new, without).waiting()!!.said("movies"),
         )
+    }
+
+    @Test
+    fun `with nothing left to show it's the same app, the old folder comes back before Couchdog is disconnected`() = runTest {
+        val said = NewTitles(radarr(new), PathMap(), new, playing(old), lost = { if (it == listOf(new)) listOf(old) else emptyList() }).waiting()!!.said("movies")
+        assertTrue("first add C:\\Media\\movies to Radarr again" in said && "Disconnect" !in said, said)
+        val back = NewTitles(radarr(old, new), PathMap(), new, playing(old), lost = { emptyList() }).waiting()!!.said("movies")
+        assertTrue("choose Disconnect" in back, back)
     }
 
     @Test

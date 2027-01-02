@@ -110,6 +110,18 @@ open class Arr(
     /** Its root folders, in Couchdog's space. */
     suspend fun roots(): List<String> = client.get("/api/v3/rootfolder").arr().mapNotNull { it["path"].str()?.trimEnd('/')?.let(paths::toSpace) }
 
+    /** The folders it uses, as last known: what Couchdog is told while the app isn't answering. */
+    @Volatile
+    private var lastFolders: List<String>? = null
+
+    /** [roots], and the folder chosen for new titles where it isn't one yet. */
+    suspend fun folders(): List<String>? {
+        withinOrNull(HEALTH_WITHIN) { roots() }?.let { roots ->
+            lastFolders = roots + listOfNotNull(newTitles.chosenInSpace).filter { chosen -> roots.none { PathMap.same(it, chosen) } }
+        }
+        return lastFolders
+    }
+
     protected fun path(appPath: String?): String? = appPath?.takeIf { it.isNotBlank() }?.let(paths::toSpace)
 
     /**

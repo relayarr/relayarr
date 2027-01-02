@@ -13,6 +13,8 @@ class Refusal(
     val retryAfterSeconds: Long? = null,
     /** With `gone` from `GET events` (revision 6, spec §7): the first event the stream still keeps. */
     val from: Long? = null,
+    /** With `path_mismatch` (revision 11, spec §5): every folder Couchdog doesn't have. */
+    val folders: Folders? = null,
 ) : Exception("${status.value} $error${said?.let { ": $it" } ?: ""}") {
     companion object {
         fun badRequest(said: String) = Refusal(HttpStatusCode.BadRequest, "bad_request", said)
@@ -23,7 +25,7 @@ class Refusal(
         fun notFound(said: String? = null) = Refusal(HttpStatusCode.NotFound, "not_found", said)
         fun cannot(said: String) = Refusal(HttpStatusCode.Conflict, "cannot", said)
         fun cannotAdopt(said: String) = Refusal(HttpStatusCode.Conflict, "cannot_adopt", said)
-        fun pathMismatch(said: String) = Refusal(HttpStatusCode.Conflict, "path_mismatch", said)
+        fun pathMismatch(said: String, folders: Folders) = Refusal(HttpStatusCode.Conflict, "path_mismatch", said, folders = folders)
         fun unknownStream() = Refusal(HttpStatusCode.Conflict, "unknown_stream")
         fun codeExpired() = Refusal(HttpStatusCode.Gone, "code_expired", "That code has expired: the connector shows a new one.")
         fun tooMany(retryAfterSeconds: Long) = Refusal(HttpStatusCode.TooManyRequests, "too_many", "Too many tries: wait a while.", retryAfterSeconds)

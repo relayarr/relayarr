@@ -20,7 +20,7 @@ if healthy > /dev/null || [ -n "$($with volume ls -q --filter name=relayarr_rela
 work=$(mktemp -d)
 real_home=$HOME
 mkdir "$work/home"
-folder="$work/home/relayarr" library="$work/the library"
+folder="$work/home/relayarr" library="$work/the library" another="$work/another library"
 served='' other=''
 # Podman keeps its images by HOME: only the installer has the test's own.
 cleanup() {
@@ -32,7 +32,7 @@ cleanup() {
         (cd "$folder" && $compose down -v) > /dev/null 2>&1 || true
     fi
     for one in $served $other; do kill "$one" 2> /dev/null || true; done
-    $with run --rm -v "$work:/work" --entrypoint sh localhost/relayarr:latest -c 'rm -rf "/work/the library"' > /dev/null 2>&1 || true
+    $with run --rm -v "$work:/work" --entrypoint sh localhost/relayarr:latest -c 'rm -rf "/work/the library" "/work/another library"' > /dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -186,6 +186,47 @@ for address in host.docker.internal "$(hostname -I | tr ' ' '\n' | grep -m 1 -F 
     has "$said" '"token"' || fail "a Couchdog on this computer can't pair at $address: $said"
 done
 in_container curl -fsS --max-time 10 -X POST -d test http://host.docker.internal:8787/ || fail "it can't reach a Couchdog on this computer"
+
+step "Its folder changed, and where Couchdog sees it said, as its words say"
+# As they're told to, with what they'd type.
+up() {
+    (cd "$folder" && if [ "$with" = podman ] && command -v podman-compose > /dev/null; then podman-compose up -d; else $with compose up -d; fi) > "$work/up" 2>&1 || fail "it doesn't start: $(cat "$work/up")"
+    for _ in $(seq 60); do ! healthy > /dev/null || return 0; sleep 1; done
+    fail "it isn't running"
+}
+# What a Couchdog that plays from $1 is told.
+told() {
+    local plays=$library
+    library=$1
+    for _ in $(seq 120); do
+        said=$(pair http://host.docker.internal:8787)
+        has "$said" '"not_ready"' || has "$said" '"unknown_source"' || break
+        sleep 2
+    done
+    library=$plays
+}
+mkdir "$another"
+cp -p "$folder/.env" "$work/first.env"
+sed -i -e "s|^MEDIA_DIR=.*|MEDIA_DIR=$another|" -e "s|^RELAYARR_PATHS=.*|RELAYARR_PATHS=/data=$another|" "$folder/.env"
+up
+in_container sh -c '[ ! -e /data/written ]' || fail "its folder didn't change"
+told "$library"
+echo "$said"
+has "$said" '"path_mismatch"' && has "$said" "Add $another/tv under Plays from" || fail "it doesn't ask for its new folder: $said"
+has "$said" "both MEDIA_DIR and RELAYARR_PATHS" || fail "it doesn't say where its folder is changed: $said"
+told "$another"
+has "$said" '"token"' || fail "a Couchdog with its new folder can't pair: $said"
+cp -p "$work/first.env" "$folder/.env"
+sed -i 's/^RELAYARR_PATHS=.*/RELAYARR_PATHS=/' "$folder/.env"
+up
+told "$library"
+echo "$said"
+has "$said" '"unmapped":true' && has "$said" "set RELAYARR_PATHS to" && ! has "$said" "under Plays from" || fail "it doesn't say to tell it where Couchdog sees its folder: $said"
+sed -i "s|^RELAYARR_PATHS=.*|RELAYARR_PATHS=/data=$library|" "$folder/.env"
+up
+told "$library"
+has "$said" '"token"' || fail "told where its folder is, a Couchdog can't pair: $said"
+cmp "$folder/.env" "$work/first.env" || fail "its settings aren't as they were"
 kill "$other"; wait "$other" 2> /dev/null || true; other=''
 
 step "Run again with a newer one: updated, with its settings and account"

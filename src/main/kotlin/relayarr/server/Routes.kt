@@ -17,6 +17,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -155,7 +157,7 @@ fun Application.connector(connector: Connector, page: Boolean = true, more: io.k
     install(StatusPages) {
         exception<Refusal> { call, e ->
             e.retryAfterSeconds?.let { call.response.header("Retry-After", it.toString()) }
-            call.respondError(e.status, WireError(e.error, e.said, e.from))
+            call.respondError(e.status, WireError(e.error, e.said, e.from, e.folders))
         }
         exception<ApiException> { call, e ->
             log.warn("{}", e.message)
@@ -193,6 +195,12 @@ fun Application.connector(connector: Connector, page: Boolean = true, more: io.k
             val token = bearer() ?: throw Refusal.unauthorized()
             if (!connector.pairings.unpair(token)) throw Refusal.unauthorized()
             call.respond(HttpStatusCode.NoContent)
+        }
+        post("/couchdog/v1/folders") {
+            val token = bearer() ?: throw Refusal.unauthorized()
+            if (connector.pairings.byToken(token) == null) throw Refusal.unauthorized()
+            val told = body(relayarr.protocol.FoldersRequest.serializer())
+            respond(relayarr.protocol.FoldersAnswer.serializer(), connector.pairings.folders(token, told.space) ?: throw Refusal.unauthorized())
         }
         route("/couchdog/v1/sources/{sourceId}") { sourceRoutes(connector) }
         connector.selfUpdate?.let { updates -> route("/couchdog/v1/update") { updateRoutes(connector, updates) } }
@@ -277,24 +285,30 @@ private fun io.ktor.server.routing.Route.sourceRoutes(connector: Connector) {
         respond(UpcomingList.serializer(), UpcomingList(source.upcoming(from, to)))
     }
     get("health") {
-        val (_, paired, source) = paired(connector)
-        // It works, but can't do its job until the household gives it something (revision 2): needs_setup, unless
-        // something's wrong besides. An app with no indexer, while that's what's missing, is the same thing said twice.
+        val (pairing, paired, source) = paired(connector)
+        // It works, but can't do its job until the household gives it something (revision 2): needs_setup, whatever else
+        // is wrong (revision 11). An app with no indexer, while that's what's missing, is the same thing said twice.
         val needs = connector.needsSetup(source)
-        val problems = (source.problems() + connector.setupProblems(source))
+        // Together, as health has 5 s in all.
+        val (own, folders) = coroutineScope {
+            val folders = async { connector.pairings.foldersOf(pairing, paired, source) }
+            source.problems() to folders.await()
+        }
+        val problems = (own + connector.setupProblems(source))
             .filterNot { needs.isNotEmpty() && it == relayarr.arr.HealthWords.noIndexer(if (source.key == "films") "Radarr" else "Sonarr") }
         val streams = connector.streams
         respond(
             Health.serializer(),
             Health(
                 state = when {
-                    problems.isNotEmpty() -> "problems"
                     needs.isNotEmpty() -> "needs_setup"
+                    problems.isNotEmpty() -> "problems"
                     else -> "fine"
                 },
-                said = problems + needs + connector.notices(),
+                said = needs + problems + connector.notices(),
                 reachesCouchdog = streams?.delivery?.reaches(paired.stream) ?: true,
                 eventsSent = mapOf(paired.stream to (streams?.log?.stream(paired.stream)?.last ?: 0L)),
+                folders = folders,
             ),
         )
     }

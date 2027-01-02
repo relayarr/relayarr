@@ -66,28 +66,7 @@
           "minItems": 1
         },
         "space": {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "library",
-                "media_server"
-              ]
-            },
-            "roots": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          },
-          "required": [
-            "kind",
-            "roots"
-          ]
+          "$ref": "#/$defs/Space"
         }
       },
       "required": [
@@ -117,6 +96,30 @@
           }
         }
       }
+    },
+    "Space": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "library",
+            "media_server"
+          ]
+        },
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "kind",
+        "roots"
+      ]
     },
     "CodeRequest": {
       "type": "object",

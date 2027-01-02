@@ -26,6 +26,7 @@ class SonarrShows(
     override val actions: relayarr.arr.Actions? = null,
     newTitles: NewTitles = NewTitles(sonarr, paths),
     override val own: Boolean = false,
+    override val folderNotes: relayarr.source.FolderNotes = relayarr.source.FolderNotes(),
 ) : Arr(sonarr, paths, newTitles), Source {
     override val kind = "show"
     override val name = "Shows"
