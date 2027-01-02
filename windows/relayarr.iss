@@ -1268,7 +1268,8 @@ begin
 end;
 
 { The last page's one button. }
-function NextButtonClick(CurPageID: Integer): Boolean;
+<event('NextButtonClick')>
+function LastPageNext(CurPageID: Integer): Boolean;
 var
   Code: Integer;
 begin
