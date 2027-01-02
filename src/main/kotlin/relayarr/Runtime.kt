@@ -259,7 +259,7 @@ class Runtime(
     companion object {
         private val log = LoggerFactory.getLogger("relayarr")
 
-        private const val COMPOSE_UP = "Then run docker compose up -d in that folder, or podman compose up -d."
+        private const val COMPOSE_UP = "Then run docker compose up -d, or podman compose up -d, in the folder .env is in."
 
         /** The household's own apps in [env], beside the ones Relayarr runs ([run]). */
         fun householdOf(env: Map<String, String>, run: Set<OwnApp>): Set<OwnApp> =
