@@ -201,7 +201,8 @@ with no window, from when they sign in until they sign out, and starts again if 
 and stops, starts or restarts it. If you stop it there, it stays stopped until you start it or next sign in to Windows. It isn't a Windows service, and
 only one person's Relayarr runs on a PC.
 
-Setup asks Windows for an administrator's permission once, to let other devices reach Relayarr through Windows Firewall. The
+Setup asks Windows for an administrator's permission once, to let other devices reach Relayarr through Windows Firewall. Just
+before, it says why, and that Windows will name it "Network Command Shell". The
 rule is for Relayarr's own Java alone, on every kind of network: Windows calls a home network Public unless someone changes
 that, and other devices couldn't find Relayarr there otherwise. Other devices can see
 that Relayarr is here and its version. Anything else needs a sign-in or a pairing.
@@ -217,9 +218,8 @@ Its pages:
 - **Ready to install**, with the apps it found on the PC: Sonarr, Radarr, Prowlarr and SABnzbd, by their Windows services,
   their config in `C:\ProgramData` or your profile, and their usual ports. It reads each one's key from its own config, and
   records what it found in `relayarr.env` in the data folder.
-- **Sign in automatically**, which says how, and what it means. Setup never turns it on. It's left out where Windows already
-  does.
-- The last, with the address to open and the setup code Relayarr made in it.
+- The last, with the address to open and the setup code Relayarr made in it. Its one button opens Relayarr. Closing the
+  window opens nothing.
 
 Setup downloads no apps. One chosen as **Install it** is upstream's own Windows build, fetched by Relayarr and run as its
 child, as on Linux. SABnzbd is its source, as on Linux, on python.org's embeddable Python with its requirements as pinned
@@ -228,7 +228,7 @@ never read or change the settings of apps you installed yourself. One whose port
 and its card says so. If Relayarr's process ends without stopping them, Windows ends them with it.
 
 The Start menu has **Relayarr › Open**, **Restart**, **Show log** and **Reset password**. Uninstalling keeps the data and the
-library.
+library, and its last words say where the data is.
 
 ### Another port
 
