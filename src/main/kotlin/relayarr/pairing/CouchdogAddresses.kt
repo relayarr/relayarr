@@ -142,7 +142,7 @@ class CouchdogAddresses(
             host.equals("localhost", ignoreCase = true) || host.lowercase().endsWith(".localhost") || literal(host)?.isLoopbackAddress == true
 
         /** [host] as an address when it's written as one (looking nothing up), else null. */
-        private fun literal(host: String): InetAddress? =
+        fun literal(host: String): InetAddress? =
             if (':' in host || IPV4.matches(host)) runCatching { canonical(InetAddress.getByName(host)) }.getOrNull() else null
 
         /** An IPv4-mapped IPv6 address (`::ffff:192.0.2.5`) as its IPv4 address; any other as it is. */

@@ -97,7 +97,7 @@ class AdminTest {
         val core = Core(Config(env + ("RELAYARR_DATA" to dir.toString())), null, null, sources, setup,
             relayarr.events.HistoryCatchUp(emptyList(), events, dir), events, emptyList(), null)
         val admin = Admin(settings, connector, own, env, apps, runtime = { core }, platform = platform, setupCode = relayarr.server.SetupCode(dir, CODE), retry = retry, recheck = recheck,
-            release = { release }, couchdogHere = { couchdogHere }, homeAddress = { homeAddress }, releaseCheckOn = { settings.get().releaseCheck ?: true })
+            release = { release }, couchdogHere = { host -> couchdogHere?.takeIf { relayarr.pairing.CouchdogHere.isThisComputer(host, { listOf(java.net.InetAddress.getByName("192.0.2.7")) }, { listOf("den-pc") }) } }, homeAddress = { homeAddress }, releaseCheckOn = { settings.get().releaseCheck ?: true })
         application { connector(connector, page = false) { with(admin) { routes() } } }
         // No following redirects: where each answer sends the browser is what's checked.
         Page(createClient { followRedirects = false }, settings, connector, dir, admin).block()
@@ -297,6 +297,10 @@ class AdminTest {
             assertTrue("Can&#39;t download anything yet. Add a Usenet provider." in before, before)
             assertTrue("Can&#39;t find anything to download yet. Add an indexer." in before)
             assertTrue("href=\"/setup\">Add provider</a>" in before)
+            // Saved without its API key, it isn't one Prowlarr can search: said as the Connect page does.
+            settings.update { it.copy(indexers = listOf(IndexerSettings("NZBgeek", ""))) }
+            val keyless = get("/").bodyAsText()
+            assertTrue("Enter the API key for NZBgeek." in keyless && "NZBgeek (needs its API key)" in keyless && "Add an indexer." !in keyless, keyless)
             settings.update { it.copy(usenet = UsenetSettings("news.example.com", 563, true, "me", "pw", 20), indexers = listOf(IndexerSettings("NZBgeek", "k"))) }
             val after = get("/").bodyAsText()
             assertFalse("Add provider" in after || "Add indexer" in after, after)
@@ -847,8 +851,14 @@ class AdminTest {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             val page = get("/connect").bodyAsText()
             assertTrue("href=\"http://localhost:8787/you/sources\"" in page && ">Open Couchdog</a>" in page && "Choose <b>Add a source</b>" in page && "setting Couchdog up" !in page, page)
-            val there = client.get("/connect") { header("Cookie", "${Admin.COOKIE}=$cookie"); header("Host", "nas.example:8789") }.bodyAsText()
-            assertTrue("href=\"http://nas.example:8787/you/sources\"" in there, "localhost would be that device's own")
+            suspend fun at(host: String, vararg more: Pair<String, String>) = client.get("/connect") {
+                header("Cookie", "${Admin.COOKIE}=$cookie"); header("Host", "$host:8789"); more.forEach { (k, v) -> header(k, v) }
+            }.bodyAsText()
+            for (own in listOf("192.0.2.7", "den-pc", "DEN-PC.local")) assertTrue("href=\"http://$own:8787/you/sources\"" in at(own), "$own: localhost would be that device's own")
+            // A proxy's own name or address is another computer, where nobody looked.
+            for (proxy in listOf(at("nas.example"), at("192.0.2.8"), at("192.0.2.7", "X-Forwarded-For" to "192.0.2.9"))) {
+                assertTrue("Open Couchdog</a>" !in proxy && "Choose <b>Add a source</b>" in proxy, proxy)
+            }
         }
         withPage(couchdogHere = relayarr.pairing.CouchdogHere.Found(8787, settingUp = true)) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")

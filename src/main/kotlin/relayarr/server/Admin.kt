@@ -88,7 +88,8 @@ class Admin(
     /** Something to know of how it's installed here, as HTML, or null ([relayarr.WindowsInstall]). */
     private val aboutInstall: () -> String? = { null },
     /** A Couchdog on this same computer, to open from here ([relayarr.pairing.CouchdogHere]), or null. */
-    private val couchdogHere: suspend () -> relayarr.pairing.CouchdogHere.Found? = { null },
+    /** A Couchdog on this computer, when the page was opened at this computer, by the host given. */
+    private val couchdogHere: suspend (String) -> relayarr.pairing.CouchdogHere.Found? = { null },
     /** This computer's address on its home network, for a Couchdog elsewhere, or null where it can't be told (in a container). */
     private val homeAddress: () -> String? = { null },
     /** What the apps' pages are reached with, opened through Relayarr: no redirects followed, no time limit, WebSockets. */
@@ -586,7 +587,7 @@ class Admin(
 
     /** A signed-in page: Relayarr's name and version beside its own in the header. */
     private fun page(title: String, body: String, step: Ui.Step? = null, script: String = "", wide: Boolean = false) =
-        Ui.layout(title, body, signedIn = true, script = script, step = step, steps = steps(), header = "${settings.get().name ?: runtime().config.name} · ${relayarr.ReleaseCheck.thisVersion}", wide = wide)
+        Ui.layout(title, body, signedIn = true, script = script, step = step?.takeIf { it in steps() }, steps = steps(), header = "${settings.get().name ?: runtime().config.name} · ${relayarr.ReleaseCheck.thisVersion}", wide = wide)
 
     private fun firstRun(): Boolean = settings.get().inFirstRun
 
@@ -699,7 +700,7 @@ ${problem?.let { Ui.notice("error", it) } ?: ""}
 ${Ui.field("Username", "username", username, attrs = "autocomplete=\"off\" required${if (username.isEmpty()) " autofocus" else ""}")}
 ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"off\" required${if (username.isNotEmpty()) " autofocus" else ""}")}
 <label class="check"><input type="checkbox" name="save"> Save password</label>
-<p class="quiet">Relayarr will sign you in automatically next time.</p>
+<p class="quiet">If you save it, Relayarr signs you in automatically next time.</p>
 <div class="actions"><a href="/">Cancel</a><button class="primary">Sign in and open ${app.title}</button></div>
 </form>
 </section>"""
@@ -1179,7 +1180,9 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         val (code, until) = connector.pairings.currentCode()
         val minutes = minutesLeft(until)
         val name = esc(settings.get().name ?: runtime().config.name)
-        val here = couchdogHere()
+        // Through a proxy, the host is the proxy's own, or whatever it says it is.
+        val forwarded = relayarr.pairing.CouchdogHere.FORWARDED.any { call.request.headers[it] != null }
+        val here = if (forwarded) null else couchdogHere(call.request.host())
         // By Couchdog's own names for its pages. While it's being set up it has no Sources yet, but a page that asks for the code.
         val sources = "In Couchdog, go to <b>You › This Couchdog › Sources</b>. Choose <b>Add a source</b>, then <b>$name</b>, and enter this code."
         val way = when {
@@ -1280,7 +1283,14 @@ ${appSettings.section(applied) { openHref(it, https) }}
     /** What Relayarr's own SABnzbd or Prowlarr still needs from the household before anything downloads: a banner each. */
     private fun downloadsMissing(): List<Problem> = buildList {
         if (own.runs(OwnApp.SABNZBD) && usenetNow() == null) add(Problem("Can't download anything yet. Add a Usenet provider.", link("Add provider", "/setup")))
-        if (own.runs(OwnApp.PROWLARR) && indexersNow().isEmpty()) add(Problem("Can't find anything to download yet. Add an indexer.", link("Add indexer", "/setup")))
+        // One saved without its API key isn't given to Prowlarr, so it finds nothing ([stillNeeded] has the same rule).
+        val indexers = indexersNow()
+        if (own.runs(OwnApp.PROWLARR) && indexers.none { it.apiKey.isNotBlank() }) {
+            add(
+                if (indexers.isEmpty()) Problem("Can't find anything to download yet. Add an indexer.", link("Add indexer", "/setup"))
+                else Problem("Can't find anything to download yet. Enter the API key for ${listed(indexers.map { it.name })}.", link("Enter API key", "/setup")),
+            )
+        }
     }
 
     /** The Usenet accounts, under the apps: the provider and indexers of the SABnzbd and Prowlarr Relayarr runs. */
@@ -1291,7 +1301,7 @@ ${appSettings.section(applied) { openHref(it, https) }}
             }
             if (own.runs(OwnApp.PROWLARR)) {
                 val refused = runtime().setup.refusalsOf("Prowlarr").mapNotNull { (what, _) -> Regex("the indexer (.+)$").find(what)?.groupValues?.get(1)?.lowercase() }.toSet()
-                val names = indexersNow().map { i -> esc(i.name) + if (i.name.lowercase() in refused) " (not working)" else "" }
+                val names = indexersNow().map { i -> esc(i.name) + if (i.apiKey.isBlank()) " (needs its API key)" else if (i.name.lowercase() in refused) " (not working)" else "" }
                 add(if (names.isEmpty()) "No indexers yet" else "Indexers: ${names.joinToString(", ")}")
             }
         }

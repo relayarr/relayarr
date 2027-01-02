@@ -109,7 +109,7 @@ JSON
   Allow does on the page. Settings left out keep their defaults.
 - **The answer says how each part went**: `{"account": "made", "apps": {"sonarr": "fetching", "radarr": "connected",
   …}, "usenet": {"ok": true, "said": "…"}, "indexers": [{"name": "NZBgeek", "tested": false, "said": "…"}, {"name":
-  "Generic Newznab", "ok": false, "said": "Generic Newznab turned down the API key."}], "quick": {"sabnzbd":
+  "Generic Newznab", "ok": false, "said": "Generic Newznab didn't accept the API key."}], "quick": {"sabnzbd":
   {"speed": "waiting"}}}`. An indexer without its own address is tested by Relayarr's Prowlarr once it runs, as on the
   page. Fetching goes on in the background, followed with `GET /apps/status` once signed in, as the page does.
 - **A field that can't be used** is a 422 naming it, `{"field": "usenet.port", "said": "…"}`, and nothing is saved;

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import java.net.InetAddress
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -41,13 +42,33 @@ class CouchdogHere(private val http: HttpClient, val port: Int = PORT) {
         null // Nothing there, or something else.
     }
 
-    private companion object {
-        const val PORT = 8787
+    companion object {
+        /**
+         * Whether [host], which a page was opened by, is this computer: `localhost`, or one of its own [addresses] or [names].
+         * Any other may be a reverse proxy's, where what has Couchdog's port is anyone's. Nothing is looked up.
+         */
+        fun isThisComputer(
+            host: String,
+            addresses: () -> Collection<InetAddress> = CouchdogAddresses::machineAddresses,
+            names: () -> Collection<String> = ::ownNames,
+        ): Boolean {
+            val bare = host.removeSurrounding("[", "]")
+            if (CouchdogAddresses.loopback(bare)) return true
+            CouchdogAddresses.literal(bare)?.let { address -> return addresses().any { CouchdogAddresses.canonical(it).address.contentEquals(address.address) } }
+            return names().any { bare.equals(it, ignoreCase = true) || bare.equals("$it.local", ignoreCase = true) }
+        }
+
+        private fun ownNames(): List<String> = listOfNotNull(runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() })
+
+        /** What a proxy adds to what it passes on. */
+        val FORWARDED = listOf("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via")
+
+        private const val PORT = 8787
         /** What Couchdog says of itself to anyone, and its page for connecting a source. */
-        const val ABOUT = "/household/about"
-        const val SOURCES = "/you/sources"
-        const val OK = 200
-        const val MOST = 16_384L
-        val WITHIN = 1.seconds
+        private const val ABOUT = "/household/about"
+        private const val SOURCES = "/you/sources"
+        private const val OK = 200
+        private const val MOST = 16_384L
+        private val WITHIN = 1.seconds
     }
 }

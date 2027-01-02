@@ -270,7 +270,7 @@ class AppProxyTest {
         assertEquals("$pageAt/app-sign-in/sonarr", asked)
         val form = get(asked!!).bodyAsText()
         assertTrue("Sign in to Sonarr" in form && "name=\"save\"" in form)
-        assertTrue("Relayarr will sign you in automatically next time." in form, form)
+        assertTrue("If you save it, Relayarr signs you in automatically next time." in form, form)
 
         val wrong = post("/app-sign-in/sonarr", "username" to "them", "password" to "nope")
         assertEquals(HttpStatusCode.Unauthorized, wrong.status)

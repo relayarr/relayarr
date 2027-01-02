@@ -164,7 +164,8 @@ private fun relayarr(args: Array<String>) {
     )
     val tls = bare.httpsPort?.let { Tls(data) }
     lateinit var pairings: Pairings
-    val couchdogAddresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses, forwarding = relayarr.pairing.Forwarding(bare.behindForwarding))
+    val forwarding = relayarr.pairing.Forwarding(bare.behindForwarding)
+    val couchdogAddresses = relayarr.pairing.CouchdogAddresses(bare.couchdogAddresses, forwarding = forwarding)
     couchdogAddresses.warnings.forEach { log.warn(it) }
     pairings = Pairings(
         StateStore(data), { runtime.core.sources }, bare.adopts, certificateCheck = tls?.check,
@@ -242,7 +243,9 @@ private fun relayarr(args: Array<String>) {
         updatesItself = selfUpdate.canUpdateItself,
         aboutInstall = { windowsInstall.onPage() },
         // In a container, 127.0.0.1 and its addresses are the container's own.
-        couchdogHere = { if (contained) null else couchdogHere.look() },
+        couchdogHere = { host ->
+            if (contained || forwarding.behindProxy || !relayarr.pairing.CouchdogHere.isThisComputer(host)) null else couchdogHere.look()
+        },
         homeAddress = { if (contained) null else homeNetworks(config.host).firstOrNull()?.firstOrNull()?.hostAddress },
     )
     // A change on the page (or by reset-password, beside it): a new core, and the name advertised as it now is.

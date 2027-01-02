@@ -173,8 +173,7 @@ class WindowsTest {
         val free = java.net.ServerSocket(0).use { it.localPort }
         assertFalse(relayarr.apps.OwnApps.portTaken(free))
         assertEquals(
-            "Port 8080 on this PC is in use by another program, so Relayarr's SABnzbd can't start. Close that program, " +
-                "or choose I have one for SABnzbd if it's your own SABnzbd.",
+            "Can't start SABnzbd. Another program on this PC is using port 8080. Close it, or if it's your own SABnzbd, choose I have one.",
             relayarr.apps.OwnApps.portRefusal(relayarr.apps.OwnApp.SABNZBD, mac = false),
         )
     }
@@ -257,8 +256,8 @@ class WindowsTest {
     @Test
     fun `the reset window says plainly why a password wasn't changed`() {
         val denied = ResetWindow.failureWords(java.nio.file.AccessDeniedException("C:\\Relayarr\\settings.json"))
-        assertTrue("Windows didn't let" in denied && "Relayarr › Reset password" in denied, denied)
-        assertEquals("The password wasn't changed: the disk is full", ResetWindow.failureWords(java.io.IOException("the disk is full")))
+        assertEquals("Couldn't change the password. Restart this PC, then try again.", denied)
+        assertEquals("Couldn't change the password. Make sure this PC has free space, then try again. What went wrong: the disk is full", ResetWindow.failureWords(java.io.IOException("the disk is full")))
     }
 
     @Test

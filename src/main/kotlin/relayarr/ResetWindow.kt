@@ -188,7 +188,7 @@ class ResetWindow(private val settings: SettingsStore, private val address: Stri
             return if (denied) {
                 "Couldn't change the password. Restart this PC, then try again."
             } else {
-                "Couldn't change the password. ${failed.message ?: failed.javaClass.simpleName}"
+                "Couldn't change the password. Make sure this PC has free space, then try again. What went wrong: ${failed.message ?: failed.javaClass.simpleName}"
             }
         }
 

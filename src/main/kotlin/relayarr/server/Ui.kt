@@ -148,7 +148,7 @@ details > * + * { margin: .6rem 0 0; } details summary { cursor: pointer; color:
 .setrow .said { grid-column: 1 / -1; margin: 0; font-size: .9rem; } .setrow .said:empty { display: none; }
 .switch { appearance: none; width: 2.75rem; height: 1.6rem; border-radius: .8rem; background: var(--idle); position: relative; cursor: pointer; margin: 0; flex: none; transition: background .15s; }
 .switch::after { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
-.switch:checked { background: var(--on); } .switch:checked::after { left: 1.35rem; } .switch:disabled { opacity: .5; cursor: default; }
+.switch:checked { background: var(--on); } .switch:checked::after { left: 1.35rem; background: var(--on-fg); } .switch:disabled { opacity: .5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
 .stack { display: flex; flex-direction: column; gap: .9rem; margin: 0; } .stack > * { margin: 0; }
 fieldset { border: none; margin: 0; padding: 0; min-width: 0; }
