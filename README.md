@@ -28,6 +28,16 @@ Windows uses Setup, not Docker: Relayarr in Docker beside a Couchdog on Windows 
 a Windows folder to it.
 What Setup does is in [How the Windows Setup works](#how-the-windows-setup-works).
 
+Setup isn't signed yet, so Windows stops it the first time you open it, with a blue window that says **Windows protected your
+PC**. To install Relayarr:
+
+1. Click **More info**.
+2. Click **Run anyway**.
+
+<!-- windows-warning -->
+
+If your PC has Smart App Control turned on, Windows may not let you install Relayarr yet.
+
 **Mac** with Apple silicon (M1 or newer) and macOS 15 or newer: see [Installing it on a Mac](#installing-it-on-a-mac).
 
 **Linux**, with [Docker](https://docs.docker.com/engine/install/) or Podman, and Compose. Paste this into a terminal:
@@ -205,6 +215,29 @@ and its card says so. If Relayarr's process ends without stopping them, Windows 
 
 The Start menu has **Relayarr › Open**, **Restart**, **Show log** and **Reset password**. Uninstalling keeps the data and the
 library.
+
+### Another port
+
+Relayarr's page is on port 8789, and Couchdog connects on port 8790. Relayarr can't start without them, and never moves them
+by itself, as Couchdog looks for it there. If another program has one, Setup says which. Close that program, then choose
+**Try again**. If Windows itself is holding the port, restart the PC.
+
+To give Relayarr other ports:
+
+1. Press Windows+R, paste `notepad %LOCALAPPDATA%\Relayarr\relayarr.env`, then press Enter.
+2. Add two lines at the end, with any ports nothing else uses:
+
+   ```
+   RELAYARR_PORT=8820
+   RELAYARR_HTTPS_PORT=8821
+   ```
+3. Save the file. In the Start menu, choose **Relayarr › Restart**.
+4. If Couchdog was connected to Relayarr, connect it again at the new address, which Relayarr's Connect page shows.
+
+Leave out 8787, 8788, 8810 and 8811, which Couchdog and its other connectors use.
+
+The pages of Sonarr, Radarr, Prowlarr and SABnzbd, opened from Relayarr's page, use ports 8791 to 8798. Where another program
+has one, Relayarr uses others automatically.
 
 ### If Relayarr is a Windows service on your PC
 
@@ -433,7 +466,8 @@ redirect to the app's own address into one through Relayarr.
   for none. The compose file publishes `RELAYARR_PUBLISH_APPS` and `RELAYARR_PUBLISH_APPS_HTTPS` (`8791-8794:8791-8794`
   and `8795-8798:8795-8798`): compose can't work a range out from one port, so moving the ports means setting these to
   match. Open links to the ports as published there, and Relayarr warns at start where they don't match what it listens
-  on. On Windows, Setup lets them through the firewall with the rest.
+  on. On Windows, Setup lets them through the firewall with the rest. Where another program has one and compose doesn't
+  publish them (Windows, a Mac), all four of its kind move to the next free ports after 8798, looked for at each start.
 - **Never a downgrade**: reached over HTTPS, Relayarr's page opens the apps over HTTPS only; with their HTTPS ports off,
   it says so rather than offer them over plain HTTP.
 
@@ -458,7 +492,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
 | `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
-| `RELAYARR_PORT` | Where it answers over plain HTTP inside its container (8789). |
+| `RELAYARR_PORT` | Where it answers over plain HTTP (8789; in its container, inside it). Where it can't be opened, Relayarr doesn't start, and its log says which port. On Windows: [Another port](#another-port). |
 | `RELAYARR_APPS_PORT`, `RELAYARR_APPS_HTTPS_PORT` | Where the apps' own pages open from its page, each on a port of its own: Sonarr, Radarr, Prowlarr and SABnzbd in turn from the port given (8791, and over HTTPS 8795 while HTTPS is on); `off` for none. See [Opening the apps](#opening-the-apps). |
 | `RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS` | The ports the compose file publishes for them (`8791-8794:8791-8794` and `8795-8798:8795-8798`), and that Open links to: set to match when moving the ports. |
 | `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too, once its address is in `RELAYARR_COUCHDOG_ADDRESSES`: see [A Couchdog on the same machine](#a-couchdog-on-the-same-machine)) and `8790:8790` (HTTPS, for Couchdog on another machine). |

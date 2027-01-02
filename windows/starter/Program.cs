@@ -17,8 +17,9 @@ using System.Windows.Forms;
 //   run         runs it until they sign out; what its task starts
 //   start, stop, restart, open     restart and open show it in the browser, for the Start menu
 //   register FILE, unregister      the person's own tasks; 1 where Windows refuses one, its name in FILE
-//   wait FILE   waits until it answers, and writes in FILE its address for other devices, its port, and its page for a browser here
-//   port FILE   0 when its port is free or its own, 1 when another program has it, 2 when it's someone else's here; FILE: the port
+//   wait FILE   waits until it answers (1 when it doesn't, or ends each time it's started), and writes in FILE its address for other devices, its port, and its page for a browser here
+//   port FILE   0 when the ports it can't start without are free or its own, 1 when another program has one, 2 when it's someone
+//               else's here, 3 when Windows itself holds one; FILE: that port, and the program's name where Windows tells
 //   kept        1 when an uninstalled service left data here that nobody has taken, and the person hasn't set theirs up
 //   allow, disallow [WINDOW]       Windows Firewall, asking for an administrator in front of WINDOW
 //   lets-in     0 when Windows Firewall lets other devices in
@@ -44,11 +45,13 @@ static class Program
             case "register": return Tasks.Register(settings, args[1]) ? 0 : 1;
             case "unregister": Tasks.Unregister(settings); return 0;
             case "port":
-                File.WriteAllText(args[1], settings.Port.ToString());
-                return Runner.PortTaken(settings);
+                Taken taken = Runner.PortTaken(settings);
+                // With a byte order mark, which is how Setup knows it's UTF-8.
+                File.WriteAllLines(args[1], new[] { (taken == null ? settings.Port : taken.Port).ToString(), taken == null ? "" : taken.By ?? "" }, System.Text.Encoding.UTF8);
+                return taken == null ? 0 : taken.Kind;
             case "wait":
                 File.WriteAllLines(args[1], new[] { Runner.Address(settings), settings.Port.ToString(), settings.Page });
-                return Runner.WaitUntil(() => Runner.Answers(settings), settings.StartWithin) ? 0 : 1;
+                return Runner.WaitUntilAnswers(settings) ? 0 : 1;
             case "allow": return Firewall.Ask(settings, Window(args, 1));
             case "disallow": Firewall.AskToRemove(settings, Window(args, 1)); return 0;
             case "lets-in": return Firewall.LetsIn(settings) ? 0 : 1;
@@ -69,7 +72,7 @@ static class Program
         // This install's own, never whatever else answers on the port: someone else's here would open the same.
         if (!Runner.Answers(settings))
         {
-            if (Runner.PortTaken(settings) != 0) return NotStarted(settings);
+            if (Runner.PortTaken(settings) != null) return NotStarted(settings);
             try { Tasks.Start(settings); }
             catch (FileNotFoundException) { return NotStarted(settings); }
             catch (UnauthorizedAccessException) { return NotStarted(settings); }
@@ -82,11 +85,13 @@ static class Program
 
     static int NotStarted(Settings settings)
     {
-        int taken = Runner.PortTaken(settings);
-        string words = taken == 2 ? settings.Id + " is already running on this PC for someone else, so yours can't start.\n\n" +
+        Taken taken = Runner.PortTaken(settings);
+        string words = taken == null ? settings.Id + " didn't start. Restart this PC, then try again."
+            : taken.Kind == Taken.BySomeoneElses ? settings.Id + " is already running on this PC for someone else, so yours can't start.\n\n" +
                 settings.ForTheirs + "To use yours, have them uninstall theirs first."
-            : taken != 0 ? settings.Id + " can't start. Another program on this PC is using its port, " + settings.Port + ".\n\nQuit that program, then try again."
-            : settings.Id + " didn't start. Restart this PC, then try again.";
+            : taken.Kind == Taken.ByWindows ? settings.Id + " can't start. Windows is holding port " + taken.Port + ", which " + settings.Id + " needs.\n\nRestart this PC."
+            : settings.Id + " can't start. " + (taken.By ?? "Another program on this PC") + " is using port " + taken.Port + ", which " + settings.Id + " needs.\n\n" +
+                (taken.By == null ? "Close that program, or restart this PC. Then try again." : "Close it, then try again.");
         MessageBox.Show(words, settings.Id, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         return 1;
     }

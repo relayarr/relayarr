@@ -401,6 +401,32 @@ static class Native
 
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint state);
 
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder path, ref int length);
+
+    // What to call the program PID is, for someone who is to close it: "Its name (its.exe)", or its file's name alone. Null
+    // for Windows' own, which answer for other programs and say nothing of which.
+    public static string ProgramOf(int pid)
+    {
+        string file, title = null;
+        try { using (var process = System.Diagnostics.Process.GetProcessById(pid)) file = process.ProcessName + ".exe"; }
+        catch (ArgumentException) { return null; } // gone meanwhile
+        catch (InvalidOperationException) { return null; }
+        if (pid <= 4 || file.Equals("svchost.exe", StringComparison.OrdinalIgnoreCase)) return null;
+        IntPtr opened = OpenProcess(0x1000, false, pid); // what anyone may ask of most programs, another person's too
+        if (opened != IntPtr.Zero)
+            try
+            {
+                StringBuilder path = new StringBuilder(32768);
+                int length = path.Capacity;
+                if (QueryFullProcessImageNameW(opened, 0, path, ref length)) title = System.Diagnostics.FileVersionInfo.GetVersionInfo(path.ToString()).FileDescription;
+            }
+            catch (System.IO.IOException) { } // its file is gone
+            finally { CloseHandle(opened); }
+        title = title == null ? "" : System.Text.RegularExpressions.Regex.Replace(title, @"\s+", " ").Trim();
+        return title == "" || title.Equals(file, StringComparison.OrdinalIgnoreCase) ? file : title + " (" + file + ")";
+    }
+
     // The programs listening on PORT, by their process's number, on any of the PC's addresses.
     public static System.Collections.Generic.List<int> Listening(int port) { return Listeners().FindAll(l => l.Key == port).ConvertAll(l => l.Value); }
 

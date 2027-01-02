@@ -21,7 +21,9 @@
 ;      devices unable to find it there. Other devices can see that Relayarr is here and its version. Anything else needs a
 ;      sign-in or a pairing. The one thing Windows asks an administrator for,
 ;      and only while there's no rule.
-;   6. Starts it, waits until it answers, and offers to open its page, with the setup code Relayarr made in the link.
+;   6. Starts it, waits until it answers, and offers to open its page, with the setup code Relayarr made in the link. Where
+;      something else has one of the two ports it can't start without, 8789 and 8790, it names it and has Try again: those
+;      never move by themselves, as Couchdog looks for Relayarr there. The apps' pages' ports do (Ports.kt).
 ;   7. Says how to have Windows sign them in automatically, and what that means. It never turns it on.
 ; The Start menu gets Relayarr › Open, Restart, Show log and Reset password. None asks for an administrator.
 ; Uninstalling removes the tasks, the firewall rule and the program, and keeps the data folder, %LOCALAPPDATA%\Relayarr
@@ -55,7 +57,6 @@
 #ifndef Compression
   #define Compression "lzma2/max"
 #endif
-#define Port "8789"
 
 [Setup]
 ; Never change: Windows knows an installed Relayarr by it, so a new version updates it rather than installing beside it.
@@ -175,9 +176,11 @@ var
   Stopped: Boolean;
   Installed: Boolean;
   Started: Boolean;
-  { 1: another program has its port. 2: another account's Relayarr has. }
+  { 1: another program has a port it can't start without, Port. 2: another account's Relayarr has. 3: Windows itself has. }
   PortTaken: Integer;
   Port: String;
+  { That program, where Windows tells. }
+  PortTakenBy: String;
   { How the move ended (0: moved) and what stood in its way, and whether other devices are let in. }
   MoveResult: Integer;
   MoveWhy: String;
@@ -897,7 +900,55 @@ begin
   Held := TFileStream.Create(Result, fmOpenRead or fmShareDenyWrite);
 end;
 
-procedure StartIt;
+{ Whether it can have the ports it can't start without, and who has one it can't. }
+procedure LookAtPorts;
+var
+  PortFile: String;
+  Lines: TArrayOfString;
+begin
+  PortFile := ExpandConstant('{tmp}\port.txt');
+  PortTaken := Starter('port "' + PortFile + '"');
+  { Anything else says nothing of the ports: starting it will tell. }
+  if (PortTaken < 1) or (PortTaken > 3) then
+    PortTaken := 0;
+  PortTakenBy := '';
+  if LoadStringsFromFile(PortFile, Lines) and (GetArrayLength(Lines) > 0) then
+  begin
+    Port := Trim(Lines[0]);
+    if GetArrayLength(Lines) > 1 then
+      PortTakenBy := Trim(Lines[1]);
+  end;
+  if PortTaken <> 0 then
+    Log(Format('Port %s is taken (%d) by %s', [Port, PortTaken, PortTakenBy]));
+end;
+
+function WhoHasThePort: String;
+begin
+  if PortTaken = 3 then
+    Result := 'Windows is holding port ' + Port + ', which Relayarr needs.'
+  else if PortTakenBy <> '' then
+    Result := PortTakenBy + ' is using port ' + Port + ', which Relayarr needs.'
+  else
+    Result := 'Another program on this PC is using port ' + Port + ', which Relayarr needs.';
+end;
+
+{ Asks them to free the port, and whether to try again. Never where nobody is there to answer. }
+function TryAgain: Boolean;
+var
+  Words: String;
+begin
+  if PortTaken = 3 then
+    Words := 'Restart this PC. Relayarr starts when you sign in.'
+  else if PortTakenBy <> '' then
+    Words := 'Close it, then choose Try again.'
+  else
+    Words := 'Close that program, then choose Try again. If you don''t know which it is, restart this PC. Relayarr starts when you sign in.';
+  Result := SuppressibleTaskDialogMsgBox('Relayarr can''t start yet', WhoHasThePort + #13#10#13#10 + Words, mbError, MB_RETRYCANCEL,
+    ['Try again', 'Not now'], 0, IDCANCEL) = IDRETRY;
+end;
+
+{ Started, and answering or not: it gives up as soon as it's known that it can't start. }
+procedure StartAndWait;
 var
   AddressFile: String;
   Lines: TArrayOfString;
@@ -906,12 +957,7 @@ begin
     movable, so it doesn't look stuck. }
   WizardForm.StatusLabel.Caption := 'Starting Relayarr. This can take a minute...';
   AddressFile := ExpandConstant('{tmp}\address.txt');
-  { After a move too: one made meanwhile may have been for someone else. }
-  PortTaken := Starter('port "' + AddressFile + '"');
-  if LoadStringsFromFile(AddressFile, Lines) and (GetArrayLength(Lines) > 0) then
-    Port := Trim(Lines[0]);
-  { Where it's taken, its task tries again by itself. }
-  if (PortTaken <> 0) or (Starter('start') <> 0) then
+  if Starter('start') <> 0 then
     Exit;
   Started := Starter('wait "' + AddressFile + '"') = 0;
   if Started then
@@ -920,6 +966,30 @@ begin
   begin
     PageHere := Trim(Lines[2]);
     Address := 'http://' + Trim(Lines[0]) + ':' + Trim(Lines[1]);
+  end;
+end;
+
+{ After a move too: one made meanwhile may have been for someone else. Left with a port taken, its task tries again by itself. }
+procedure StartIt;
+begin
+  LookAtPorts;
+  while not Started do
+  begin
+    if PortTaken = 0 then
+    begin
+      StartAndWait;
+      if Started then
+        Exit;
+      { Something may have taken one just then. }
+      LookAtPorts;
+      if PortTaken = 0 then
+        Exit;
+    end;
+    if (PortTaken = 2) or not TryAgain then
+      Exit;
+    { Its task may have started it meanwhile, and it waits a minute between tries: afresh instead. }
+    Starter('stop');
+    LookAtPorts;
   end;
 end;
 
@@ -1120,8 +1190,16 @@ begin
     Words := 'Relayarr is already running on this PC for someone else, so yours can''t start.' + #13#10#13#10 +
       'To use yours, have them uninstall theirs first.'
   else if PortTaken <> 0 then
-    Words := 'Relayarr is installed, but it can''t start. Another program on this PC is using its port, ' + Port + '.' + #13#10#13#10 +
-      'Quit that program. Then open Relayarr from the Start menu.'
+  begin
+    Words := 'Relayarr is installed, but it can''t start. ' + WhoHasThePort + #13#10#13#10;
+    if PortTaken = 3 then
+      Words := Words + 'Restart this PC. Relayarr starts when you sign in. If Windows still has the port then, give Relayarr another one: ' +
+        'github.com/relayarr/relayarr#another-port'
+    else if PortTakenBy <> '' then
+      Words := Words + 'Close it. Then open Relayarr from the Start menu.'
+    else
+      Words := Words + 'Close that program, or restart this PC. Then open Relayarr from the Start menu.';
+  end
   else if not Started then
     Words := 'Relayarr is installed, but it hasn''t started yet.' + #13#10#13#10 + 'To see why, choose Relayarr › Show log in the Start menu.'
   else if ToMove then

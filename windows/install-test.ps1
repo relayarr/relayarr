@@ -18,6 +18,9 @@
     not-theirs       the same, when who installed it isn't who is signed in: the service runs on as it was
     linked           a folder of its data is a link, which a move doesn't follow: the service runs on as it was
     port             its port is another, as something else has Relayarr's own
+    ports-new        each of its ports taken as it's installed new, by a program, by one Windows won't name and by Windows itself:
+                     Setup says which, tries again when asked, and never waits for what can't start
+    ports-update     the same as it's updated, and as it starts by itself
     service-held     Windows keeps the service listed after it's deleted, as something has it open: it has moved all the same
     orphaned         what Setup waits for is ended, and the move is made all the same: Setup takes nothing away
     someone-elses    another person's, cut off, isn't forgotten as one is made for whoever runs Setup now
@@ -43,7 +46,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Setups,
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$OldSetup,
-    [ValidateSet('fresh', 'moved', 'by-itself', 'not-theirs', 'linked', 'port', 'service-held', 'orphaned', 'someone-elses', 'service-gone', 'uninstalled', 'service-broken', 'service-dead', 'stuck-again', 'cut-again', 'not-moved', 'not-moved-by-itself', 'cut-before', 'cut-trying', 'cut-undo', 'cut-after', 'cut-leaving', 'apps', 'apps-moved', 'library')][string]$Scenario = 'fresh'
+    [ValidateSet('fresh', 'moved', 'by-itself', 'not-theirs', 'linked', 'port', 'ports-new', 'ports-update', 'service-held', 'orphaned', 'someone-elses', 'service-gone', 'uninstalled', 'service-broken', 'service-dead', 'stuck-again', 'cut-again', 'not-moved', 'not-moved-by-itself', 'cut-before', 'cut-trying', 'cut-undo', 'cut-after', 'cut-leaving', 'apps', 'apps-moved', 'library')][string]$Scenario = 'fresh'
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -109,6 +112,126 @@ function Get-Said([string]$Command) {
     $words = $window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
     $asked.Kill()
     $words -join ' '
+}
+
+# A program of its own, with a name, that has PORTS until it's closed.
+function Start-Other([int[]]$Ports) {
+    $exe = "$env:SystemDrive\other\other.exe"
+    if (-not (Test-Path $exe)) {
+        New-Item -ItemType Directory -Force (Split-Path $exe) | Out-Null
+        Add-Type -OutputAssembly $exe -OutputType ConsoleApplication -TypeDefinition @'
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+[assembly: System.Reflection.AssemblyTitle("Example Program")]
+class Other
+{
+    static void Main(string[] ports)
+    {
+        var all = ports.Select(p => new TcpListener(IPAddress.Any, int.Parse(p))).ToList();
+        all.ForEach(l => l.Start());
+        System.Threading.Thread.Sleep(-1);
+    }
+}
+'@
+    }
+    $other = Start-Process $exe -ArgumentList $Ports -WindowStyle Hidden -PassThru
+    Wait-Until "another program has $Ports" 30 { @(Get-NetTCPConnection -State Listen -OwningProcess $other.Id -ErrorAction SilentlyContinue).Count -eq $Ports.Count } | Out-Host
+    $other
+}
+# Windows' own hold on a port, as it sets ranges aside for Hyper-V: nothing listens, and it can't be opened.
+function Set-Held([int]$Port, [string]$What = 'add') {
+    foreach ($ip in 'ipv4', 'ipv6') {
+        netsh int $ip $What excludedportrange protocol=tcp startport=$Port numberofports=1 | Out-Host
+        if ($LASTEXITCODE) { throw "FAILED: $What the hold on $Port" }
+    }
+}
+
+# Setup with its questions on screen: waits for the one about a port, which must say WORDS, does THEN, and answers it.
+# Gives what Setup ended with.
+function Invoke-Asking([string]$Words, [string]$Answer, [scriptblock]$Then) {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $log = "$env:TEMP\asking-$([guid]::NewGuid()).log"
+    $running = Start-Process $Setup -ArgumentList '/SILENT', '/NORESTART', "/LOG=$log" -PassThru
+    $null = $running.Handle
+    $automation = [Windows.Automation.AutomationElement]
+    $button = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $automation::NameProperty, $Answer),
+        (New-Object Windows.Automation.PropertyCondition $automation::ControlTypeProperty, ([Windows.Automation.ControlType]::Button))
+    $script:press = $null
+    try {
+        Wait-Until "Setup asks, with $Answer" 180 {
+            if ($running.HasExited) { throw "FAILED: Setup ended with $($running.ExitCode), asking nothing" }
+            # Setup's wizard is another process's than the one started: Inno runs itself from a temporary file.
+            foreach ($window in $automation::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+                $name = try { (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName } catch { '' }
+                if ($name -notlike 'Relayarr-Setup*') { continue }
+                $found = $window.FindFirst('Descendants', $button)
+                if ($found) { $script:press = $found; $script:asking = $window }
+            }
+            $script:press
+        } | Out-Host
+        $said = ($asking.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }) -join ' '
+        Write-Host "  $said"
+        Check "it says $Words" ($said -match $Words) | Out-Host
+        if ($Then) { & $Then | Out-Host }
+        $press.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if (-not $running.WaitForExit(240000)) { throw 'FAILED: Setup ends once answered, after 240 s' }
+    } catch { Get-Content $log -Tail 60 -ErrorAction SilentlyContinue | Out-Host; throw }
+    $running.ExitCode
+}
+# Setup with nobody to answer: it must end by itself, soon, with CODE, saying WHY in its log.
+function Assert-Ends([int]$Code, [string]$Why) {
+    $log = "$env:TEMP\ends-$([guid]::NewGuid()).log"
+    $took = [Diagnostics.Stopwatch]::StartNew()
+    $ended = Invoke-Exe $Setup ($silent + "/LOG=$log")
+    Write-Host "  it ended with $ended in $([int]$took.Elapsed.TotalSeconds) s"
+    if ($ended -ne $Code -or ($Why -and -not ((Get-Content $log -Raw) -match $Why))) { Get-Content $log -Tail 60 | Out-Host; throw "FAILED: Setup ends with $Code, saying $Why" }
+    Write-Host "ok: Setup ends with $Code$(if ($Why) { ", saying $Why" })"
+    Check 'and soon' ($took.Elapsed.TotalSeconds -lt 180)
+}
+# Each of its ports taken in turn, and given back. BEFORE: what there is before Setup each time.
+function Test-EachPort([scriptblock]$Before) {
+    Write-Host '--- its page''s, by a program, which is closed when Setup asks'
+    & $Before
+    $other = Start-Other 8789
+    Check 'Setup then installs' ((Invoke-Asking 'Example Program \(other\.exe\) is using port 8789, which Relayarr needs' 'Try again' { Stop-Process $other.Id; $other.WaitForExit() }) -eq 0)
+    Assert-RunsAsMe
+
+    Write-Host '--- Couchdog''s, by a program, which is closed only later'
+    & $Before
+    $other = Start-Other 8790
+    Check 'Setup says it has not started' ((Invoke-Asking 'Example Program \(other\.exe\) is using port 8790' 'Not now') -eq 1)
+    Check 'and it does not answer' (-not (Test-Answers))
+    Stop-Process $other.Id
+    Start-ScheduledTask "Relayarr-$sid"
+    Assert-RunsAsMe
+
+    Write-Host '--- Couchdog''s, by Windows itself'
+    & $Before
+    Set-Held 8790
+    try {
+        Assert-Ends 1 'Port 8790 is taken \(3\)'
+        Check 'the same said when asked' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs. *Restart this PC' 'Not now') -eq 1)
+    } finally { Set-Held 8790 'delete' }
+    Start-ScheduledTask "Relayarr-$sid"
+    Assert-RunsAsMe
+
+    Write-Host '--- its page''s, by a program Windows answers for, which it does not name'
+    & $Before
+    $web = New-Object Net.HttpListener
+    $web.Prefixes.Add('http://127.0.0.1:8789/')
+    $web.Start()
+    try { Assert-Ends 1 'Port 8789 is taken \(1\) by\s' } finally { $web.Close() }
+
+    Write-Host '--- its apps'' pages'', over HTTP and HTTPS, which move, past one that is taken too'
+    & $Before
+    $other = Start-Other 8792, 8797, 8799
+    Assert-Ends 0
+    Assert-RunsAsMe
+    $its = @(Get-NetTCPConnection -State Listen | Where-Object { $_.OwningProcess -in (Get-Java $program).ProcessId }).LocalPort | Sort-Object -Unique
+    Check "it listens on $its" ("$its" -eq "$((8789, 8790) + (8800..8807))")
+    Check 'and its log says where' ((Get-Content "$data\logs\relayarr.log" -Raw) -match 'Port 8792 can''t be opened, so the apps'' pages open on ports 8800-8803')
+    Stop-Process $other.Id
 }
 
 function Assert-RunsAsMe {
@@ -710,6 +833,30 @@ try {
             Wait-Until 'the service answers there' 120 { Test-Answers }
             Check 'Setup moves it' ((Invoke-Exe $Setup $silent) -eq 0)
             Assert-Moved
+        }
+        'ports-new' {
+            Test-EachPort {
+                if (Test-Path "$program\unins000.exe") { Invoke-Exe "$program\unins000.exe" $silent | Out-Null }
+                Wait-Until 'there is no Relayarr' 60 { -not (Test-Path $program) -and -not (Test-Answers) }
+                if (Test-Path $data) { Remove-Item -Recurse -Force $data }
+            }
+        }
+        'ports-update' {
+            Check 'Setup installs' ((Invoke-Exe $Setup $silent) -eq 0)
+            Assert-RunsAsMe
+            Test-EachPort { Check 'the one there stops' ((Invoke-Exe $starter 'stop') -eq 0) }
+
+            Write-Host '--- and as it starts by itself'
+            Check 'it stops' ((Invoke-Exe $starter 'stop') -eq 0)
+            $other = Start-Other 8790
+            $said = @(Get-Content "$data\logs\relayarr.log").Count
+            Start-ScheduledTask "Relayarr-$sid"
+            Wait-Until 'it ends, and says which port' 60 { (Get-Content "$data\logs\relayarr.log" | Select-Object -Skip $said) -match 'Relayarr can''t start\. Port 8790 can''t be opened' }
+            Wait-Until 'and its starter which program' 30 { (Get-Content "$data\logs\relayarr.log" | Select-Object -Skip $said) -match 'Port 8790 is taken: Example Program \(other\.exe\) is using it' }
+            Check 'the Start menu says so too' ((Get-Said 'open') -match 'Example Program \(other\.exe\) is using port 8790')
+            Stop-Process $other.Id
+            Wait-Until 'and it starts once that is closed, with nobody doing anything' 120 { Test-Answers }
+            Get-Content "$data\logs\relayarr.log" -Tail 60
         }
         'service-held' {
             Install-Old

@@ -65,7 +65,20 @@ import relayarr.discovery.homeNetworks
 
 private val log = LoggerFactory.getLogger("relayarr")
 
+/** What stops Relayarr from starting ends it: what it had begun would go on otherwise, answering nobody, and nothing would start it again. */
 fun main(args: Array<String>) {
+    try {
+        relayarr(args)
+    } catch (e: CantListen) {
+        log.error("Relayarr can't start. {}", e.message)
+        kotlin.system.exitProcess(1)
+    } catch (e: Throwable) {
+        log.error("Relayarr can't start", e)
+        kotlin.system.exitProcess(1)
+    }
+}
+
+private fun relayarr(args: Array<String>) {
     // `relayarr tree <folder>`: an unpacked build's tree hash, for a new pin in apps.json.
     // `relayarr tree <folder or .zip>`: an unpacked build's tree hash, for a new pin in apps.json (a zip unpacked as
     // Relayarr unpacks it, so the hash is the one it will check).
@@ -94,17 +107,19 @@ fun main(args: Array<String>) {
     }
     // Its environment, and the settings file beside its data where there's one (relayarr.env: what Windows' Setup
     // found, as compose's .env is on Linux); the environment's own win.
-    val env = EnvFile.withFile(System.getenv())
+    val given = EnvFile.withFile(System.getenv())
     // `relayarr reset-password`: a new password for the page's account, typed here, on the machine Relayarr runs on;
     // with --window, in a small window of its own (the Start menu's Relayarr › Reset password, on Windows).
     if (args.firstOrNull() == "reset-password") {
-        val store = SettingsStore(Config(env).data)
+        val store = SettingsStore(Config(given).data)
         if ("--window" in args) {
-            ResetWindow(store, address = ResetWindow.pageAddress(Config(env))).show()
+            ResetWindow(store, address = ResetWindow.pageAddress(Config(given))).show()
             return
         }
         kotlin.system.exitProcess(ResetPassword(store).run(System.console(), System.out))
     }
+    // Before anything is started or announced, and before a move from the service is taken as having worked.
+    val env = Ports().settle(given)
     val windowsInstall = WindowsInstall(env, Config(env).data)
     windowsInstall.arrived()
     writable(Config(env).data)

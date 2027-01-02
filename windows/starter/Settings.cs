@@ -58,6 +58,8 @@ sealed class Settings
     // There while a Setup of theirs, its files in place, has a move made (relayarr.iss).
     public string SetupLock { get { return "Global\\" + Id + "-Setup-" + Sid; } }
     public string StopEvent { get { return "Global\\" + Id + "-" + Sid + "-stop"; } }
+    // Set while what it runs ends each time it's started.
+    public string FailingEvent { get { return "Global\\" + Id + "-" + Sid + "-failing"; } }
 
     public IEnumerable<KeyValuePair<string, string>> Env
     {
@@ -78,13 +80,41 @@ sealed class Settings
 
     int PortIn(string file)
     {
-        int port = int.Parse(Text("port")), set;
-        if (int.TryParse(Environment.GetEnvironmentVariable(PortName, EnvironmentVariableTarget.Machine), out set)) return set;
-        try { if (int.TryParse(Named(File.ReadAllLines(file), PortName), out set)) return set; }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-        return port;
+        int set;
+        return int.TryParse(Set(PortName, file), out set) ? set : int.Parse(Text("port"));
     }
+
+    // What NAME is set to, in the PC's environment or else in FILE. Null where it's in neither.
+    static string Set(string name, string file)
+    {
+        string value = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine);
+        if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
+        try { return Named(File.ReadAllLines(file), name); }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    // Every port it can't start without: its page's, then the ones the xml adds (alsoport), each but where its own setting, or
+    // the one UNLESS names, turns it off.
+    public int[] Ports
+    {
+        get
+        {
+            string file = Text("settingsfile");
+            var ports = new List<int> { Port };
+            foreach (XElement also in root.Elements("alsoport"))
+            {
+                string given = Set(also.Attribute("name").Value, file);
+                XAttribute unless = also.Attribute("unless");
+                if (IsOff(given) || unless != null && IsOff(Set(unless.Value, file))) continue;
+                int set;
+                ports.Add(int.TryParse(given, out set) ? set : int.Parse(also.Value));
+            }
+            return ports.ToArray();
+        }
+    }
+    static bool IsOff(string value) { return value != null && Off.Contains(value.ToLowerInvariant()); }
+    static readonly string[] Off = { "off", "false", "0", "none", "no" };
 
     // The setting that names another port: PORT, unless the xml's port says name="…".
     string PortName { get { return Named(root.Element("port"), "PORT"); } }
@@ -99,12 +129,7 @@ sealed class Settings
         string host = null;
         if (e != null)
         {
-            string name = Named(e, null);
-            host = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine);
-            if (string.IsNullOrWhiteSpace(host))
-                try { host = Named(File.ReadAllLines(file), name); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+            host = Set(Named(e, null), file);
         }
         return string.IsNullOrWhiteSpace(host) || host == "0.0.0.0" || host == "::" ? "127.0.0.1" : host;
     }

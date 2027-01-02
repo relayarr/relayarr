@@ -29,6 +29,8 @@ static class Test
     // The same rules, in whatever order.
     static bool Same(string one, string other) { Func<string, string> sorted = s => string.Concat(s.Split('(').OrderBy(r => r)); return sorted(one) == sorted(other); }
 
+    static int Kind(Settings settings) { Taken taken = Runner.PortTaken(settings); return taken == null ? 0 : taken.Kind; }
+
     static int Main(string[] args)
     {
         string path = Path.Combine(args[0], "logs", "a.log");
@@ -89,13 +91,25 @@ static class Test
         } } catch (SocketException) { } }); // stopped
         answers.IsBackground = true;
         answers.Start();
-        Check("its own program has its port, though it's still starting", Runner.PortTaken(here) == 0 && !Runner.Answers(here));
-        Check("and another program has someone else's", Runner.PortTaken(elsewhere) == 1);
+        Check("its own program has its port, though it's still starting", Runner.PortTaken(here) == null && !Runner.Answers(here));
+        Check("and another program has someone else's", Kind(elsewhere) == Taken.ByAProgram);
+        Check("which is named", Runner.PortTaken(elsewhere).By == "test.exe" && Runner.PortTaken(elsewhere).Port == elsewhere.Port);
         says = "{\"versionCode\":1}";
         Check("its own answers", Runner.Answers(here));
-        Check("and one that isn't its own is someone else's", Runner.PortTaken(elsewhere) == 2 && !Runner.Answers(elsewhere));
+        Check("and one that isn't its own is someone else's", Kind(elsewhere) == Taken.BySomeoneElses && !Runner.Answers(elsewhere));
         web.Stop();
-        Check("and nothing has it once it's gone", Runner.PortTaken(elsewhere) == 0);
+        Check("and nothing has it once it's gone", Runner.PortTaken(elsewhere) == null);
+        Check("a Windows program is named as people know it", Native.ProgramOf(Process.GetProcessesByName("explorer").Select(p => p.Id).DefaultIfEmpty(-1).First()) == (Process.GetProcessesByName("explorer").Any() ? "Windows Explorer (explorer.exe)" : null));
+        Check("and Windows itself isn't", Native.ProgramOf(4) == null);
+        // Held with nobody listening, as Windows holds the ones it has set aside.
+        using (Socket held = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
+        {
+            held.ExclusiveAddressUse = true;
+            held.Bind(new IPEndPoint(IPAddress.Any, 0));
+            File.WriteAllText(settingsFile, "PORT=" + ((IPEndPoint)held.LocalEndPoint).Port);
+            Check("a port with no program behind it is Windows'", Kind(here) == Taken.ByWindows && Runner.PortTaken(here).By == null);
+        }
+        Check("and free again after", Runner.PortTaken(here) == null);
 
         // As Relayarr reads them (EnvFile).
         foreach (string line in new[] { "PORT=8820", "PORT = 8820", "  PORT=8820  ", "PORT=\"8820\"", "PORT=3000\nPORT = 8820" })
@@ -165,6 +179,14 @@ static class Test
         File.WriteAllLines(env, new[] { "# A_PORT=1", "PORT=2", "A_PORT = \"8123\" ", "A_HOST=192.0.2.7" }, new System.Text.UTF8Encoding(true));
         Settings named = Settings.For(args[0], "<starter><id>A</id><port name=\"A_PORT\">8789</port><host name=\"A_HOST\"/><settingsfile>" + env + "</settingsfile></starter>");
         Check("its port and address are its own settings', however they're written", named.Port == 8123 && named.Page == "http://192.0.2.7:8123/");
+        File.WriteAllText(env, "A_HOST=0.0.0.0");
+        // The ports it can't start without, and the settings that turn the second off.
+        Settings two = Settings.For(args[0], "<starter><id>A</id><port name=\"A_PORT\">8789</port><alsoport name=\"A_TLS_PORT\" unless=\"A_TLS\">8790</alsoport><settingsfile>" + env + "</settingsfile></starter>");
+        foreach (string[] one in new[] { new[] { "", "8789 8790" }, new[] { "A_PORT=1\nA_TLS_PORT=2", "1 2" }, new[] { "A_TLS=Off", "8789" }, new[] { "A_TLS_PORT=off", "8789" }, new[] { "A_TLS=on", "8789 8790" } })
+        {
+            File.WriteAllText(env, one[0]);
+            Check("its ports with " + one[0].Replace("\n", ", ") + " are " + one[1], string.Join(" ", two.Ports) == one[1]);
+        }
         File.WriteAllText(env, "A_HOST=0.0.0.0");
         Check("else what it has for everyone", named.Page == "http://localhost:8789/" && named.Host == "127.0.0.1");
         return failed;
