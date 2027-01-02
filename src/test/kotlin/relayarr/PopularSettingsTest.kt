@@ -68,6 +68,7 @@ class PopularSettingsTest {
         val formats = formats.toMutableList()
         val changes = mutableListOf<String>()
         var refuse: String? = null
+        var folders = listOf("/tv")
 
         fun addProfile(id: Int, name: String) { profiles[id] = profile(id, name) }
 
@@ -89,6 +90,7 @@ class PopularSettingsTest {
                 changes += "${request.method.value} $path"
             }
             return when {
+                path == "/api/v3/rootfolder" -> json(buildJsonArray { folders.forEach { add(buildJsonObject { put("path", it) }) } })
                 path == "/api/v3/qualityprofile" -> json(JsonArray(profiles.values.toList()))
                 path.startsWith("/api/v3/qualityprofile/") && request.method == HttpMethod.Put -> {
                     val id = path.substringAfterLast('/').toInt()
@@ -417,6 +419,22 @@ class PopularSettingsTest {
         assertEquals("http://sonarr:8989", settings.get().apps["sonarr"]?.url, "the rest of the choice as it was")
         post("/settings/app/sonarr/profile", "profile" to "")
         assertEquals("", settings.get().apps["sonarr"]?.profile, "Automatic")
+    }
+
+    @Test
+    fun `with several folders in their own app, the page says which new titles go in, and lets them pick`() {
+        val arr = FakeArr()
+        withPage(false, arr, FakeSab()) {
+            assertTrue("sonarr.folder" !in get("/").bodyAsText(), "nothing to pick from one")
+            arr.folders = listOf("/tv", "/more/tv")
+            assertTrue("""<option value="/tv" selected>""" in get("/").bodyAsText().setting("sonarr.folder"))
+            post("/settings/app/sonarr/folder", "folder" to "/more/tv")
+            assertEquals("/more/tv", settings.get().apps["sonarr"]?.folder, "Relayarr's own setting: while their Sonarr is locked too")
+            assertTrue("""<option value="/more/tv" selected>""" in get("/").bodyAsText().setting("sonarr.folder"))
+            post("/settings/app/sonarr/folder", "folder" to "/elsewhere")
+            assertEquals("/more/tv", settings.get().apps["sonarr"]?.folder, "only one it has")
+            assertTrue(arr.changes.isEmpty(), "nothing changes in their Sonarr")
+        }
     }
 
     @Test

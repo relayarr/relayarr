@@ -111,7 +111,7 @@ class DriveAwayTest {
         val said = words.of(listOf(movies, downloads)).single()
         assertEquals(
             "Can't find drive E:. Your movies and downloads are on it. Downloads wait until it's back. Connect the drive. If it's connected, Windows may " +
-                "have given it another letter: in Disk Management, change it back to E:.",
+                "have given it another letter. In Disk Management, change it back to E:.",
             said,
         )
         assertEquals("Can't find drive E:. Connect it, and the download carries on.", words.short(movies))

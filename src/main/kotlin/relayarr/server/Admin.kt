@@ -115,8 +115,10 @@ class Admin(
     private val proxy = AppProxy(upstream, own, runtime, AppLogins(runtime().config.data), settings)
 
     /** Quick settings: the apps' popular settings, each applied as soon as it's changed. */
-    private val appSettings = AppSettings(http, own, runtime, saveProfile = { app, profile ->
-        settings.update { s -> s.copy(apps = s.apps + (app.key to (s.apps[app.key] ?: preset(app)).copy(profile = profile))) }
+    private val appSettings = AppSettings(http, own, runtime, save = { app, change ->
+        settings.update { s -> s.copy(apps = s.apps + (app.key to change(s.apps[app.key] ?: preset(app)))) }
+    }, folderNow = { app ->
+        settings.get().apps[app.key]?.folder ?: Config.FOLDER_SETTING[app.name]?.let { env[it] }
     }, chosenNow = { app ->
         // As the core will have it once rebuilt: the page's choice ("" for Automatic) winning over the environment's.
         (settings.get().apps[app.key]?.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] })?.trim()?.ifEmpty { null }
@@ -592,7 +594,7 @@ class Admin(
     private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Couldn't apply your last change. Relayarr is still using the settings from before.") }.orEmpty() +
         libraryProblems().joinToString("") { Ui.notice("error", it) } +
         // Never by itself: a folder made where a drive was would hide that it's away.
-        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice"><span>Did you delete or empty your ${folderName(it)} folder?</span> <button name="of" value="${it.name}">Make it again</button></form>""" }
+        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice quiet banner"><span>Did you delete or empty your ${folderName(it)} folder?</span><button name="of" value="${it.name}">Make it again</button></form>""" }
 
     private fun folderName(of: relayarr.Config.Place.Of) = when (of) {
         relayarr.Config.Place.Of.MOVIES -> "movies"
@@ -737,7 +739,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"of
         val url = form["${app.key}.url"]?.trim()?.trimEnd('/')?.ifEmpty { null } ?: before.url
         // A key left blank keeps the one saved only for the address it was saved with: never sent to a new one.
         val key = form["${app.key}.apiKey"]?.trim()?.ifEmpty { null } ?: before.apiKey?.takeIf { url == before.url }
-        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, before.profile)
+        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, before.profile, before.folder)
     }
 
     /** Each of the household's own apps among [chosen], tested as Continue does: null for the ones Relayarr installs. */

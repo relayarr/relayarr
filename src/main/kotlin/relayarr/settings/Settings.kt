@@ -71,6 +71,7 @@ data class Settings(
                         put("${app.name}_API_KEY", choice.apiKey.orEmpty())
                         // "" is the page's Automatic, winning over the environment's name too.
                         relayarr.Config.PROFILE_SETTING[app.name]?.let { setting -> choice.profile?.let { put(setting, it) } }
+                        relayarr.Config.FOLDER_SETTING[app.name]?.let { setting -> choice.folder?.let { put(setting, it) } }
                     }
                     else -> {
                         run -= app
@@ -142,10 +143,11 @@ data class Unattended(val salt: String, val hash: String, val answer: JsonObject
  * How Relayarr gets one app: [OWN] (it runs it), [MINE] (the household's, at [url] with [apiKey]) or [NONE]. Sonarr's
  * and Radarr's [profile] is the quality profile, by name, for what Relayarr adds: in theirs, "" for Automatic (the one
  * most of their titles use); in Relayarr's own, one of Relayarr's two or one the household made there, "" for
- * Relayarr's 1080p one; null when never chosen on the page (as the environment says).
+ * Relayarr's 1080p one; null when never chosen on the page (as the environment says). [folder] is which of theirs new
+ * titles go in, as the app writes it; null for its first.
  */
 @Serializable
-data class AppChoice(val mode: String, val url: String? = null, val apiKey: String? = null, val profile: String? = null) {
+data class AppChoice(val mode: String, val url: String? = null, val apiKey: String? = null, val profile: String? = null, val folder: String? = null) {
     companion object {
         const val OWN = "own"
         const val MINE = "mine"

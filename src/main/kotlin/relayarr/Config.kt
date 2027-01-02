@@ -164,6 +164,11 @@ class Config(env: Map<String, String>) {
      */
     val sonarrProfile: String? = env[PROFILE_SETTING.getValue("SONARR")]?.trim()?.takeIf { it.isNotEmpty() }
     val radarrProfile: String? = env[PROFILE_SETTING.getValue("RADARR")]?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Which of their own Sonarr's and Radarr's folders new titles go in, as the app writes it: its first when unset. */
+    val sonarrFolder: String? = env[FOLDER_SETTING.getValue("SONARR")]?.trim()?.takeIf { it.isNotEmpty() }
+    val radarrFolder: String? = env[FOLDER_SETTING.getValue("RADARR")]?.trim()?.takeIf { it.isNotEmpty() }
+
     /** Whether Relayarr runs on Windows, where the apps' paths are Windows' own (`RELAYARR_WINDOWS` says so in tests). */
     val windows: Boolean = env["RELAYARR_WINDOWS"]?.isNotBlank() == true || relayarr.apps.Manifest.windows
 
@@ -310,6 +315,7 @@ class Config(env: Map<String, String>) {
 
         /** Each app's profile setting, by the app's name (`SONARR`): only Sonarr and Radarr have profiles. */
         val PROFILE_SETTING = mapOf("SONARR" to "RELAYARR_SONARR_PROFILE", "RADARR" to "RELAYARR_RADARR_PROFILE")
+        val FOLDER_SETTING = mapOf("SONARR" to "RELAYARR_SONARR_FOLDER", "RADARR" to "RELAYARR_RADARR_FOLDER")
 
         /** A compose mapping's port on this machine: `8790:8790`, `127.0.0.1:8790:8790`, `8790:8790/tcp` → 8790. */
         fun hostPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->

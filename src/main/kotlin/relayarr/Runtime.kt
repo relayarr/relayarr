@@ -355,11 +355,12 @@ class Runtime(
         }
         val change = when {
             !ours -> "To change the folders ${app.title} uses, open ${app.title}'s Settings, then Media Management."
+            inContainer && config.tvFolder.startsWith("/tv/") -> "To change Relayarr's folders, change them in MEDIA_DIR or TV_DIR, and in RELAYARR_PATHS, in Relayarr's .env file. $COMPOSE_UP"
             inContainer && config.paths.isEmpty -> "Relayarr's folder is ${config.appMedia} to it, which Couchdog may see somewhere else. $map To use another folder, change MEDIA_DIR there too."
             // Both lines: the installer leaves them as they are when it's run again.
             inContainer -> "To change Relayarr's folder, change it in both MEDIA_DIR and RELAYARR_PATHS in Relayarr's .env file. $COMPOSE_UP"
-            config.windows -> "To change Relayarr's folder, run Relayarr's Setup again."
-            else -> "Relayarr's README says how to change its library folder."
+            config.windows -> "To change Relayarr's folders, run Relayarr's Setup again."
+            else -> "Relayarr's README says how to change its folders."
         }
         // The app sees this computer's own folders: Relayarr's beside it, or the household's answering on this computer.
         val beside = !inContainer && config.pathsIgnored == null &&
@@ -385,11 +386,11 @@ class Runtime(
             radarr?.let { AddProfile(it, "/api/v3/movie", owns = own.runs(OwnApp.RADARR), config.radarrProfile) },
         )
         val pairings = pairings()
-        // The folder chosen counts in the apps Relayarr installed: the household's own keep their first root folder.
-        fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String) =
-            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }, without = { pairings.without(source, it) }, lost = { pairings.lost(source, it) }, follows = { pairings.follows })
-        val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
-        val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
+        // The folder chosen counts in the apps Relayarr installed: the household's own use one of theirs.
+        fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String, picked: String?) =
+            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }, without = { pairings.without(source, it) }, lost = { pairings.lost(source, it) }, follows = { pairings.follows }, picked = picked)
+        val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows", config.sonarrFolder) }
+        val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films", config.radarrFolder) }
         val skip = skipped(config)
         val sources = buildList<Source> {
             sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows, own = own.runs(OwnApp.SONARR), folderNotes = folderNotes(config, OwnApp.SONARR, it.baseUrl, skip))) }

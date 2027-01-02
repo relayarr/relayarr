@@ -26,7 +26,7 @@ class DriveWords(private val on: On) {
         val (lettered, others) = gone.partition(::lettered)
         return lettered.groupBy(::letter).map { (drive, on) ->
             "Can't find drive $drive. ${onIt(on)} ${waits(on.map { it.of })} Connect the drive. If it's connected, Windows may have given it " +
-                "another letter: in Disk Management, change it back to $drive."
+                "another letter. In Disk Management, change it back to $drive."
         } + others.map { "${missing(it)} ${waits(listOf(it.of))} ${toDo(it)}" }
     }
 
