@@ -72,9 +72,10 @@ def is_whole(folder, name):
         return load_data(name, folder, remove=False, silent=True) is not None
     try:
         with gzip.open(os.path.join(folder, name)) as nzb:
-            while nzb.read(1 << 20):
-                pass
-        return True
+            size = 0
+            while read := nzb.read(1 << 20):
+                size += len(read)
+        return size > 0  # an empty file reads as one with nothing in it, not as a broken one
     except (OSError, EOFError, zlib.error):
         return False
 
