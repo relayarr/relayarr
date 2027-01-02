@@ -46,7 +46,7 @@ Couchdog connects to it.
    to Relayarr's own apps offers to copy the provider and indexers from the old ones.
 4. **Connect to Couchdog.** The pairing code, large, as `081-576` (the dash is only drawn: the code is the six digits, which is
    what its Copy button copies). It changes every 10 minutes, said only in the last two. A Couchdog on the same computer, at
-   its usual port, is opened at its Sources by a button; one elsewhere is opened the way the person usually does. Under
+   its usual port, is opened at its Sources by a button; the page always says where in Couchdog the code goes, first-time setup included. Under
    "Relayarr isn't listed?" is the one address to use, with the certificate's check where it's over HTTPS. Behind the
    sign-in: signed out, a browser is sent to sign in. The handshake names it as the pairing page (`/connect`, spec §5,
    revision 5), so Couchdog can link to it while pairing.

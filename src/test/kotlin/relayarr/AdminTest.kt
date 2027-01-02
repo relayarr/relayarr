@@ -228,7 +228,7 @@ class AdminTest {
         assertEquals("/connect", post("/setup", "usenet.host" to "news.example.com", "usenet.port" to "563", "usenet.connections" to "20", "indexers" to "1", "indexer.name" to "NZBgeek", "indexer.apiKey" to "k").to())
         val connect = get("/connect").bodyAsText()
         assertTrue("Step 4 of 5 · Couchdog" in connect && "href=\"/quick\">Continue</a>" in connect, connect)
-        assertTrue("Open Couchdog the way you usually do. Go to <b>You › This Couchdog › Sources</b>, choose" in connect && "Add a source" !in connect, connect)
+        assertTrue("In Couchdog, go to <b>You › This Couchdog › Sources</b>. Choose <b>Add a source</b>, then <b>" in connect && "<b>Add content sources</b> page" in connect, connect)
         val quick = get("/quick").bodyAsText()
         assertTrue("Step 5 of 5 · Quick settings" in quick && "action=\"/quick/done\"" in quick, quick)
         assertEquals("/", post("/quick/done").to())
@@ -846,14 +846,14 @@ class AdminTest {
         withPage(couchdogHere = relayarr.pairing.CouchdogHere.Found(8787, settingUp = false)) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             val page = get("/connect").bodyAsText()
-            assertTrue("href=\"http://localhost:8787/you/sources\"" in page && ">Open Couchdog</a>" in page && "the way you usually do" !in page, page)
+            assertTrue("href=\"http://localhost:8787/you/sources\"" in page && ">Open Couchdog</a>" in page && "Choose <b>Add a source</b>" in page && "setting Couchdog up" !in page, page)
             val there = client.get("/connect") { header("Cookie", "${Admin.COOKIE}=$cookie"); header("Host", "nas.example:8789") }.bodyAsText()
             assertTrue("href=\"http://nas.example:8787/you/sources\"" in there, "localhost would be that device's own")
         }
         withPage(couchdogHere = relayarr.pairing.CouchdogHere.Found(8787, settingUp = true)) {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             val page = get("/connect").bodyAsText()
-            assertTrue("href=\"http://localhost:8787/\"" in page && "Content sources" in page, page)
+            assertTrue("href=\"http://localhost:8787/\"" in page && "<b>Add content sources</b> page" in page && "Choose <b>Add a source</b>" !in page, page)
         }
     }
 

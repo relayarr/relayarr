@@ -82,7 +82,8 @@ Then, in the browser:
    shows download from. An indexer is how Relayarr finds them. Each has its own Test button. **Skip for now** skips this
    step. Relayarr can't download anything until you add a provider and an indexer. If you switch from your own SABnzbd or
    Prowlarr to Relayarr's, it offers to copy their provider and indexers, and you enter their passwords and API keys again.
-4. **Couchdog.** The pairing code, which you enter in Couchdog, under You › This Couchdog › Sources. Where Couchdog is on
+4. **Couchdog.** The pairing code. In Couchdog, go to **You › This Couchdog › Sources**, choose **Add a source**, then Relayarr,
+   and enter it. While you're still setting Couchdog up, enter it on its **Add content sources** page. Where Couchdog is on
    the same computer, **Open Couchdog** opens that page. The code changes every 10 minutes and once used; it's
    in the log too (`docker compose logs relayarr`). Relayarr's handshake tells Couchdog where it is (this page,
    `/connect`), so Couchdog can link to it while you pair.
@@ -144,8 +145,9 @@ You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
    Sonarr, Radarr, Prowlarr or SABnzbd on this Mac, Relayarr offers to use them.
 7. Add your Usenet accounts. A Usenet provider is where movies and shows download from, and an indexer is how Relayarr finds
    them. They usually cost money. You can choose **Skip for now** and add them later.
-8. The **Couchdog** step shows a **pairing code**. In Couchdog, go to **You › This Couchdog › Sources**, choose Relayarr and enter
-   that code. It changes every 10 minutes:
+8. The **Couchdog** step shows a **pairing code**. In Couchdog, go to **You › This Couchdog › Sources**, choose
+   **Add a source**, then Relayarr, and enter that code. While you're still setting Couchdog up, enter it on its **Add content
+   sources** page. It changes every 10 minutes:
    the page always shows the current one.
 
 To open Relayarr later, go to `http://localhost:8789` on that Mac.

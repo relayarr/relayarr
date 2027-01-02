@@ -1180,11 +1180,12 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         val minutes = minutesLeft(until)
         val name = esc(settings.get().name ?: runtime().config.name)
         val here = couchdogHere()
-        val then = "choose <b>$name</b>, then enter this pairing code"
+        // By Couchdog's own names for its pages. While it's being set up it has no Sources yet, but a page that asks for the code.
+        val sources = "In Couchdog, go to <b>You › This Couchdog › Sources</b>. Choose <b>Add a source</b>, then <b>$name</b>, and enter this code."
         val way = when {
-            here == null -> "Open Couchdog the way you usually do. Go to <b>You › This Couchdog › Sources</b>, $then."
-            here.settingUp -> "Open Couchdog to finish setting it up. On its <b>Content sources</b> page, $then."
-            else -> "Open Couchdog, $then."
+            here == null -> "$sources Still setting Couchdog up? Enter it on the <b>Add content sources</b> page, under $name."
+            here.settingUp -> "Couchdog isn't set up yet. As you set it up, enter this code on the <b>Add content sources</b> page, under <b>$name</b>."
+            else -> sources
         }
         return """
 ${if (big) "" else """<p class="line">${Ui.dot("idle")}<span>Not connected</span></p>"""}
