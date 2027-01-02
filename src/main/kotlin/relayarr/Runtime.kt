@@ -239,7 +239,9 @@ class Runtime(
                 quietly { ImportsHold(client, core.config.data.resolve("imports-held-${app.key}")).keep(away[of] is Library.State.Away) }
                 quietly { tellWaiting(core, of.source!!, client) }
             }
-            if (away.values.any { it is Library.State.Away } && core.config.startsAgain && ManagementFactory.getRuntimeMXBean().uptime.milliseconds > START_AGAIN_EVERY) {
+            // A container goes on seeing a drive that's been pulled out, until something is written there. SABnzbd pauses then.
+            if (Config.Place.Of.DOWNLOADS !in away && downloading(core)) quietly { look(core.config, core.config.places.single { it.of == Config.Place.Of.DOWNLOADS }) }
+            if (away.isNotEmpty() && core.config.startsAgain && ManagementFactory.getRuntimeMXBean().uptime.milliseconds > START_AGAIN_EVERY) {
                 if (!downloading(core)) {
                     log.info("Starting again, as a container sees that a drive is back only then")
                     kotlin.system.exitProcess(STARTS_AGAIN)
@@ -251,9 +253,9 @@ class Runtime(
 
     /** Whether SABnzbd is in the middle of something, its own folder being there. */
     private suspend fun downloading(core: Core): Boolean {
-        val config = core.config.sabnzbd?.takeUnless { own.isHeld(OwnApp.SABNZBD) } ?: return false
+        val config = core.config.sabnzbd?.takeIf { own.runs(OwnApp.SABNZBD) && !own.isHeld(OwnApp.SABNZBD) } ?: return false
         return Sabnzbd(ApiClient(http, "SABnzbd", config.url, ""), config.apiKey).jobs().let { jobs ->
-            jobs.queued.isNotEmpty() && jobs.paused != true || jobs.finished.values.any { it["status"].str() !in setOf("Completed", "Failed") }
+            jobs.queued.isNotEmpty() || jobs.finished.values.any { it["status"].str() !in setOf("Completed", "Failed") }
         }
     }
 

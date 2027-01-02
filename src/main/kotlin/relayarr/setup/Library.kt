@@ -87,7 +87,13 @@ class Library(data: Path, private val patience: Duration = 20.seconds) {
 
     /** Whether the folder is the one that was made: marked, or with something in it (the mark may have been deleted). */
     private fun isThere(folder: Path): Boolean = try {
-        Files.exists(folder.resolve(MARK)) || Files.newDirectoryStream(folder).use { it.iterator().hasNext() }
+        try {
+            // Read, as Linux can go on listing what was on a drive that's been pulled out.
+            Files.readAllBytes(folder.resolve(MARK))
+            true
+        } catch (_: java.nio.file.NoSuchFileException) {
+            Files.newDirectoryStream(folder).use { it.iterator().hasNext() }
+        }
     } catch (_: IOException) {
         false
     } catch (_: java.nio.file.DirectoryIteratorException) {

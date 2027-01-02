@@ -60,7 +60,7 @@ class DriveWords(private val on: On) {
         }
         on == On.MAC -> "If the drive was formatted for Windows (NTFS), a Mac can only read it. Otherwise, check that the folder is yours."
         on == On.WINDOWS -> "Make sure your Windows account can change what's in it."
-        else -> "Give the folder to the user Relayarr runs as (PUID and PGID)."
+        else -> "If it's on another drive, check that the drive is connected. Otherwise, give the folder to the user Relayarr runs as (PUID and PGID)."
     }
 
     private fun name(of: Of) = when (of) { Of.MOVIES -> "movies"; Of.SHOWS -> "TV"; Of.DOWNLOADS -> "downloads" }
