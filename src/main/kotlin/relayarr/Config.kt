@@ -164,6 +164,11 @@ class Config(env: Map<String, String>) {
      */
     val sonarrProfile: String? = env[PROFILE_SETTING.getValue("SONARR")]?.trim()?.takeIf { it.isNotEmpty() }
     val radarrProfile: String? = env[PROFILE_SETTING.getValue("RADARR")]?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Which of their own Sonarr's and Radarr's folders new titles go in, as the app writes it: its first when unset. */
+    val sonarrFolder: String? = env[FOLDER_SETTING.getValue("SONARR")]?.trim()?.takeIf { it.isNotEmpty() }
+    val radarrFolder: String? = env[FOLDER_SETTING.getValue("RADARR")]?.trim()?.takeIf { it.isNotEmpty() }
+
     /** Whether Relayarr runs on Windows, where the apps' paths are Windows' own (`RELAYARR_WINDOWS` says so in tests). */
     val windows: Boolean = env["RELAYARR_WINDOWS"]?.isNotBlank() == true || relayarr.apps.Manifest.windows
 
@@ -184,8 +189,50 @@ class Config(env: Map<String, String>) {
 
     val tvFolder: String = env["RELAYARR_TV_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "tv")
     val moviesFolder: String = env["RELAYARR_MOVIES_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "movies")
-    val recycleFolder: String = env["RELAYARR_RECYCLE_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "recycle")
-    val usenetFolder: String = env["RELAYARR_USENET_FOLDER"]?.takeIf { it.isNotBlank() } ?: join(appMedia, "usenet")
+
+    /**
+     * The folder downloads were given (`RELAYARR_DOWNLOADS_FOLDER`), as its installers do, with one for movies and one for
+     * shows, each on any drive: deleted files are then kept beside each. Without it, as in installs from before, all of it is
+     * in the one library folder.
+     */
+    private val downloads: String? = env["RELAYARR_DOWNLOADS_FOLDER"]?.takeIf { it.isNotBlank() }
+
+    /** [name] beside [folder], on its drive; in it, where it's a whole share (`\\nas\movies`), with nothing beside it. */
+    private fun beside(folder: String, name: String): String {
+        val end = folder.trimEnd('/', '\\')
+        if (WHOLE_SHARE.matches(end)) return join(end, name)
+        return join(end.substring(0, end.indexOfLast { it == '/' || it == '\\' }.coerceAtLeast(0)), name)
+    }
+
+    val usenetFolder: String = env["RELAYARR_USENET_FOLDER"]?.takeIf { it.isNotBlank() } ?: downloads ?: join(appMedia, "usenet")
+
+    /** Where Sonarr's deleted files are kept, and Radarr's: each on its titles' own drive, so nothing is copied to another. */
+    val tvRecycle: String = recycle(tvFolder, "tv", env)
+    val moviesRecycle: String = recycle(moviesFolder, "movies", env)
+    private fun recycle(folder: String, kind: String, env: Map<String, String>): String =
+        join(env["RELAYARR_RECYCLE_FOLDER"]?.takeIf { it.isNotBlank() } ?: if (downloads != null) beside(folder, RECYCLE) else join(appMedia, "recycle"), kind)
+
+    /** Whether its container is started again whenever it ends, as compose.yaml says beside that policy; Docker's, as Podman won't start one whose folder is missing. */
+    val startsAgain: Boolean = env["RELAYARR_STARTS_AGAIN"] == "true" && java.nio.file.Files.exists(Path.of("/.dockerenv"))
+
+    /** What's made in each folder, for the app that uses it: what's away with one drive is known from what's away with another. */
+    val places: List<Place> get() = listOf(
+        Place(Place.Of.MOVIES, here(moviesFolder), listOf(here(moviesRecycle))),
+        Place(Place.Of.SHOWS, here(tvFolder), listOf(here(tvRecycle))),
+        Place(Place.Of.DOWNLOADS, here(usenetFolder), listOf("incomplete", "complete").map { here(join(usenetFolder, it)) }),
+    )
+
+    /** A folder Relayarr's apps save in, and the others ([with]) made with it. */
+    data class Place(val of: Of, val folder: Path, val with: List<Path>) {
+        /** Each with the source it's for alone: both use the downloads. */
+        enum class Of(val source: String?) { MOVIES("films"), SHOWS("shows"), DOWNLOADS(null) }
+    }
+
+    /** [folder], as the apps write it, as Relayarr does: the same but where the library folder is mounted elsewhere for it. */
+    fun here(folder: String): Path {
+        val inMedia = runCatching { Path.of(appMedia).relativize(Path.of(folder)) }.getOrNull()?.takeIf { !it.startsWith("..") && it.toString().isNotEmpty() }
+        return inMedia?.let { media.resolve(it.toString()) } ?: Path.of(folder)
+    }
 
     val usenet: Usenet? = env["USENET_HOST"]?.takeIf { it.isNotBlank() }?.let { host ->
         Usenet(
@@ -252,6 +299,9 @@ class Config(env: Map<String, String>) {
             return relayarr.apps.OwnApp.entries.withIndex().associate { (i, app) -> app to first + i }
         }
         private const val MAX_PORT = 65535
+        /** Named for Relayarr, as it's beside the person's own folders. */
+        const val RECYCLE = "Relayarr deleted files"
+        private val WHOLE_SHARE = Regex("""[\\/]{2}[^\\/]+[\\/][^\\/]+""")
         const val DEFAULT_WINDOWS_MEDIA = "C:\\Media"
         /** A Mac's library folder: the one given, else `Media` in the home folder, where Couchdog's own is by default. One that isn't
          * a whole path would be a folder in Relayarr's own program, which an update or an uninstall deletes. */
@@ -265,6 +315,7 @@ class Config(env: Map<String, String>) {
 
         /** Each app's profile setting, by the app's name (`SONARR`): only Sonarr and Radarr have profiles. */
         val PROFILE_SETTING = mapOf("SONARR" to "RELAYARR_SONARR_PROFILE", "RADARR" to "RELAYARR_RADARR_PROFILE")
+        val FOLDER_SETTING = mapOf("SONARR" to "RELAYARR_SONARR_FOLDER", "RADARR" to "RELAYARR_RADARR_FOLDER")
 
         /** A compose mapping's port on this machine: `8790:8790`, `127.0.0.1:8790:8790`, `8790:8790/tcp` → 8790. */
         fun hostPortOf(mapping: String?): Int? = mapping?.substringBefore('/')?.split(':')?.let { parts ->

@@ -21,7 +21,7 @@ How it's installed and set up, and what's still to come: [`docs/setup.md`](docs/
 ## Running it
 
 **Windows 10 or 11:** [download Relayarr Setup](https://github.com/relayarr/relayarr/releases/latest/download/Relayarr-Setup.exe)
-and open it. It asks which folder your library goes in, finds the apps you
+and open it. It asks where your movies, shows and downloads go, finds the apps you
 already run, and gives you the address to open. Relayarr and its apps then run in the background while you're signed in to
 the PC. After a restart they're off until you sign in, so Setup also says how to have Windows sign you in automatically.
 Windows uses Setup, not Docker: Relayarr in Docker beside a Couchdog on Windows isn't supported, as a container can't name
@@ -46,7 +46,7 @@ If your PC has Smart App Control turned on, Windows may not let you install Rela
 curl -fsSL https://github.com/relayarr/relayarr/releases/latest/download/install-linux.sh | sh
 ```
 
-It asks which folder your movies and shows go in, and for your password only if Docker needs it. Relayarr's settings are
+It asks where your movies, shows and downloads go, and for your password only if Docker needs it. Relayarr's settings are
 then in `~/relayarr/.env`; for changes to its compose file, add a `compose.override.yaml` there. A Couchdog on the same
 computer, on its usual port, can pair with it as it is. Running the command again updates Relayarr and keeps its
 settings. With `| sh -s -- link` at the end it shows the page's address again, with `| sh -s -- reset-password` it sets a
@@ -66,7 +66,11 @@ Relayarr runs itself see your library as `/data`) and Couchdog isn't in a contai
 tell Couchdog where that is on this machine. A mapping you set by hand is left alone. For a setup done by hand,
 `RELAYARR_PATHS` is the override for that (see below).
 
-To change the library folder, change it in both `MEDIA_DIR` and `RELAYARR_PATHS` in `.env`, then run `docker compose up -d`
+Movies and shows can be on different drives. Downloads go in a folder of their own beside your movies, so finishing one is
+only a move; shows on another drive are copied there. In `.env`, `MEDIA_DIR` is the folder your movies folder is in, and
+`TV_DIR` and `DOWNLOADS_DIR` are only for what isn't in it: the container has them as `/data`, `/tv` and `/downloads`.
+
+To change a folder, change `MEDIA_DIR` or `TV_DIR`, and the same folder in `RELAYARR_PATHS`, then run `docker compose up -d`
 (or `podman compose up -d`) in the folder `.env` is in. Nothing is moved.
 
 Then, in the browser:
@@ -135,9 +139,9 @@ You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
    ```
 
    It never asks for your password.
-3. Choose the folder your movies and shows go in. Press Return to use `Media` in your home folder, or drag another folder
-   from Finder into Terminal and press Return. Relayarr makes four folders in it: `movies`, `tv`, `usenet` (downloads) and
-   `recycle` (what's been deleted). What's already there stays as it is.
+3. Choose a folder for your movies, one for your TV shows, and one for downloads until they're finished. Press Return to use
+   the one it suggests, or drag another from Finder into Terminal and press Return. They can be on different drives. What's
+   already there stays as it is.
 4. Your Mac may ask a question or two. Click **Allow** so Couchdog can find Relayarr and connect to it. If you chose a
    folder on another drive, allow that too.
 5. Terminal says **Relayarr is running** and shows an address. Press Return, and your browser opens it.
@@ -155,14 +159,15 @@ To open Relayarr later, go to `http://localhost:8789` on that Mac.
 **Already have Sonarr, Radarr, Prowlarr or SABnzbd?** If you let Relayarr install its own, yours and their settings stay as they
 are. macOS keeps the apps Relayarr installs out of other apps' settings.
 
-**To change the library folder**, paste this into Terminal. It opens Relayarr's settings:
+**To change a folder**, paste this into Terminal. It opens Relayarr's settings:
 
 ```sh
 open -e "$HOME/Library/Application Support/Relayarr/relayarr.env"
 ```
 
-On the line that starts with `RELAYARR_MEDIA=`, replace the folder with the one you want, as a whole path such as
-`/Volumes/My Drive/Media`. Save, then run the install command again. Your movies and shows stay in the old folder: move them
+On the line that starts with `RELAYARR_MOVIES_FOLDER=`, `RELAYARR_TV_FOLDER=` or `RELAYARR_DOWNLOADS_FOLDER=`, replace the
+folder with the one you want, as a whole path such as `/Volumes/My Drive/Movies`. (Installed before there were three, it has
+one line, `RELAYARR_MEDIA=`, for the folder they're all in.) Save, then run the install command again. Your movies and shows stay in the old folder: move them
 yourself in Finder.
 
 **After a restart**, Relayarr starts when you sign in to the Mac. To have it start with nobody there, turn on automatic
@@ -203,9 +208,9 @@ Without the permission it works on that PC alone.
 
 Its pages:
 
-- **Library folder**, where movies and shows go (`C:\Media` to start with; `tv`, `movies`, `usenet` and `recycle` go in it).
-  A folder Setup makes is yours to change and the PC's other users' to read. One that's already there keeps its own
-  permissions. A whole drive isn't taken (a folder on it is). A network share is, if your account can change it: a folder on
+- **Movies and TV folders**, and where downloads go until they're finished: on any drives, downloads beside the movies unless
+  you change it. One can't be inside another. An update leaves the folders you have as they are. A folder Setup makes is yours to change and the PC's other users' to read. One that's already there keeps its own
+  permissions. On a whole drive, Relayarr uses a folder it makes there. A network share is, if your account can change it: a folder on
   a mapped drive is kept as the share's own address. Where an older Couchdog runs on the PC as a Windows service, it's let in
   too, as it reads and changes the same folder.
 - **Ready to install**, with the apps it found on the PC: Sonarr, Radarr, Prowlarr and SABnzbd, by their Windows services,
@@ -355,10 +360,10 @@ Relayarr looks at the apps on every start, and every few minutes. The apps it in
 up; yours it only checks:
 
 - **Its own** (the apps chosen as "Install it"). Before they first start, Relayarr
-  makes the library's folders on its one disk (`tv`, `movies`, `usenet`, `recycle`), and writes SABnzbd's own settings
+  makes the folders for movies, shows, downloads and deleted files, and writes SABnzbd's own settings
   into its `sabnzbd.ini` (its keys, its folders, the `tv` and `movies` categories, the names it's reached by, and
   nothing reachable from outside its machine without the key), changing nothing else in it. Then, through their APIs:
-  - Sonarr and Radarr: their root folder; hardlinks; the recycle bin in `/data/recycle`, kept 7 days; Relayarr's two
+  - Sonarr and Radarr: their root folder; hardlinks; a recycle bin on the same drive, kept 7 days; Relayarr's two
     profiles: "Relayarr HD-1080p", which takes the best copy there is (1080p first, else 720p, else DVD or SD; never
     cinema copies, disc images, remuxes or 4K) and upgrades until WEB 1080p, and "Relayarr 4K", the same with 2160p
     first, upgrading until WEB 2160p; in both, only the title's original language and prefer smaller files (x265)
@@ -399,13 +404,32 @@ profiles, never one of Relayarr's:
 
 A name the app doesn't have is said in the log, and Automatic is used. Automatic is worked out when Relayarr sets the
 apps up, and again every few hours, or at once when that profile is gone: adding a title doesn't read your library. Everything else about adding stays as it was:
-the first root folder, only the seasons asked for (later ones aren't got by themselves), a movie wanted once it's
+the folder picked on Relayarr's page where yours has several (its first, until you pick), only the seasons asked for (later ones aren't got by themselves), a movie wanted once it's
 released.
 
 **Folders for new titles in Relayarr's own Sonarr and Radarr.** New titles go in the folder chosen for them
 (`RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, or Setup's folder). Changing it moves nothing: titles you already have
 stay where they are. Couchdog ignores files outside the folders it was connected with. Until it's connected with the new
 folder, new titles go to one it was connected with, if there is one. Relayarr's page says so, and what to do.
+
+**When a drive is missing.** Relayarr's page names it. Your titles and requests are kept, downloads for it wait, and nothing
+is saved to another drive meanwhile. When the drive is back, Relayarr carries on by itself. Downloads that weren't finished
+start again from the beginning. On Windows, a drive may come back with another letter: the page says how to give it the old
+one. In a container:
+
+- With Docker, Relayarr starts itself again every few minutes to look, as a running container can't see a drive that
+  comes back.
+- Podman won't start a container while a folder it's given is missing. Connect the drive, then start Relayarr again.
+- A Linux desktop adds a drive in `/media/<you>` or `/run/media/<you>` when it's connected. The installer gives Relayarr
+  that whole folder, so the drive is seen as soon as it's back; so are your other drives there. Relayarr installed before
+  0.1.33, or from a copy of this repository, is given the drive itself, and then Docker makes an empty folder in its place
+  when Relayarr starts without it. So there Relayarr doesn't start itself again to look: connect the drive, then restart
+  Relayarr. If the drive comes back with another name (`Films1`), disconnect it, delete the empty folder with its
+  name, and connect it again. Adding the drive to `/etc/fstab`, at a folder of its own such as `/mnt/films`, avoids all of it.
+
+Before going back to Relayarr 0.1.32 or older, connect every drive, and wait until Relayarr's page has nothing to say about
+them: while one is away, its Sonarr or Radarr is set not to import (**Completed Download Handling**), and an older Relayarr
+doesn't turn that on again. An older one also can't be used with movies and TV on two drives.
 
 **Quality profiles in Relayarr's own Sonarr and Radarr.** The titles Relayarr adds get the profile chosen for that
 app: "Relayarr HD-1080p" (1080p) or "Relayarr 4K" (4K when there is one), or any profile you made in the app yourself.
@@ -503,6 +527,10 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_AVOID_OPUS` | `true` to turn down releases with Opus audio, in Relayarr's own profiles, so only in the apps Relayarr runs itself (off by default): see above. |
 | `RELAYARR_SONARR_PROFILE`, `RELAYARR_RADARR_PROFILE` | The quality profile, by name, that the shows and movies Relayarr adds to your own Sonarr and Radarr get; unset, the one most of your titles use: see above. Its page's choice wins. |
 | `RELAYARR_TV_FOLDER`, `RELAYARR_MOVIES_FOLDER`, `RELAYARR_RECYCLE_FOLDER`, `RELAYARR_USENET_FOLDER` | Where in the apps (`/data/tv`, `/data/movies`, `/data/recycle`, `/data/usenet`). |
+| `RELAYARR_DOWNLOADS_FOLDER` | Downloads in a folder of their own, in place of `RELAYARR_USENET_FOLDER`. With it set, deleted files are kept in `Relayarr deleted files` beside the movies folder and beside the TV folder. |
+| `RELAYARR_SONARR_FOLDER`, `RELAYARR_RADARR_FOLDER` | Which of your own Sonarr's and Radarr's folders new titles go in, as the app writes it; unset, its first. Its page's choice wins. |
+| `RELAYARR_STARTS_AGAIN` | `true` where its container is started again whenever it ends, as the compose file has it: Relayarr then ends itself to look for a missing drive. The installer sets it to `false` where the library is on a drive a desktop adds as it's connected. |
+| `MEDIA_MOUNT`, `TV_MOUNT`, `DOWNLOADS_MOUNT` | `rslave` where `MEDIA_DIR`, `TV_DIR` or `DOWNLOADS_DIR` is the folder a desktop adds drives in (`/media/<you>`): Relayarr then sees each come and go. |
 | `USENET_HOST`, `USENET_PORT`, `USENET_SSL`, `USENET_USERNAME`, `USENET_PASSWORD`, `USENET_CONNECTIONS` | Your Usenet provider, before it's given on the page (which wins). |
 | `INDEXER`, `INDEXER_API_KEY`, `INDEXER_URL` | One indexer, by its name in Prowlarr's list (or "Generic Newznab" with its address), before the page's (which win). |
 | `RELAYARR_PORT` | Where it answers over plain HTTP (8789; in its container, inside it). Where it can't be opened, Relayarr doesn't start, and its log says which port. On Windows: [Another port](#another-port). |
@@ -510,7 +538,7 @@ The adapter reads its settings from its environment (`compose.yaml` passes them 
 | `RELAYARR_PUBLISH_APPS`, `RELAYARR_PUBLISH_APPS_HTTPS` | The ports the compose file publishes for them (`8791-8794:8791-8794` and `8795-8798:8795-8798`), and that Open links to: set to match when moving the ports. |
 | `RELAYARR_PUBLISH`, `RELAYARR_PUBLISH_HTTPS` | The ports the compose file publishes on this machine: `8789:8789` (Relayarr's page, plain HTTP; a Couchdog on the same machine may pair here too, once its address is in `RELAYARR_COUCHDOG_ADDRESSES`: see [A Couchdog on the same machine](#a-couchdog-on-the-same-machine)) and `8790:8790` (HTTPS, for Couchdog on another machine). |
 | `RELAYARR_HTTPS`, `RELAYARR_HTTPS_PORT` | Where Couchdog reaches it over HTTPS: on port `8790` by default (`RELAYARR_HTTPS=off` for none; compose publishes the same port unless `RELAYARR_PUBLISH_HTTPS` says otherwise; installed with `install-linux.sh`, set both), with a certificate of its own (RSA 3072, SHA-256), made once and kept, whose check the Connect page shows beside the code for you to compare with what Couchdog shows. Off, only a Couchdog on the same machine pairs with it (in a container, with its address in `RELAYARR_COUCHDOG_ADDRESSES`). mDNS advertises each port with its `tls=`. |
-| `RELAYARR_PATHS` | An override, for setups done by hand: where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's; both start with `/`). `install.sh` writes it itself, as `/data=<your library folder>` under a comment saying so, when it found none of your own apps and Couchdog isn't in a container (it replaces its own line later, never one you wrote). Pairing checks every folder Relayarr keeps titles in is one Couchdog plays from, and says to add it under Plays from in Couchdog's This Couchdog if it isn't. A value that isn't written like that is ignored, not a reason for Relayarr not to start: its home page says which value it ignored and why. |
+| `RELAYARR_PATHS` | An override, for setups done by hand: where Couchdog sees the apps' folders, when that differs: `/data/tv=/media/tv,/data/movies=/media/movies` (the apps' folder, then Couchdog's; both start with `/`). `install.sh` writes it itself, as `/data=<its folder>`, with `/tv` and `/downloads` where they're used, under a comment saying so, when it found none of your own apps and Couchdog isn't in a container (it replaces its own line later, never one you wrote). Pairing checks every folder Relayarr keeps titles in is one Couchdog plays from, and says to add it under Plays from in Couchdog's This Couchdog if it isn't. A value that isn't written like that is ignored, not a reason for Relayarr not to start: its home page says which value it ignored and why. |
 | `RELAYARR_ADOPTS` | `shows=sonarr,films=radarr`: Couchdog ids its sources may take over when pairing, for a Couchdog that already used these same apps by those ids. |
 | `RELAYARR_COUCHDOG_ADDRESSES` | Other Couchdog addresses a pairing may name, separated by commas: `http://192.0.2.10:8797,https://couchdog.example.com:8798`. None by default. Relayarr sends a pairing's events only back to the Couchdog that paired: the address a pairing names must be where its request came from (or a name that resolves to it, looked up once, its events then sent to that address), and a request from Relayarr's own machine may name any of the machine's addresses. An address named here may pair from anywhere (address translation, a pairing made from elsewhere), and a pairing that came through forwarding (`RELAYARR_BEHIND_FORWARDING`) is taken only for one: each a whole scheme, host and port (the port, when left out, is the scheme's own), never a host on any port, and compared with the address Couchdog gives exactly as written (a name stays a name). A pairing refused for it says what it named, where it came from, and points to [A Couchdog on the same machine](#a-couchdog-on-the-same-machine); it doesn't use the code up. Read at start. |
 | `RELAYARR_BEHIND_FORWARDING` | Whether requests reach Relayarr through forwarding, so that where a request came from says nothing of who sent it: `on` behind a reverse proxy (every request), `off` for none. Unset, Relayarr tells by itself: in a container, a request from the container's default gateway is forwarded (a published port reached from its own machine, or a rootless container's port forwarding). A pairing that came through forwarding is taken only for an address `RELAYARR_COUCHDOG_ADDRESSES` names. Read at start. |

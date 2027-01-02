@@ -87,10 +87,24 @@ begin
   Check('library found there', LibraryPermissions('D:\Media', 'S-1-5-21-1', False, False) = '', '');
   Check('library found there beside Couchdog''s service', LibraryPermissions('D:\Media', 'S-1-5-21-1', False, True) = '"D:\Media" /grant "NT SERVICE\Couchdog:(OI)(CI)M"', '');
   Check('library on a share', LibraryPermissions('\\nas\media', 'S-1-5-21-1', True, True) = '', '');
+  // The three folders: a whole drive gets one of its own, downloads are beside the movies but never on another computer, and
+  // none is in another.
+  Check('a folder on a whole drive', (Tidied('C:', 'Movies') = 'C:\Movies') and (Tidied(' C:\ ', 'TV') = 'C:\TV') and (Tidied('C:\Media\', 'TV') = 'C:\Media'), '');
+  Check('downloads beside the movies', (DownloadsFor('D:\Movies') = 'D:\Relayarr downloads') and (DownloadsFor('D:\Media\movies') = 'D:\Media\Relayarr downloads'), '');
+  Check('downloads stay on this PC', DownloadsFor('\\nas\movies') = ExpandConstant('{sd}\Relayarr downloads'), '');
+  Check('beside a share is in it', (Beside('\\nas\movies', 'x') = '\\nas\movies\x') and (Beside('\\nas\media\movies', 'x') = '\\nas\media\x'), '');
+  Check('three apart', FoldersProblem('D:\Movies', 'E:\TV', 'D:\Relayarr downloads') = '', '');
+  Check('two the same', FoldersProblem('D:\Media', 'd:\media', 'D:\x') <> '', '');
+  Check('one in the other', (FoldersProblem('D:\Media', 'D:\Media\TV', 'D:\x') <> '') and (FoldersProblem('D:\Media', 'D:\Media TV', 'D:\x') = ''), '');
+  Check('downloads in the movies', FoldersProblem('D:\Movies', 'E:\TV', 'D:\Movies\new') <> '', '');
+  Check('downloads on another computer', FoldersProblem('D:\Movies', 'E:\TV', '\\nas\new') <> '', '');
   // One they can change, there or not yet, and one they can't.
   Check('a folder of theirs', CanChange(Folder) and CanChange(Folder + '\a\b') and not DirExists(Folder + '\a'), '');
   ForceDirectories(Folder + '\denied');
   Run(ExpandConstant('{sys}\icacls.exe'), '"' + Folder + '\denied" /deny *S-1-1-0:(WD,AD)');
+  Check('beside a folder of theirs', BesideProblem(Folder + '\a') = '', '');
+  Check('beside one that isn''t', Pos(Folder + '\denied.', BesideProblem(Folder + '\denied\a')) > 0, '');
+  Check('a whole share has nothing beside it', BesideProblem('\\nas\movies') = '', '');
   Check('a folder that isn''t', not CanChange(Folder + '\denied') and not CanChange(Folder + '\denied\a'), '');
   SaveStringsToFile(ExpandConstant('{param:result}'), Results, False);
 end;

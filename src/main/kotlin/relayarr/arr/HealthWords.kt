@@ -24,6 +24,11 @@ object HealthWords {
     /** Said when the app has no indexer it can search with: left out while Relayarr's own setup line already says it. */
     fun noIndexer(app: String) = "Can't find ${titles(app)} to download. $app has no indexer."
 
+    /** What [app] says while the folder [whose] saves in is away: the drive is what's wrong. */
+    fun whileAway(whose: String, app: String): List<String> =
+        (if (whose == "SABnzbd") listOf("DownloadClientCheck", "RemotePathMappingCheck") else listOf("RootFolderCheck", "RecyclingBinCheck", "ImportMechanismCheck"))
+            .mapNotNull { said(app, Check(it, null, null), emptyList()) }
+
     /** What [app] gets. */
     private fun titles(app: String) = if (app == "Radarr") "movies" else "shows"
 
@@ -73,14 +78,19 @@ object HealthWords {
      * it, so it's named by where it starts: its letter on Windows, else its folder, or the titles' own on the main drive.
      */
     fun driveNearlyFull(drive: NewTitles.Drive): String? {
-        val (free, total) = drive.disk
-        if (total <= 0 || (free * PERCENT >= total * LOW_PERCENT && free >= LOW_BYTES)) return null
         val starts = drive.path.trimEnd('/', '\\')
-        val name = if (LETTER.matches(starts)) "Drive $starts" else "The drive with ${starts.ifEmpty { drive.folder }}"
+        return driveNearlyFull(starts.ifEmpty { drive.folder }, drive.disk)
+    }
+
+    /** The same of any folder's drive: [where] is the drive's start, or the folder. */
+    fun driveNearlyFull(where: String, disk: relayarr.protocol.Disk): String? {
+        val (free, total) = disk
+        if (total <= 0 || (free * PERCENT >= total * LOW_PERCENT && free >= LOW_BYTES)) return null
+        val name = if (LETTER.containsMatchIn(where)) "Drive ${where.take(2).uppercase()}" else "The drive with $where"
         return "$name is nearly full (${free / GB} GB free). Free up some space there so new downloads fit."
     }
 
-    private val LETTER = Regex("^[A-Za-z]:$")
+    private val LETTER = Regex("^[A-Za-z]:")
 
     private const val GB = 1_000_000_000L
     private const val PERCENT = 100

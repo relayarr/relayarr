@@ -95,7 +95,7 @@ class WindowsTest {
 
         val chosen = Config(mapOf("RELAYARR_WINDOWS" to "1", "RELAYARR_MEDIA" to "D:/Films and TV/"))
         assertEquals("D:\\Films and TV", chosen.appMedia, "one kind of slash: Radarr refuses a root folder with both")
-        assertEquals("D:\\Films and TV\\recycle", chosen.recycleFolder)
+        assertEquals("D:\\Films and TV\\recycle\\movies", chosen.moviesRecycle)
 
         if (!Manifest.windows) {
             val linux = Config(emptyMap())

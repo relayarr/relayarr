@@ -78,8 +78,11 @@ class Admin(
     private val recheck: suspend () -> Unit = {},
     /** Why the last change on the page couldn't be applied, or null. */
     private val lastFailure: () -> String? = { null },
-    /** Why the library's folder can't be used now, or null ([relayarr.Runtime.libraryProblem]). */
-    private val libraryProblem: () -> String? = { null },
+    /** Why the library's folder can't be used now ([relayarr.Runtime.libraryProblems]). */
+    private val libraryProblems: () -> List<String> = { emptyList() },
+    /** The folders that are missing though their drives may not be, and making one of them again. */
+    private val makeable: () -> List<relayarr.Config.Place.Of> = { emptyList() },
+    private val makeAgain: suspend (relayarr.Config.Place.Of) -> Unit = {},
     /** Relayarr's own new release, while there's one ([relayarr.ReleaseCheck]); and whether it's looked for. */
     private val release: () -> relayarr.ReleaseCheck.Release? = { null },
     private val releaseCheckOn: () -> Boolean = { true },
@@ -112,8 +115,10 @@ class Admin(
     private val proxy = AppProxy(upstream, own, runtime, AppLogins(runtime().config.data), settings)
 
     /** Quick settings: the apps' popular settings, each applied as soon as it's changed. */
-    private val appSettings = AppSettings(http, own, runtime, saveProfile = { app, profile ->
-        settings.update { s -> s.copy(apps = s.apps + (app.key to (s.apps[app.key] ?: preset(app)).copy(profile = profile))) }
+    private val appSettings = AppSettings(http, own, runtime, save = { app, change ->
+        settings.update { s -> s.copy(apps = s.apps + (app.key to change(s.apps[app.key] ?: preset(app)))) }
+    }, folderNow = { app ->
+        settings.get().apps[app.key]?.folder ?: Config.FOLDER_SETTING[app.name]?.let { env[it] }
     }, chosenNow = { app ->
         // As the core will have it once rebuilt: the page's choice ("" for Automatic) winning over the environment's.
         (settings.get().apps[app.key]?.profile ?: Config.PROFILE_SETTING[app.name]?.let { env[it] })?.trim()?.ifEmpty { null }
@@ -312,6 +317,13 @@ class Admin(
                 call.respondRedirect("/?saved=${if (done != true) "repairing" else if (added) "added" else "repaired"}&app=${app.key}")
             }
         }
+        post("/folders/again") {
+            signedInOr {
+                val named = call.receiveParameters()["of"]
+                relayarr.Config.Place.Of.entries.firstOrNull { it.name == named }?.let { makeAgain(it) }
+                call.respondRedirect("/")
+            }
+        }
         post("/apps/retry") {
             signedInOr {
                 // Setup again now, as on a start, in the current core's work: a settings change ends it with the rest.
@@ -438,11 +450,13 @@ class Admin(
         get("/connect/code") {
             signedInOr {
                 val (code, until) = connector.pairings.currentCode()
+                val here = isHere(couchdogHereFor())
                 call.respondText(
                     buildJsonObject {
                         put("code", code)
                         put("minutes", minutesLeft(until))
                         put("paired", connector.pairings.pairings.isNotEmpty())
+                        put("here", here)
                     }.toString(),
                     ContentType.Application.Json,
                 )
@@ -578,7 +592,15 @@ class Admin(
 
     /** The last change on the page that couldn't be applied, said at the top of each page until one is. */
     private fun failureNotice(): String = lastFailure()?.let { Ui.notice("error", "Couldn't apply your last change. Relayarr is still using the settings from before.") }.orEmpty() +
-        libraryProblem()?.let { Ui.notice("error", it) }.orEmpty()
+        libraryProblems().joinToString("") { Ui.notice("error", it) } +
+        // Never by itself: a folder made where a drive was would hide that it's away.
+        makeable().joinToString("") { """<form method="post" action="/folders/again" class="notice quiet banner"><span>Did you delete or empty your ${folderName(it)} folder, or put in a new drive? Relayarr makes the folder again, and saves there from then on. If its drive is only disconnected, connect it instead.</span><button name="of" value="${it.name}">Make it again</button></form>""" }
+
+    private fun folderName(of: relayarr.Config.Place.Of) = when (of) {
+        relayarr.Config.Place.Of.MOVIES -> "movies"
+        relayarr.Config.Place.Of.SHOWS -> "TV"
+        relayarr.Config.Place.Of.DOWNLOADS -> "downloads"
+    }
 
     /** Who's asking: the address the connection came from (never a header it could set itself). */
     private fun RoutingContext.client(): String = call.request.local.remoteAddress
@@ -717,7 +739,7 @@ ${Ui.field("Password", "password", type = "password", attrs = "autocomplete=\"of
         val url = form["${app.key}.url"]?.trim()?.trimEnd('/')?.ifEmpty { null } ?: before.url
         // A key left blank keeps the one saved only for the address it was saved with: never sent to a new one.
         val key = form["${app.key}.apiKey"]?.trim()?.ifEmpty { null } ?: before.apiKey?.takeIf { url == before.url }
-        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, before.profile)
+        return AppChoice(if (mode == AppChoice.MINE) AppChoice.MINE else AppChoice.OWN, url, key, before.profile, before.folder)
     }
 
     /** Each of the household's own apps among [chosen], tested as Continue does: null for the ones Relayarr installs. */
@@ -845,6 +867,8 @@ ${Ui.field("API key", "${app.key}.apiKey", null, type = "password", attrs = keyA
                 when (val st = own.status(app)) {
                     OwnApps.Status.Running -> AppState("ok", "Working", where)
                     OwnApps.Status.Starting -> AppState("busy", "Starting", where)
+                    // What that means, and what to do, is said at the top of the page.
+                    OwnApps.Status.Waiting -> AppState("warn", "Waiting for its folder", where)
                     is OwnApps.Status.Downloading -> AppState("busy", "Downloading", "Downloading ${st.what}${st.percent?.let { " · $it%" } ?: ""}")
                     is OwnApps.Status.Unpacking -> AppState("busy", "Installing", "Installing ${st.what}")
                     is OwnApps.Status.Restarting -> AppState("warn", "Restarting", OwnApps.stopped(app))
@@ -975,6 +999,7 @@ ${appDetails(app)}
                     is OwnApps.Status.Unpacking -> { put("state", "installing"); put("said", "Installing ${st.what}") }
                     OwnApps.Status.Running -> { put("state", "running"); put("said", "Installed by Relayarr · ${Manifest.apps[app.key]?.version.orEmpty()}") }
                     OwnApps.Status.Starting -> { put("state", "starting"); put("said", "Starting ${app.title}") }
+                    OwnApps.Status.Waiting -> { put("state", "waiting"); put("said", "Waiting for its folder") }
                     is OwnApps.Status.Restarting -> { put("state", "restarting"); put("said", OwnApps.stopped(app)) }
                     is OwnApps.Status.Failed -> { put("state", "failed"); put("said", st.said) }
                     is OwnApps.Status.Refused -> { put("state", "refused"); put("said", st.said) }
@@ -1180,9 +1205,7 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         val (code, until) = connector.pairings.currentCode()
         val minutes = minutesLeft(until)
         val name = esc(settings.get().name ?: runtime().config.name)
-        // Through a proxy, the host is the proxy's own, or whatever it says it is.
-        val forwarded = relayarr.pairing.CouchdogHere.FORWARDED.any { call.request.headers[it] != null }
-        val here = if (forwarded) null else couchdogHere(call.request.host())
+        val here = couchdogHereFor()
         // By Couchdog's own names for its pages. While it's being set up it has no Sources yet, but a page that asks for the code.
         val sources = "In Couchdog, go to <b>You › This Couchdog › Sources</b>. Choose <b>Add a source</b>, then <b>$name</b>, and enter this code."
         val way = when {
@@ -1193,11 +1216,18 @@ ${if (refused != null) """<p class="tested error" data-result>${esc(refused)}</p
         return """
 ${if (big) "" else """<p class="line">${Ui.dot("idle")}<span>Not connected</span></p>"""}
 <p class="${if (big) "lead" else "quiet"}">$way</p>
-<div class="pairing"><span class="code" id="code" data-code>${PairingCode.markup(code)}</span>
+<div class="pairing" data-here="${isHere(here)}"><span class="code" id="code" data-code>${PairingCode.markup(code)}</span>
 <div class="line"><button type="button" data-copy="code">Copy</button>${here?.let { """<a class="button${if (big) "" else " primary"}" href="${esc(it.address(call.request.host()))}" target="_blank" rel="noopener">Open Couchdog</a>""" } ?: ""}</div>
 <p class="quiet" data-minutes${if (minutes > SOON) " hidden" else ""}>${codeLasts(minutes)}</p></div>
 ${notListed(name)}"""
     }
+
+    /** The Couchdog on this computer, for whoever asks: none through a proxy, whose host is its own, or whatever it says it is. */
+    private suspend fun RoutingContext.couchdogHereFor(): relayarr.pairing.CouchdogHere.Found? =
+        if (relayarr.pairing.CouchdogHere.FORWARDED.any { call.request.headers[it] != null }) null else couchdogHere(call.request.host())
+
+    /** How that Couchdog is, for an open page to see that it's changed (CONNECT_SCRIPT). */
+    private fun isHere(here: relayarr.pairing.CouchdogHere.Found?) = if (here == null) "" else if (here.settingUp) "setting-up" else "set-up"
 
     /** For a Couchdog that doesn't list Relayarr ([name]): its address, and the check Couchdog shows over HTTPS. */
     private fun RoutingContext.notListed(name: String): String {
@@ -1480,12 +1510,14 @@ document.addEventListener('change', e => { const f = e.target.closest('form.sett
 document.addEventListener('submit', e => { if (e.target.matches('form.setting')) { e.preventDefault(); apply(e.target); } });
 document.addEventListener('change', e => { if (e.target.matches('[data-autosubmit]')) e.target.form.submit(); });"""
 
-        /** Keeps the pairing code current, and loads the page again once Couchdog connects or disconnects. */
+        /** Keeps the pairing code current, and loads the page again once Couchdog connects, disconnects, is found here or has been set up. */
         private const val CONNECT_SCRIPT = COPY_SCRIPT + """
 setInterval(async () => { try {
   const j = await (await fetch('/connect/code', { headers: { Accept: 'application/json' } })).json();
   const code = document.querySelector('[data-code]');
   if (j.paired === !!code) return location.reload();
+  const here = document.querySelector('[data-here]');
+  if (here && j.here && j.here !== here.dataset.here) return location.reload();
   if (code && code.textContent !== j.code) code.replaceChildren(...[j.code.slice(0, 3), 'dash', j.code.slice(3)].map(p => { const s = document.createElement('span'); if (p === 'dash') { s.className = 'code-dash'; s.setAttribute('aria-hidden', 'true'); } else s.textContent = p; return s; }));
   if (code) { const soon = document.querySelector('[data-minutes]'); soon.hidden = j.minutes > $SOON; soon.textContent = 'New code in ' + j.minutes + ' min'; }
 } catch (_) {} }, 5000);"""

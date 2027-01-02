@@ -1,10 +1,11 @@
 #!/bin/sh
 # Installs Relayarr for whoever runs this on their Mac, or updates it, from the unpacked package this is in
 # (mac/build-package.sh; install-mac.sh downloads and checks it, then runs this): as themselves, never with sudo, and safe
-# to run again. What Relayarr and its apps keep is never changed. A first install asks which folder the library is in, and
-# looks for Sonarr, Radarr, Prowlarr and SABnzbd already running on this Mac, so Relayarr's page offers them.
+# to run again. What Relayarr and its apps keep is never changed. A first install asks which folders movies, shows and downloads
+# go in, and looks for Sonarr, Radarr, Prowlarr and SABnzbd already running on this Mac, so Relayarr's page offers them.
 #
-# RELAYARR_MEDIA, in its environment, is a first install's library folder, and then it isn't asked for.
+# RELAYARR_MOVIES_FOLDER, RELAYARR_TV_FOLDER and RELAYARR_DOWNLOADS_FOLDER, in its environment, are a first install's folders, or
+# RELAYARR_MEDIA the one all of them are in: then none is asked for.
 set -eu
 # macOS's own programs, never another by the same name first on the PATH of whoever runs this.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -27,6 +28,15 @@ setting() {
     set_to=$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$settings" 2> /dev/null | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' | tail -n 1)
     printf '%s\n' "${set_to:-$2}"
 }
+# The settings that say where movies, shows and downloads are: an install from before has one folder for all of them, the first.
+library_settings() {
+    if [ -n "$(setting RELAYARR_MEDIA '')" ] || [ -z "$(setting RELAYARR_MOVIES_FOLDER '')" ]; then echo RELAYARR_MEDIA; fi
+    for one in RELAYARR_MOVIES_FOLDER RELAYARR_TV_FOLDER RELAYARR_DOWNLOADS_FOLDER; do
+        [ -z "$(setting $one '')" ] || echo $one
+    done
+}
+# What the folder in setting $1 is called.
+called() { case $1 in RELAYARR_MEDIA) echo library ;; RELAYARR_MOVIES_FOLDER) echo movies ;; RELAYARR_TV_FOLDER) echo TV ;; *) echo downloads ;; esac; }
 # $1's real path, every link in it followed, as far as it exists. Fails for one that can't be known: through a link to nothing,
 # or back out of a folder that isn't there, or one that isn't a whole path.
 real() {
@@ -65,7 +75,7 @@ for folder in "$data" "$data/logs" "$agents"; do
 done
 chmod 700 "$data"
 
-# -- The library folder, on a first install ----------------------------------------------------------------------------
+# -- The folders, on a first install ----------------------------------------------------------------------------
 # $media as a whole path: what Finder gives a folder dragged to Terminal, or ~/ for the home folder.
 tidy_media() {
     case $media in "'"*"'") media=${media#?}; media=${media%?} ;; esac
@@ -79,14 +89,15 @@ holds_settings() {
     done
     return 1
 }
-# Why $media can't be the library folder; nothing when it can.
+# Why $media can't be one of them, $1 being one to suggest ($HOME/Media without); nothing when it can.
 media_problem() {
-    case $media in /*) ;; *) echo "Give the whole path of a folder, such as $HOME/Media."; return ;; esac
+    such=${1:-$HOME/Media}
+    case $media in /*) ;; *) echo "Give the whole path of a folder, such as $such."; return ;; esac
     lower=$(printf '%s' "$media" | tr '[:upper:]' '[:lower:]')
     home=$(printf '%s' "$HOME" | tr '[:upper:]' '[:lower:]')
     case $lower in
-        / | /volumes | "$home" | "$home/library" | "$home/.config") echo "Choose a folder just for your library, such as $HOME/Media."; return ;;
-        "$home/movies") echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $HOME/Media."; return ;;
+        / | /volumes | "$home" | "$home/library" | "$home/.config") echo "Choose a folder just for your library, such as $such."; return ;;
+        "$home/movies") echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $such."; return ;;
         /volumes/*/*)
             volume=${media#/*/}
             [ -d "/Volumes/${volume%%/*}" ] || { echo "The drive ${volume%%/*} isn't connected. Connect it, or choose another folder."; return; }
@@ -94,13 +105,13 @@ media_problem() {
         /volumes/*) echo "Choose a folder on that drive, not the whole drive, such as $media/Media."; return ;;
     esac
     if { [ -e "$media" ] || [ -L "$media" ]; } && [ ! -d "$media" ]; then echo "$media isn't a folder. Choose a folder."; return; fi
-    whole=$(real "$media") || { echo "Give the whole path of a folder, such as $HOME/Media."; return; }
+    whole=$(real "$media") || { echo "Give the whole path of a folder, such as $such."; return; }
     # The home folder, or one that has it in it, however it's given.
-    if inside "$(real "$HOME")" "$whole"; then echo "Choose a folder just for your library, such as $HOME/Media."; return; fi
+    if inside "$(real "$HOME")" "$whole"; then echo "Choose a folder just for your library, such as $such."; return; fi
     # Nor one that has other programs' settings in it, which the apps are never let into (MacApart).
-    if holds_settings; then echo "Choose a folder just for your library, such as $HOME/Media."; return; fi
-    if [ "$whole" -ef "$HOME/Movies" ]; then echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $HOME/Media."; return; fi
-    if inside "$whole" "$data"; then echo "$media is in Relayarr's own folder. Choose another folder, such as $HOME/Media."; return; fi
+    if holds_settings; then echo "Choose a folder just for your library, such as $such."; return; fi
+    if [ "$whole" -ef "$HOME/Movies" ]; then echo "The Mac's TV app keeps its own folder in Movies. Choose another folder, such as $such."; return; fi
+    if inside "$whole" "$data"; then echo "$media is in Relayarr's own folder. Choose another folder, such as $such."; return; fi
     case $whole in
         /Volumes/*/*) ;;
         /Volumes/*) echo "Choose a folder on that drive, not the whole drive, such as $whole/Media."; return ;;
@@ -113,59 +124,143 @@ media_problem() {
         if [ "${nearest#/Volumes/}" != "$nearest" ] && mount | grep "^$drive on .*read-only" > /dev/null; then
             echo "This Mac can read that drive but not write to it. Drives formatted for Windows (NTFS) are like that. Choose a folder on another drive."
         else
-            echo "Can't write in $nearest. Choose another folder, such as $HOME/Media."
+            echo "Can't write in $nearest. Choose another folder, such as $such."
         fi
     fi
 }
 
+# $1 and $2 as they really are, whatever links are in them.
+within() { inside "$(real "$1" || echo "$1")" "$(real "$2" || echo "$2")"; }
+# Whether $media is on another computer: a shared folder's drive is named by it.
+far() {
+    there=$(real "$media" || echo "$media")
+    until [ -d "$there" ]; do there=${there%/*}; there=${there:-/}; done
+    case $(df -P "$there" 2> /dev/null | awk 'NR == 2 {print $1}') in //* | *:/*) ;; *) return 1 ;; esac
+}
+# Why $media can't be folder $1 (movies, tv or downloads), beside those chosen already.
+problem_as() {
+    case $1 in
+        tv)
+            if within "$media" "$movies" && within "$movies" "$media"; then echo "Choose a different folder for TV. In the same one, Couchdog couldn't tell movies from shows."; return; fi
+            if within "$media" "$movies" || within "$movies" "$media"; then echo "Choose a folder for TV that isn't inside your movies folder, or around it. Couchdog would find the same files twice."; return; fi
+            ;;
+        downloads)
+            for other in "$movies" "$tv"; do
+                if within "$media" "$other" || within "$other" "$media"; then echo "Choose a downloads folder that isn't your movies or TV folder, or inside one. Couchdog would show downloads that aren't finished."; return; fi
+            done
+            if far; then echo "Choose a downloads folder on a drive in this Mac. Finished downloads are then moved to your movies and TV folders."; return; fi
+            ;;
+    esac
+    problem=$(media_problem "$HOME/Media/$(named "$1")")
+    if [ -z "$problem" ] && [ "$1" != downloads ]; then
+        # Deleted files are kept beside it.
+        beside=$(real "$media")
+        beside=${beside%/*}
+        until [ -d "${beside:-/}" ]; do beside=${beside%/*}; done
+        [ -w "${beside:-/}" ] || problem="Relayarr keeps deleted files beside this folder, and can't write in ${beside:-/}. Choose another folder, such as $HOME/Media/$1."
+    fi
+    echo "$problem"
+}
+named() { case $1 in downloads) echo "Relayarr downloads" ;; *) echo "$1" ;; esac; }
+# $media as it's to be: a folder for $1 on a drive chosen whole.
+on_drive() {
+    case $media in
+        /Volumes/*/*) ;;
+        /Volumes/*) [ ! -d "$media" ] || case $1 in movies) media=$media/Movies ;; tv) media=$media/TV ;; *) media="$media/Relayarr downloads" ;; esac ;;
+    esac
+}
+# Where downloads go for the movies folder: beside it, so finishing one is only a move; on this Mac, in any case.
+downloads_for_movies() {
+    media=$movies
+    if far; then echo "$HOME/Media/Relayarr downloads"; else echo "${movies%/*}/Relayarr downloads"; fi
+}
+# Asks for folder $1 until one will do, $2 being the one Return takes: in $media.
+ask_for() {
+    while :; do
+        printf 'Folder: '
+        # Without -r: a folder dragged here has a backslash before each space.
+        # shellcheck disable=SC2162
+        read media < /dev/tty || fail "Couldn't install Relayarr. No folder was chosen."
+        media=${media:-$2}
+        tidy_media
+        given=$media
+        on_drive "$1"
+        problem=$(problem_as "$1")
+        [ -n "$problem" ] || break
+        echo "$problem"
+    done
+    [ "$given" = "$media" ] || echo "That's a whole drive, so Relayarr uses a folder on it: $media"
+    # As it is, where it goes through . or .. (a link is kept: it may be moved on purpose).
+    case $media/ in */./* | */../*) media=$(real "$media") ;; esac
+    echo
+}
+
+movies='' tv='' downloads=''
 if [ ! -f "$settings" ]; then
     media=${RELAYARR_MEDIA:-}
     if [ -n "$media" ]; then
         tidy_media
         problem=$(media_problem)
         [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
-    elif [ -t 1 ] && (: < /dev/tty) 2> /dev/null; then
+    elif [ -z "${RELAYARR_MOVIES_FOLDER:-}${RELAYARR_TV_FOLDER:-}" ] && [ -t 1 ] && (: < /dev/tty) 2> /dev/null; then
         echo
-        echo "Which folder should your movies and shows go in?"
-        echo "Press Return to use $HOME/Media, or drag a folder here from Finder, then press Return."
-        while :; do
-            printf 'Folder: '
-            # Without -r: a folder dragged here has a backslash before each space.
-            # shellcheck disable=SC2162
-            read media < /dev/tty || fail "Couldn't install Relayarr. No folder was chosen."
-            media=${media:-$HOME/Media}
-            tidy_media
-            problem=$(media_problem)
-            [ -n "$problem" ] || break
-            echo "$problem"
-        done
+        echo "Which folder should your movies go in? Files already in it stay as they are."
+        echo "Press Return to use $HOME/Media/movies, or drag a folder here from Finder, then press Return."
+        ask_for movies "$HOME/Media/movies"
+        movies=$media
+        tv=$HOME/Media/tv
+        # Beside the movies, where that's elsewhere.
+        [ "${movies%/*}" = "$HOME/Media" ] || tv=${movies%/*}/TV
+        echo "Which folder should your TV shows go in? It can be on another drive."
+        echo "Press Return to use $tv."
+        ask_for tv "$tv"
+        tv=$media
+        downloads=$(downloads_for_movies)
+        echo "Where should downloads go until they're finished? It's quickest on the same drive as your movies."
+        echo "Press Return to use $downloads."
+        ask_for downloads "$downloads"
+        downloads=$media
+        echo "If you already have Sonarr or Radarr, they keep their own folders. These are only for apps Relayarr installs."
         echo
     else
-        media=$HOME/Media
-        problem=$(media_problem)
-        [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
+        for each in movies tv downloads; do
+            case $each in
+                movies) media=${RELAYARR_MOVIES_FOLDER:-$HOME/Media/movies} ;;
+                tv) media=${RELAYARR_TV_FOLDER:-$HOME/Media/tv} ;;
+                *) downloads=$(downloads_for_movies); media=${RELAYARR_DOWNLOADS_FOLDER:-$downloads} ;;
+            esac
+            tidy_media
+            on_drive $each
+            problem=$(problem_as $each)
+            [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
+            case $media/ in */./* | */../*) media=$(real "$media") ;; esac
+            case $each in movies) movies=$media ;; tv) tv=$media ;; *) downloads=$media ;; esac
+        done
     fi
     # As it is, where it goes through . or .. (a link is kept: it may be moved on purpose).
     case $media/ in */./* | */../*) media=$(real "$media") ;; esac
 else
-    # One changed there since. Not whether its drive is connected, which it needn't be to install again.
-    media=$(setting RELAYARR_MEDIA "$HOME/Media")
-    case $media in
-        /*) ;;
-        *)
-            given=$media
-            tidy_media
-            case $media in /*) ;; *) media=$HOME/Media ;; esac
-            fail "Couldn't install Relayarr. Your library folder in $settings is $given, which isn't a whole path. Write the whole path there, such as RELAYARR_MEDIA=$media, then install again."
-            ;;
-    esac
-    if whole=$(real "$media"); then
-        if inside "$whole" "$data"; then
-            fail "Couldn't install Relayarr. Your library folder, $media, is in Relayarr's own folder. Choose another in $settings (RELAYARR_MEDIA)."
-        elif holds_settings; then
-            fail "Couldn't install Relayarr. Your library folder, $media, has other programs' settings in it. Choose another in $settings (RELAYARR_MEDIA)."
+    # Any changed there since. Not whether its drive is connected, which it needn't be to install again.
+    for name in $(library_settings); do
+        media=$(setting "$name" "$HOME/Media")
+        what="Your $(called "$name") folder"
+        case $media in
+            /*) ;;
+            *)
+                given=$media
+                tidy_media
+                case $media in /*) ;; *) media=$HOME/Media ;; esac
+                fail "Couldn't install Relayarr. $what in $settings is $given, which isn't a whole path. Write the whole path there, such as $name=$media, then install again."
+                ;;
+        esac
+        if whole=$(real "$media"); then
+            if inside "$whole" "$data"; then
+                fail "Couldn't install Relayarr. $what, $media, is in Relayarr's own folder. Choose another in $settings ($name)."
+            elif holds_settings; then
+                fail "Couldn't install Relayarr. $what, $media, has other programs' settings in it. Choose another in $settings ($name)."
+            fi
         fi
-    fi
+    done
 fi
 
 # Where it listens: every address, unless they've chosen one.
@@ -346,7 +441,13 @@ if [ ! -f "$settings" ]; then
         umask 077
         {
             echo "# Relayarr's settings on this Mac, read when it starts. Install Relayarr again to have it start with a change."
-            echo "RELAYARR_MEDIA=$media"
+            if [ -n "$movies" ]; then
+                echo "RELAYARR_MOVIES_FOLDER=$movies"
+                echo "RELAYARR_TV_FOLDER=$tv"
+                echo "RELAYARR_DOWNLOADS_FOLDER=$downloads"
+            else
+                echo "RELAYARR_MEDIA=$media"
+            fi
             find_app Sonarr 8989
             find_app Radarr 7878
             find_app Prowlarr 9696
@@ -418,8 +519,10 @@ if [ -n "$address" ]; then
     echo "  http://$address:$port${code:+/welcome?code=$code}"
 fi
 echo
-echo "Your library folder:"
-echo "  $(setting RELAYARR_MEDIA "$HOME/Media")"
+for name in $(library_settings); do
+    echo "Your $(called "$name") folder:"
+    echo "  $(setting "$name" "$HOME/Media")"
+done
 
 # What keeps it running with nobody at the Mac: it starts when they sign in, so an update of macOS that restarts the Mac,
 # or a power cut, stops it until someone does. Only what this Mac doesn't do yet is said.

@@ -144,10 +144,14 @@ class NewTitlesTest {
     }
 
     @Test
-    fun `the household's own app keeps its first folder`() = runTest {
+    fun `the household's own app keeps its first folder, unless another of its own is picked`() = runTest {
         val titles = NewTitles(radarr(old, new), PathMap(), without = playing(new))
         assertEquals(old, titles.folder())
         assertNull(titles.waiting())
+        val picked = NewTitles(radarr(old, new), PathMap(), picked = "d:\\movies\\")
+        assertEquals(new, picked.folder())
+        assertEquals("D:\\", picked.drive()!!.path, "the drive being filled is that one")
+        assertEquals(old, NewTitles(radarr(old), PathMap(), picked = new).folder(), "one it no longer has is never added to theirs")
     }
 
     @Test

@@ -251,7 +251,7 @@ function Assert-RunsAsMe {
     Check 'its tasks are registered' ((Get-Mine) -eq 2)
     Check 'there is no service' (-not (Get-Service Relayarr -ErrorAction SilentlyContinue))
     Check 'its data is in the profile' (Test-Path "$data\logs\relayarr.log")
-    Check 'with the library folder Setup suggests' ((Get-Content "$data\relayarr.env") -match '^RELAYARR_MEDIA=')
+    Check 'with the folders Setup suggests' ((Get-Content "$data\relayarr.env") -match '^(RELAYARR_MEDIA|RELAYARR_MOVIES_FOLDER) *=')
 }
 
 # Open, Restart, Show log and Reset password, theirs alone, and what each opens is there.
@@ -593,7 +593,12 @@ function Add-CouchdogService {
     sc.exe config Couchdog obj= 'NT SERVICE\Couchdog' | Out-Null
     if ($LASTEXITCODE) { throw 'FAILED: a service to stand in for Couchdog' }
 }
-function Get-Library([string]$Data) { @(Get-Content "$Data\relayarr.env") -match '^RELAYARR_MEDIA=' | ForEach-Object { $_ -replace '^[^=]+=', '' } }
+# The folder movies, shows and downloads all go in, as Setup offers them (and an older one had it).
+function Get-Library([string]$Data) {
+    $set = @(Get-Content "$Data\relayarr.env")
+    $set -match '^RELAYARR_MEDIA=' | ForEach-Object { $_ -replace '^[^=]+=', '' }
+    $set -match '^RELAYARR_MOVIES_FOLDER=' | ForEach-Object { Split-Path ($_ -replace '^[^=]+=', '') }
+}
 # What an account can do with FILE and its folder: read it, change it, add one beside it, take that away. By a service run as it.
 function Test-AsService([string]$Service, [string]$File) {
     $dir = 'C:\probe'; New-Item -ItemType Directory -Force $dir | Out-Null
@@ -766,9 +771,13 @@ try {
             # A library folder they set by hand, written as Relayarr can read it, is the one an update keeps.
             $moved = "$env:SystemDrive\Elsewhere"
             New-Item -ItemType Directory $moved | Out-Null
-            (Get-Content "$data\relayarr.env") -replace '^RELAYARR_MEDIA=.*', "RELAYARR_MEDIA = `"$moved`"" | Set-Content "$data\relayarr.env"
+            $line = "RELAYARR_MOVIES_FOLDER = `"$moved`""
+            (Get-Content "$data\relayarr.env") -replace '^RELAYARR_MOVIES_FOLDER=.*', $line | Set-Content "$data\relayarr.env"
             Check 'Setup runs over it' ((Invoke-Exe $Setup $silent) -eq 0)
-            Check 'and keeps the library folder they set' ("$(Get-Library $data)" -eq $moved)
+            Check 'and keeps the folder they set, as they wrote it' ((Get-Content "$data\relayarr.env") -contains $line)
+            Check 'and one whose drive is away doesn''t stop it' ($(
+                (Get-Content "$data\relayarr.env") -replace '^RELAYARR_TV_FOLDER=.*', 'RELAYARR_TV_FOLDER=Q:\TV' | Set-Content "$data\relayarr.env"
+                (Invoke-Exe $Setup $silent) -eq 0 -and (Get-Content "$data\relayarr.env") -contains 'RELAYARR_TV_FOLDER=Q:\TV'))
             Assert-RunsAsMe
             Check 'its data is kept' (Test-Path "$data\kept.txt")
             Check 'it stops when asked to' ((Get-Content "$data\logs\relayarr.log" -Raw) -match '\[starter\] Stopped')
@@ -1275,11 +1284,11 @@ try {
             Invoke-Exe "$program\unins000.exe" $silent | Out-Null
             Wait-Until 'it uninstalls' 90 { -not (Test-Path $program) }
             Remove-Item -Recurse -Force $library, $data
-            New-Item -ItemType Directory $library | Out-Null
+            New-Item -ItemType Directory "$library\movies" | Out-Null
             icacls $library /inheritance:r /grant "*${sid}:(OI)(CI)F" '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-            Set-Content "$library\found.txt" 'mine'
+            Set-Content "$library\movies\found.txt" 'mine'
             Check 'Setup takes the one that is there' ((Invoke-Exe $Setup $silent) -eq 0)
-            Check 'which Couchdog''s service can change too' ((Test-AsService 'Couchdog' "$library\found.txt") -eq $everything)
+            Check 'which Couchdog''s service can change too' ((Test-AsService 'Couchdog' "$library\movies\found.txt") -eq $everything)
             Check 'and nobody else was let in' ((icacls $library | Out-String) -notmatch 'Users:')
             sc.exe delete Couchdog | Out-Null
         }

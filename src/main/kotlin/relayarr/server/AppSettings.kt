@@ -11,6 +11,7 @@ import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.arr.AddProfile
 import relayarr.arr.ApiClient
+import relayarr.arr.NewTitles
 import relayarr.arr.arr
 import relayarr.arr.get
 import relayarr.arr.int
@@ -21,21 +22,25 @@ import relayarr.popular.SabSettings
 import relayarr.popular.apply
 import relayarr.popular.reason
 import relayarr.server.Ui.esc
+import relayarr.settings.AppChoice
 import relayarr.setup.ArrRecipe
+import relayarr.source.PathMap
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * The apps' popular settings, Quick settings on the home page and the first run's last step: each shows its value as
  * read from the app now, and is changed only when it's changed there, never by Relayarr by itself. The household's own apps get the same
  * settings, locked until they allow Relayarr to change that app ([allowed]): a change here overwrites what they set
- * there. Which profile what Relayarr adds gets is Relayarr's own choice, never locked.
+ * there. Which profile what Relayarr adds gets, and which folder, is Relayarr's own choice, never locked.
  */
 internal class AppSettings(
     private val http: HttpClient,
     private val own: OwnApps,
     private val runtime: () -> Core,
-    /** The profile the titles Relayarr adds to the household's [OwnApp] get, as chosen here: "" for Automatic. */
-    private val saveProfile: (OwnApp, String) -> Unit,
+    /** Keeps what's chosen here of Relayarr's own for [OwnApp]: the profile what it adds gets ("" for Automatic), and the folder. */
+    private val save: (OwnApp, (AppChoice) -> AppChoice) -> Unit,
+    /** The folder chosen for new titles in the household's [OwnApp] now, as [chosenNow] is for the profile. */
+    private val folderNow: (OwnApp) -> String? = { null },
     /**
      * The profile chosen for [OwnApp] now, by name (null for Automatic), as saved this moment: the core is rebuilt
      * for a new choice in the background, so the page shown after choosing goes by this.
@@ -84,14 +89,20 @@ internal class AppSettings(
 
     /** Applies [setting] of [app] as [form] gives it, and says how it went. */
     suspend fun apply(app: OwnApp, setting: String, form: Parameters): Applied {
-        if (setting != PROFILE && locked(app)) return Applied(app.title, setting, emptyList(), kept = "Nothing was changed. First, allow changes to your ${app.title}.")
+        if (setting != PROFILE && setting != FOLDER && locked(app)) return Applied(app.title, setting, emptyList(), kept = "Nothing was changed. First, allow changes to your ${app.title}.")
         val result = when (app) {
             OwnApp.SONARR, OwnApp.RADARR -> {
                 val client = arrClient(app) ?: return Applied(app.title, setting, emptyList(), cannot = "${app.title} isn't set up.")
                 if (setting == PROFILE) {
                     val picked = form["profile"]?.trim().orEmpty()
-                    saveProfile(app, picked)
+                    save(app) { it.copy(profile = picked) }
                     return Applied(app.title, setting, listOf(if (picked.isEmpty()) "give what it adds the profile most of your titles use" else "give what it adds the profile \"$picked\""))
+                }
+                if (setting == FOLDER) {
+                    val picked = form["folder"]?.trim().orEmpty()
+                    if (own.runs(app) || picked !in NewTitles(client, PathMap()).folders().all) return Applied(app.title, setting, emptyList(), cannot = "${app.title} has no folder $picked.")
+                    save(app) { it.copy(folder = picked) }
+                    return Applied(app.title, setting, listOf("put new titles in $picked"))
                 }
                 val format = ArrSettings.Format.entries.firstOrNull { it.key == setting } ?: return Applied(app.title, setting, emptyList(), cannot = "${app.title} has no such setting.")
                 // A rule the household made itself is changed in its own app: a switch sent anyway leaves it as it is.
@@ -207,6 +218,12 @@ internal class AppSettings(
             form(app, PROFILE, Ui.row("Profile", "Automatic chooses the one most of your $titles use.",
                 """<select name="profile" aria-label="Profile for new $titles">${Ui.options(options, selected)}</select>"""), applied)
         }
+        // Of their own folders, which one new titles go in: Relayarr's own apps have the one chosen for them.
+        val folders = if (own.runs(app)) null else NewTitles(client, PathMap(), picked = folderNow(app)).folders().takeIf { it.all.size > 1 }
+        val folderRow = folders?.let {
+            form(app, FOLDER, Ui.row("Folder", "Where new $titles go.",
+                """<select name="folder" aria-label="Folder for new $titles">${Ui.options(it.all.map { f -> f to f }, it.used)}</select>"""), applied)
+        }.orEmpty()
         val states = ArrSettings.Format.entries.associateWith { settings.read(it) }
         val formats = ArrSettings.Format.entries.joinToString("") { format ->
             val state = states.getValue(format)
@@ -221,7 +238,7 @@ internal class AppSettings(
             }
         }
         val whose = if (own.runs(app)) "${app.title}, installed by Relayarr" else "your ${app.title}"
-        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Movies" else "Shows"} <span>· $whose</span></h4>$profileRow${allowRow(app, lock)}$formats</div>"""
+        """<div class="box" id="${app.key}-settings"><h4>${if (app == OwnApp.RADARR) "Movies" else "Shows"} <span>· $whose</span></h4>$folderRow$profileRow${allowRow(app, lock)}$formats</div>"""
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -252,6 +269,7 @@ internal class AppSettings(
     companion object {
         private val log = LoggerFactory.getLogger(AppSettings::class.java)
         const val PROFILE = "profile"
+        const val FOLDER = "folder"
         const val SPEED = "speed"
         const val REMOVE_FAILED = "removefailed"
         private val READ = 6.seconds

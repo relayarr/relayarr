@@ -163,6 +163,12 @@ refused "$work/link to Library" "Choose a folder just for your library"
 refused "$account" "Choose a folder just for your library"
 refused /Users "Choose a folder just for your library"
 refused /System/Media "Can't write in /System."
+# One they can write in, in one they can't.
+mkdir -p "$work/theirs/Movies"
+chmod 555 "$work/theirs"
+if said=$(RELAYARR_MEDIA='' RELAYARR_MOVIES_FOLDER="$work/theirs/Movies" as_whoever 2>&1); then fail "installed with nowhere for deleted films"; fi
+has "$said" "can't write in $work/theirs." || has "$said" "can't write in $(cd "$work/theirs" && pwd -P)." || fail "it doesn't say what can't be written in: $said"
+chmod 755 "$work/theirs"
 # In Relayarr's own data folder, however it's given.
 ln -s "$data" "$work/link"
 ln -s "$data/Media" "$work/link to nothing"
@@ -462,12 +468,16 @@ theirs_untouched
 step "Its library gone, and back"
 mv "$library" "$work/away"
 echo 'in the way' > "$library"
-gone() { has "$(curl -fsS -b "$work/cookies" "$page/")" "use your library folder"; }
-back() { ! gone; }
-until_so 60 gone || fail "it doesn't say its library can't be used"
+gone() { home=$(curl -fsS -b "$work/cookies" "$page/") && has "$home" "find your movies folder, $library"; }
+back() { home=$(curl -fsS -b "$work/cookies" "$page/") && ! has "$home" "find your movies folder"; }
+until_so 60 gone || fail "it doesn't say its movies folder is missing: $(grep -o "Can[^<]*folder[^<]*" <<< "$home" || true)"
+# What downloads waits with it, so it saves nothing in its place.
+waiting() { now=$(curl -fsS -b "$work/cookies" "$page/apps/status") && has "$now" '"state":"waiting"'; }
+until_so 60 waiting || fail "SABnzbd doesn't wait for its folder: $now"
 rm "$library"
 mv "$work/away" "$library"
-until_so 60 back || fail "it still says its library can't be used"
+until_so 60 back || fail "it still says its movies folder is missing"
+until_so 120 all_running || fail "SABnzbd doesn't start once its folder is back: $now"
 
 step "Ended, it starts again, and its apps with it"
 app_pids() { pgrep -f "^$data/apps/" | sort | tr '\n' ' '; }
@@ -567,6 +577,15 @@ echo "RELAYARR_MEDIA=$HOME/Library" >> "$data/relayarr.env"
 if said=$(soon sh "$work/install.sh" 2>&1); then fail "installed again with its library in Library"; fi
 has "$said" "has other programs' settings in it" || fail "it doesn't say what's wrong with Library: $said"
 cp "$work/relayarr.env" "$data/relayarr.env"
+# Nor while any of the three is, for one whose movies and shows are apart.
+for name in RELAYARR_MOVIES_FOLDER RELAYARR_TV_FOLDER RELAYARR_DOWNLOADS_FOLDER; do
+    mkdir -p "$data/Apart"
+    echo "$name=$data/Apart" >> "$data/relayarr.env"
+    if said=$(sh "$work/install.sh" uninstall --data 2>&1); then fail "deleted its data with $name in it"; fi
+    has "$said" "folder, $data/Apart, is in it." && [ -d "$data/Apart" ] && healthy > /dev/null || fail "it changed something before refusing $name: $said"
+    rmdir "$data/Apart"
+    cp "$work/relayarr.env" "$data/relayarr.env"
+done
 
 step "Uninstalled, keeping what it keeps"
 # Not with the library in what it deletes.
@@ -602,7 +621,7 @@ sh "$work/install.sh" uninstall --data
 
 theirs_untouched
 
-step "Installed in Terminal, which asks for the library folder"
+step "Installed in Terminal, which asks for the folders"
 # A folder dragged from Finder comes with a backslash before each space, and a space after it.
 dragged=$(sed 's/ /\\ /g' <<< "$library")
 /usr/bin/expect > "$work/expect.log" 2>&1 <<EXPECT || { cat "$work/expect.log"; fail "it doesn't install in Terminal"; }
@@ -611,10 +630,18 @@ spawn env -u RELAYARR_MEDIA sh -c "cat '$work/install.sh' | sh"
 expect "Folder: " { send "/Volumes\r" } timeout { exit 1 }
 expect "Choose a folder just for your library" {} timeout { exit 1 }
 expect "Folder: " { send -- {$dragged }; send "\r" } timeout { exit 1 }
+expect "TV shows" {} timeout { exit 1 }
+expect "Folder: " { send -- {$dragged/movies}; send "\r" } timeout { exit 1 }
+expect "isn't inside your movies folder" {} timeout { exit 1 }
+expect "Folder: " { send "\r" } timeout { exit 1 }
+expect "downloads go" {} timeout { exit 1 }
+expect "Folder: " { send "\r" } timeout { exit 1 }
 expect "Press Return to set up Relayarr in your browser." {} timeout { exit 1 }
 close
 EXPECT
-has "$(cat "$data/relayarr.env")" "RELAYARR_MEDIA=$library" || fail "the folder chosen isn't its library: $(cat "$data/relayarr.env")"
+for line in "RELAYARR_MOVIES_FOLDER=$library" "RELAYARR_TV_FOLDER=${library%/*}/TV" "RELAYARR_DOWNLOADS_FOLDER=${library%/*}/Relayarr downloads"; do
+    has "$(cat "$data/relayarr.env")" "$line" || fail "the folders chosen aren't its own: $(cat "$data/relayarr.env")"
+done
 sh "$work/install.sh" uninstall --data
 theirs_untouched
 echo "PASSED (${SECONDS} s)"

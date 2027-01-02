@@ -114,6 +114,20 @@ class Supervisor(
         states[name] = State.Stopped
     }
 
+    /** Ends [name], and what it started, now, without asking: nothing more of what it's doing is wanted. Whether it ran. */
+    suspend fun endNow(name: String): Boolean {
+        val child = children.remove(name) ?: return false
+        child.stopping = true
+        child.job?.cancel()
+        states[name] = State.Stopped
+        val process = child.process?.takeIf { it.isAlive } ?: return false
+        val started = process.descendants().toList()
+        process.destroyForcibly()
+        started.forEach { it.destroyForcibly() }
+        runInterruptible(Dispatchers.IO) { process.waitFor(LEFTOVER_WAIT.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+        return true
+    }
+
     /**
      * Restarts [name] at once, from a fresh launch (a new build fetched): asked to end, ended after [grace], and started
      * again without the wait a crash gets.

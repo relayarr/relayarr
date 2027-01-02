@@ -1,15 +1,16 @@
 #!/bin/sh
 # Installs Relayarr in ~/relayarr, or updates the one there, from the unpacked package this is in (linux/build-package.sh;
 # install-linux.sh downloads and checks it, then runs this). Safe to run again: .env, compose.override.yaml and the data,
-# which is in the container's own volume, stay as they are. A first install asks which folder the library is in, and
-# install.sh looks for the apps already running.
+# which is in the container's own volume, stay as they are. A first install asks which folders movies, shows and downloads
+# go in, and install.sh looks for the apps already running.
 #
 #   setup.sh                  install, or update
 #   setup.sh link             the address of Relayarr's page, with the setup code until its account is made
 #   setup.sh reset-password   a new password for Relayarr's page
 #   setup.sh uninstall        remove Relayarr's container, keeping its data and settings
 #
-# MEDIA_DIR, in its environment, is a first install's library folder, and then it isn't asked for.
+# MOVIES_DIR, TV_DIR and DOWNLOADS_DIR, in its environment, are a first install's folders, or MEDIA_DIR the one all three are in:
+# then none is asked for.
 set -eu
 umask 022
 
@@ -216,38 +217,103 @@ else
     case $($engine info --format '{{.SecurityOptions}}' 2> /dev/null) in *rootless*) rootless=1 ;; esac
 fi
 
-# -- The library folder, on a first install ----------------------------------------------------------------------------
-# $media with ~ as the home folder, and no / at its end.
-tidy_media() {
-    case $media in '~') media=$HOME ;; '~/'*) media=$HOME/${media#??} ;; esac
-    while [ "$media" != / ] && [ "${media%/}" != "$media" ]; do media=${media%/}; done
+# -- The folders movies, shows and downloads go in, on a first install -------------------------------------------------
+# $1 with ~ as the home folder, and no / at its end.
+tidy() {
+    case $1 in '~') set -- "$HOME" ;; '~/'*) set -- "$HOME/${1#??}" ;; esac
+    while [ "$1" != / ] && [ "${1%/}" != "$1" ]; do set -- "${1%/}"; done
+    printf '%s' "$1"
 }
-# Why $media can't be the library folder; nothing when it can.
-media_problem() {
-    case $media in
+up() { case $1 in /*/*) printf '%s' "${1%/*}" ;; *) printf / ;; esac; }
+# $1, or the nearest folder it would be in that's there.
+nearest() {
+    near=$1
+    until [ -d "$near" ]; do near=$(up "$near"); done
+    printf '%s' "$near"
+}
+# $1, a folder; or, where it's a whole drive, a folder on it named $2.
+on_drive() {
+    if [ -d "$1" ] && [ "$1" != / ] && [ "$(stat -c %d "$1")" != "$(stat -c %d "$1/..")" ]; then printf '%s/%s' "$1" "$2"; else printf '%s' "$1"; fi
+}
+# Whether $1 is on another computer.
+far() { case $(stat -f -c %T "$(nearest "$1")") in nfs* | cifs | smb* | fuse.sshfs | afs | ceph) ;; *) return 1 ;; esac; }
+# Whether folder $1 is $2, or in it.
+inside() { case $1/ in "$2"/*) ;; *) return 1 ;; esac; }
+# Where downloads go for movies in $1: beside them, so finishing one is only a move. On this computer, in any case.
+downloads_for() { if far "$1"; then printf '%s/Relayarr downloads' "$suggested"; else printf '%s/Relayarr downloads' "$(up "$1")"; fi; }
+# The folder this computer adds drives in as they're connected, for $1, on one of them; nothing for any other.
+added_in() { printf '%s/' "$1" | sed -En 's#^((/run)?/media/[^/]+)/[^/]+/.*#\1#p'; }
+# Whether $1 is where a drive is now.
+is_drive() { [ -d "$1" ] && [ "$(stat -c %d "$1")" != "$(stat -c %d "$1/..")" ]; }
+# Why $1 can't be one of them, $2 being one to suggest, and $3 whether Relayarr writes beside it too; nothing when it can.
+folder_problem() {
+    case $1 in
         /*) ;;
-        *) echo "Give the whole path of a folder, such as $suggested."; return ;;
+        *) echo "Give the whole path of a folder, such as $2."; return ;;
     esac
-    case $media/ in */../* | */./*) echo "Give the whole path of a folder, such as $suggested."; return ;; esac
+    case $1/ in */../* | */./*) echo "Give the whole path of a folder, such as $2."; return ;; esac
     # Compose reads these as its own in a folder's name.
-    case $media in *:* | *'$'* | *'"'* | *"'"* | *'\'* | *'#'*) echo "Choose a folder without any of : \$ \" ' \\ # in its name."; return ;; esac
-    if [ -e "$media" ] && [ ! -d "$media" ]; then echo "$media isn't a folder. Choose a folder."; return; fi
-    whole=$(cd "$media" 2> /dev/null && pwd -P || echo "$media")
-    case $whole in
-        / | /home | /root | /mnt | /media | /srv | /etc | /etc/* | /usr | /usr/* | /var | /boot | /boot/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /run | "$HOME")
-            echo "Choose a folder just for your library, such as $suggested."
-            return
+    case $1 in *:* | *,* | *'$'* | *'"'* | *"'"* | *'\'* | *'#'*) echo "Choose a folder without any of : , \$ \" ' \\ # in its name."; return ;; esac
+    if [ -e "$1" ] && [ ! -d "$1" ]; then echo "$1 isn't a folder. Choose a folder."; return; fi
+    drives=$(added_in "$1")
+    case $drives in
+        "/media/$(id -un)" | /run/media/*)
+            drive=${1#"$drives"/}
+            drive=${drive%%/*}
+            is_drive "$drives/$drive" || { echo "The drive $drive isn't connected. Connect it, or choose another folder."; return; }
             ;;
-        "$folder" | "$folder"/*) echo "$media is in Relayarr's own folder. Choose another, such as $suggested."; return ;;
     esac
+    # The folder it's in is Relayarr's to use too, for what it keeps beside it: never the whole home folder, or the system's.
+    for look in "$1" "$(up "$1")"; do
+        whole=$(cd "$look" 2> /dev/null && pwd -P || echo "$look")
+        case $whole in
+            / | /home | /root | /etc | /etc/* | /usr | /usr/* | /var | /boot | /boot/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/* | /run | "$HOME")
+                echo "Relayarr keeps its own folders beside this one, so choose one that's in a folder just for your library, such as $2."
+                return
+                ;;
+            "$folder" | "$folder"/*) echo "$1 is in Relayarr's own folder. Choose another, such as $2."; return ;;
+        esac
+    done
     if [ -n "$snap" ]; then
-        case $whole/ in "$HOME"/* | "$(cd "$HOME" && pwd -P)"/*) ;; *) echo "This computer's Docker, a snap, can only use folders in your home folder. Choose one there, such as $HOME/Media."; return ;; esac
+        case $whole/ in "$HOME"/* | "$(cd "$HOME" && pwd -P)"/*) ;; *) echo "This computer's Docker, a snap, can only use folders in your home folder. Choose one there, such as $HOME/Media/${2##*/}."; return ;; esac
     fi
-    if ! ready_media; then echo "Can't make or write in $media. Choose another folder, such as $HOME/Media."; fi
+    # With root, its container makes one that isn't there.
+    if [ -n "$rootless" ] && ! { mkdir -p "$1" 2> /dev/null && [ -w "$1" ]; }; then echo "Can't make or write in $1. Choose another folder, such as $HOME/Media/${2##*/}."
+    elif [ -n "$rootless" ] && [ -n "${3:-}" ] && [ ! -w "$(up "$1")" ]; then echo "Relayarr keeps deleted files beside this folder, and can't write in $(up "$1"). Choose another folder, such as $HOME/Media/${2##*/}."; fi
 }
-# Whether $media is there or can be. With root, Docker makes one that isn't there.
-ready_media() {
-    [ -z "$rootless" ] || { mkdir -p "$media" 2> /dev/null && [ -w "$media" ]; }
+movies_problem() { folder_problem "$1" "$suggested/movies" beside; }
+tv_problem() {
+    if [ "$1" = "$movies" ]; then echo "Choose a different folder for TV. In the same one, Couchdog couldn't tell movies from shows."
+    elif inside "$1" "$movies" || inside "$movies" "$1"; then echo "Choose a folder for TV that isn't inside your movies folder, or around it. Couchdog would find the same files twice."
+    else folder_problem "$1" "$suggested/tv" beside; fi
+}
+downloads_problem() {
+    for other in "$movies" "$tv"; do
+        if inside "$1" "$other" || inside "$other" "$1"; then echo "Choose a downloads folder that isn't your movies or TV folder, or inside one. Couchdog would show downloads that aren't finished."; return; fi
+    done
+    if far "$1"; then echo "Choose a downloads folder on a drive in this computer. Finished downloads are then moved to your movies and TV folders."; return; fi
+    folder_problem "$1" "$suggested/Relayarr downloads"
+}
+# Asks for folder $1 (movies, tv, downloads) until one will do, $2 being the one Enter takes: in $answer.
+ask_folder() {
+    while :; do
+        printf 'Folder: '
+        read -r answer || fail "Couldn't install Relayarr. No folder was chosen."
+        answer=$(tidy "${answer:-$2}")
+        given=$answer
+        case $1 in movies) answer=$(on_drive "$answer" Movies) ;; tv) answer=$(on_drive "$answer" TV) ;; *) answer=$(on_drive "$answer" "Relayarr downloads") ;; esac
+        problem=$("$1_problem" "$answer")
+        [ -n "$problem" ] || break
+        echo "$problem"
+    done
+    [ "$given" = "$answer" ] || echo "That's a whole drive, so Relayarr uses a folder on it: $answer"
+    echo
+}
+# Folder $1 as the container sees it.
+in_container() {
+    if inside "$1" "$media"; then printf '/data%s' "${1#"$media"}"
+    elif [ -n "$tv_dir" ] && inside "$1" "$tv_dir"; then printf '/tv%s' "${1#"$tv_dir"}"
+    else printf '/downloads%s' "${1#"$downloads_dir"}"; fi
 }
 snap=''
 if [ $kind = docker ]; then case $(command -v docker) in /snap/* | /var/lib/snapd/*) snap=1 ;; esac; fi
@@ -260,33 +326,61 @@ if [ -n "$first" ]; then
     # Without an administrator's rights, one that can be made.
     [ -z "$rootless" ] || { mkdir -p "$suggested" 2> /dev/null && [ -w "$suggested" ]; } || suggested=$HOME/Media
     [ -z "$snap" ] || suggested=$HOME/Media
-    media=${MEDIA_DIR:-}
-    if [ -z "$media" ] && [ -t 0 ] && [ -t 1 ]; then
+    media=$(tidy "${MEDIA_DIR:-$suggested}")
+    if [ -z "${MEDIA_DIR:-}${MOVIES_DIR:-}${TV_DIR:-}" ] && [ -t 0 ] && [ -t 1 ]; then
         echo
-        echo "Which folder should your movies and shows go in?"
-        echo "Press Enter to use $suggested, or type another folder's whole path."
-        while :; do
-            printf 'Folder: '
-            read -r media || fail "Couldn't install Relayarr. No folder was chosen."
-            media=${media:-$suggested}
-            tidy_media
-            problem=$(media_problem)
-            [ -n "$problem" ] || break
-            echo "$problem"
-        done
+        echo "Which folder should your movies go in?"
+        echo "Press Enter to use $media/movies, or type another folder's whole path. Files already in it stay as they are."
+        ask_folder movies "$media/movies"
+        movies=$answer
+        tv=$media/tv
+        # Beside the movies, where that's elsewhere.
+        [ "$(up "$movies")" = "$media" ] || tv=$(up "$movies")/TV
+        echo "Which folder should your TV shows go in? It can be on another drive."
+        echo "Press Enter to use $tv."
+        ask_folder tv "$tv"
+        tv=$answer
+        downloads=$(downloads_for "$movies")
+        echo "Where should downloads go until they're finished? It's quickest on the same drive as your movies."
+        echo "Press Enter to use $downloads."
+        ask_folder downloads "$downloads"
+        downloads=$answer
+        echo "If you already have Sonarr or Radarr, they keep their own folders. These are only for apps Relayarr installs."
         echo
     else
-        media=${media:-$suggested}
-        tidy_media
-        problem=$(media_problem)
-        [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
+        movies=$(on_drive "$(tidy "${MOVIES_DIR:-$media/movies}")" Movies)
+        tv=$(on_drive "$(tidy "${TV_DIR:-$media/tv}")" TV)
+        downloads=$(on_drive "$(tidy "${DOWNLOADS_DIR:-$(downloads_for "$movies")}")" "Relayarr downloads")
+        for each in movies tv downloads; do
+            eval "answer=\$$each"
+            problem=$("${each}_problem" "$answer")
+            [ -z "$problem" ] || fail "Couldn't install Relayarr. $problem"
+        done
     fi
+    # The container is given the folder each is in. One for all of them where it can be: two are two drives to it, and a
+    # finished download would be copied from one to the other.
+    media=$(up "$movies") tv_dir=$(up "$tv") downloads_dir=$(up "$downloads") mounts=''
+    # For a drive this computer adds as it's connected, the folder it's added in, which the container sees it come and go in.
+    # Given the drive itself, Docker would make a folder in its place when it's away, and the drive would come back as another.
+    for each in media tv_dir downloads_dir; do
+        eval "drives=\$(added_in \"\$$each\")"
+        # The kernel shows it only what's in a shared mount, as all are where systemd runs.
+        [ -n "$drives" ] && findmnt -no PROPAGATION --target "$drives" 2> /dev/null | grep -q shared || continue
+        eval "$each=\$drives"
+        mounts="$mounts:$drives:"
+    done
+    if inside "$media" "$tv_dir"; then media=$tv_dir; fi
+    if inside "$media" "$downloads_dir"; then media=$downloads_dir; fi
+    if inside "$tv_dir" "$media"; then tv_dir=''; fi
+    if inside "$downloads_dir" "$media" || { [ -n "$tv_dir" ] && inside "$downloads_dir" "$tv_dir"; }; then downloads_dir=''; fi
+    mount_of() { case $mounts in *":${1:-none}:"*) echo rslave ;; esac; }
     # Relayarr writes as whoever's the library is: whoever runs this, or its owner where root does.
     PUID=$(id -u) PGID=$(id -g)
     if [ -n "$rootless" ]; then PUID=0 PGID=0
     elif [ "$PUID" = 0 ]; then
         PUID=1000 PGID=1000
-        if [ -d "$media" ] && [ "$(stat -c %u "$media")" != 0 ]; then PUID=$(stat -c %u "$media") PGID=$(stat -c %g "$media"); fi
+        owned=$(nearest "$movies")
+        if [ "$(stat -c %u "$owned")" != 0 ]; then PUID=$(stat -c %u "$owned") PGID=$(stat -c %g "$owned"); fi
     fi
 fi
 
@@ -317,7 +411,10 @@ echo $$ > "$new/pid"
 for file in $files; do cp -R "$from/$file" "$new/$file" || fail "$couldnt Check that this computer has enough free space, then try again."; done
 if [ -n "$first" ]; then
     # Looks for the apps already running, and writes .env. Starting it is below.
-    RELAYARR_ENGINE=$engine RELAYARR_COMPOSE=$compose RELAYARR_ONLY_SETTINGS=1 MEDIA_DIR=$media PUID=$PUID PGID=$PGID "$new/install.sh"
+    RELAYARR_ENGINE=$engine RELAYARR_COMPOSE=$compose RELAYARR_ONLY_SETTINGS=1 PUID=$PUID PGID=$PGID \
+        MEDIA_DIR=$media TV_DIR=$tv_dir DOWNLOADS_DIR=$downloads_dir \
+        MEDIA_MOUNT=$(mount_of "$media") TV_MOUNT=$(mount_of "$tv_dir") DOWNLOADS_MOUNT=$(mount_of "$downloads_dir") RELAYARR_MOVIES_FOLDER=$(in_container "$movies") \
+        RELAYARR_TV_FOLDER=$(in_container "$tv") RELAYARR_DOWNLOADS_FOLDER=$(in_container "$downloads") "$new/install.sh"
 else
     cp -p "$folder/.env" "$new/.env"
 fi
@@ -331,7 +428,14 @@ if [ -n "$first" ]; then
     case $zone in '' | *[!A-Za-z0-9/_+-]*) ;; *) set_env TZ "$zone" ;; esac
 fi
 # Compose takes these from whoever runs this before .env: only a first install's count, and they're in .env now.
-unset MEDIA_DIR PUID PGID
+unset MEDIA_DIR TV_DIR DOWNLOADS_DIR PUID PGID MEDIA_MOUNT TV_MOUNT DOWNLOADS_MOUNT
+# The folders the container is given that are on a drive this computer adds as it's connected, each given as it is.
+given_drives() {
+    for each in MEDIA TV DOWNLOADS; do
+        on=$(setting ${each}_DIR)
+        [ -z "$(added_in "$on")" ] || [ "$(setting ${each}_MOUNT)" = rslave ] || echo "$on"
+    done
+}
 ours="# Written by Relayarr's installer (delete this line to keep the next one as it is):"
 # What .env has whatever it was: run again on the one there just before it's replaced.
 complete_env() {
@@ -349,6 +453,8 @@ complete_env() {
         index($0, name) == 1 && length($0) > length(name) { theirs = 1 }
         END { if (!theirs) { print ours; print name told } }
     ' "$env" | write_env
+    # Started without the drive, Docker would make an empty folder in its place: so Relayarr doesn't start itself again to look.
+    if [ -n "$(given_drives)" ] && [ -z "$(setting RELAYARR_STARTS_AGAIN)" ]; then set_env RELAYARR_STARTS_AGAIN false; fi
     # podman-compose gives a setting .env doesn't name as the text in compose.yaml, ${...} and all. So they're named, blank,
     # before the rest: the last one of a name counts, so theirs does.
     if [ $kind = podman ]; then
@@ -436,9 +542,32 @@ echo "Relayarr is running."
 echo
 show_links
 echo
-echo "Your library folder:"
-echo "  $(setting MEDIA_DIR)"
+# Folder $1, as the container sees it, where it is on this computer.
+on_computer() {
+    case $1 in
+        /tv/*) printf '%s%s' "$(setting TV_DIR)" "${1#/tv}" ;;
+        /downloads/*) printf '%s%s' "$(setting DOWNLOADS_DIR)" "${1#/downloads}" ;;
+        *) printf '%s%s' "$(setting MEDIA_DIR)" "${1#/data}" ;;
+    esac
+}
+if [ -n "$(setting RELAYARR_MOVIES_FOLDER)" ]; then
+    echo "Your folders:"
+    echo "  Movies: $(on_computer "$(setting RELAYARR_MOVIES_FOLDER)")"
+    echo "  TV: $(on_computer "$(setting RELAYARR_TV_FOLDER)")"
+    echo "  Downloads: $(on_computer "$(setting RELAYARR_DOWNLOADS_FOLDER)")"
+else
+    echo "Your library folder:"
+    echo "  $(setting MEDIA_DIR)"
+fi
 echo
+drives=$(given_drives)
+if [ -n "$drives" ]; then
+    echo "These are on a drive this computer adds when it's connected:"
+    echo "$drives" | sed 's/^/  /'
+    echo "If the drive is ever disconnected, connect it, then run: cd '$folder' && $compose restart"
+    echo "For a way around that, see \"When a drive is missing\" at https://github.com/relayarr/relayarr"
+    echo
+fi
 echo "Relayarr's settings are in $folder/.env."
 if [ $kind = podman ] && command -v systemctl > /dev/null 2>&1; then
     at_boot=''

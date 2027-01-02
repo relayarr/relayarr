@@ -12,7 +12,7 @@ import kotlin.math.abs
  * Where new titles go in [client]'s app, and how full that drive is. In an app Relayarr installed, [chosen] is the
  * folder picked for them, added where the app doesn't have it. But Couchdog ignores files outside the folders it was
  * connected with, so one it was connected with comes first, and the page says why ([waiting]). In the household's own app
- * nothing is chosen, and they go in its first root folder.
+ * they go in the one of its root folders [picked] on Relayarr's page, else its first.
  */
 class NewTitles(
     private val client: ApiClient,
@@ -21,9 +21,10 @@ class NewTitles(
     private val chosen: String? = null,
     /** The Couchdogs that weren't connected with a folder (in Couchdog's space), as the page calls them. */
     private val without: (String) -> List<String> = { emptyList() },
-    /** Whether every Couchdog says when its folders change, so none has to be connected again. */
     /** The folders to have again before Couchdog can be connected again, with the ones there are now ([relayarr.pairing.Pairings.lost]). */
     private val lost: (List<String>) -> List<String> = { emptyList() },
+    private val picked: String? = null,
+    /** Whether every Couchdog says when its folders change, so none has to be connected again. */
     private val follows: () -> Boolean = { false },
 ) {
     /** The folder [chosen], in Couchdog's space. */
@@ -34,6 +35,11 @@ class NewTitles(
 
     /** The folder new titles go in, as the app writes it, or null while it has none. */
     suspend fun folder(): String? = pick(withChosen())?.path
+
+    /** The app's folders, as it writes them, and the one new titles go in. */
+    class Folders(val all: List<String>, val used: String?)
+
+    suspend fun folders(): Folders = roots().let { roots -> Folders(roots.map { it.path }, pick(roots)?.path) }
 
     /** [folder], or the refusal for an app with none. */
     suspend fun folderOrRefuse(): String = folder() ?: throw Refusal.notReady("${client.name} has no root folder yet.")
@@ -112,7 +118,7 @@ class NewTitles(
 
     /** The one fewest Couchdogs are without, the one chosen before the others, else the first listed. */
     private fun pick(roots: List<Root>): Root? {
-        if (chosen == null) return roots.firstOrNull()
+        if (chosen == null) return roots.firstOrNull { picked != null && same(it.path, picked) } ?: roots.firstOrNull()
         return roots.minWithOrNull(compareBy({ withoutRoot(it.path).size }, { !same(it.path, chosen) }))
     }
 

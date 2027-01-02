@@ -8,12 +8,12 @@
 ; a release that needs a newer runtime (Relayarr says so on its page and to Couchdog).
 ;
 ; What it does, in order:
-;   1. "Library folder": where movies and shows go. "Ready to install": looks for Sonarr, Radarr, Prowlarr and SABnzbd on
+;   1. "Movies and TV folders": where movies, shows and downloads go. "Ready to install": looks for Sonarr, Radarr, Prowlarr and SABnzbd on
 ;      this PC (find-apps.ps1: their services, config files and ports) and shows what it found, each key read from the
 ;      app's own config where it can be.
 ;   2. Stops Relayarr if it's there (an update), then puts the program in %LOCALAPPDATA%\Programs\Relayarr.
-;   3. Writes what it found and the library folder in %LOCALAPPDATA%\Relayarr\relayarr.env. Makes the library folder if
-;      it's new, for them to change and the PC's other users to read (library.iss).
+;   3. Writes what it found and those folders in %LOCALAPPDATA%\Relayarr\relayarr.env. Makes the folders that are
+;      new, for them to change and the PC's other users to read (library.iss).
 ;   4. Registers their own tasks (Relayarr.exe register): one starts it as they sign in, and again if it ends; one runs
 ;      update.ps1, which only puts right an update that was cut off.
 ;   5. Lets other devices reach it through Windows Firewall, for Relayarr's java.exe only, on every network profile:
@@ -146,7 +146,7 @@ Filename: "{code:SetupLink}"; Description: "Open Relayarr in your browser"; Flag
 [Code]
 { Run: every command Setup waits for, with its wizard still movable meanwhile (never Exec's ewWaitUntilTerminated). }
 #include "run.iss"
-{ The library folder: whether the one chosen will do, and its permissions. }
+{ The folders: whether those chosen will do, and their permissions. }
 #include "library.iss"
 
 const
@@ -199,6 +199,10 @@ var
   ShownFoundApps: Boolean;
   StepLabels: array[0..2] of TNewStaticText;
   LibraryPage: TInputQueryWizardPage;
+  { The folders in use before this, or ones to offer; and where downloads would go for the movies folder on the page. }
+  OfferedFolders: array[0..2] of String;
+  DownloadsOffered: String;
+  FoldersInUse: Boolean;
   LibraryLabel: TNewStaticText;
   { The starter's own lock, held while files are put in place: its task's five-minute look does nothing meanwhile, and
     Windows lets go of it however Setup ends. }
@@ -375,10 +379,25 @@ begin
   Result := DataDir + '\relayarr.env';
 end;
 
-{ The library folder chosen on its page. }
-function MediaDir: String;
+{ The folders chosen on their page. }
+function MoviesDir: String;
 begin
-  Result := RemoveBackslashUnlessRoot(Trim(LibraryPage.Values[0]));
+  Result := LibraryPage.Values[0];
+end;
+function TvDir: String;
+begin
+  Result := LibraryPage.Values[1];
+end;
+function DownloadsDir: String;
+begin
+  Result := LibraryPage.Values[2];
+end;
+
+{ Whether Relayarr was here before, with the folders it has: then they, and their lines in relayarr.env, stay as they are,
+  even while a drive is away. }
+function KeepsFolders: Boolean;
+begin
+  Result := FoldersInUse and (MoviesDir = OfferedFolders[0]) and (TvDir = OfferedFolders[1]) and (DownloadsDir = OfferedFolders[2]);
 end;
 
 { A line of relayarr.env without a byte order mark (the file saved by Notepad or PowerShell 5.1), read as one character or as
@@ -398,7 +417,7 @@ begin
   Result := Trim(Copy(EnvLine(Line), 1, Pos('=', EnvLine(Line)) - 1));
 end;
 
-{ KEY's value in relayarr.env, else Default: so an update offers the library folder already in use. Read as Relayarr does:
+{ KEY's value in relayarr.env, else Default: so an update offers the folders already in use. Read as Relayarr does:
   the last one, without the spaces and double quotes around it. }
 function EnvValue(const Key, Default: String): String;
 var
@@ -598,66 +617,111 @@ begin
   Name := TNewStaticText.Create(WizardForm);
   Name.Parent := Page;
   Name.Left := WizardForm.ReadyMemo.Left;
-  Name.Top := Top + ScaleY(28);
+  Name.Top := Top + ScaleY(58);
   Name.Caption := 'You''ll choose which apps Relayarr runs after setup, in your browser.';
 end;
 
-{ The Library folder page, before Ready: where movies and shows go: the folder already in use, else (SuggestedLibrary) one
-  Couchdog finds by itself, else C:\Media. }
-procedure BrowseLibrary(Sender: TObject);
+{ Downloads go beside the movies, until someone says otherwise. }
+procedure MoviesChanged(Sender: TObject);
 var
-  Dir: String;
+  Follow: Boolean;
 begin
-  Dir := LibraryPage.Values[0];
-  if BrowseForFolder('Choose the folder for your movies and shows.', Dir, True) then
-    LibraryPage.Values[0] := Dir;
+  Follow := DownloadsDir = DownloadsOffered;
+  DownloadsOffered := DownloadsFor(Tidied(MoviesDir, 'Movies'));
+  if Follow then
+    LibraryPage.Values[2] := DownloadsOffered;
 end;
 
-{ The folder to offer for the library: the one already in use (relayarr.env), else a Media folder that's already on a
-  local drive, else C:\Media. Couchdog, when it's on this PC, finds each of those by itself: it looks in C:\Media and at
-  the top of every local drive, for folders called Media, Movies, Films, TV or Shows. }
-function SuggestedLibrary: String;
+procedure BrowseFolder(Sender: TObject);
+var
+  Dir: String;
+  I: Integer;
+begin
+  I := TNewButton(Sender).Tag;
+  Dir := LibraryPage.Values[I];
+  if BrowseForFolder('Choose a folder.', Dir, True) then
+    LibraryPage.Values[I] := Dir;
+end;
+
+{ A folder one of these names at the top of a local drive, or Default. Couchdog, when it's on this PC, finds each of those
+  by itself: it looks in C:\Media and at the top of every local drive, for folders called Media, Movies, Films, TV or Shows. }
+function FoundOnADrive(const One, Other, InMedia: String): String;
 var
   Letter: Integer;
   Root: String;
 begin
-  Result := EnvValue('RELAYARR_MEDIA', '');
-  if Result <> '' then
-    Exit;
   for Letter := Ord('C') to Ord('Z') do
   begin
     Root := Chr(Letter) + ':\';
-    if (GetDriveType(Root) = 3) and DirExists(Root + 'Media') then
-    begin
-      Result := Root + 'Media';
+    if GetDriveType(Root) <> 3 then
+      Continue;
+    Result := Root + 'Media\' + InMedia;
+    if DirExists(Root + 'Media') then
       Exit;
-    end;
+    Result := Root + One;
+    if DirExists(Result) then
+      Exit;
+    Result := Root + Other;
+    if DirExists(Result) then
+      Exit;
   end;
-  Result := 'C:\Media';
+  Result := 'C:\Media\' + InMedia;
 end;
 
-{ A text box and Browse of its own, rather than Setup's folder page, whose own check of the path comes first and says
-  only "does not exist or is not accessible" (for a mapped drive, or a share): LibraryAllowed says why instead. }
+{ The folders to offer: the ones in use (relayarr.env; an older Relayarr had one for everything), else any already there. }
+procedure OfferFolders;
+var
+  Media: String;
+begin
+  Media := EnvValue('RELAYARR_MEDIA', '');
+  FoldersInUse := (Media <> '') or (EnvValue('RELAYARR_MOVIES_FOLDER', '') <> '');
+  if not FoldersInUse then
+  begin
+    OfferedFolders[0] := FoundOnADrive('Movies', 'Films', 'movies');
+    OfferedFolders[1] := FoundOnADrive('TV', 'Shows', 'tv');
+    OfferedFolders[2] := DownloadsFor(OfferedFolders[0]);
+    Exit;
+  end;
+  if Media = '' then
+    Media := 'C:\Media';
+  OfferedFolders[0] := EnvValue('RELAYARR_MOVIES_FOLDER', AddBackslash(Media) + 'movies');
+  OfferedFolders[1] := EnvValue('RELAYARR_TV_FOLDER', AddBackslash(Media) + 'tv');
+  OfferedFolders[2] := EnvValue('RELAYARR_USENET_FOLDER', EnvValue('RELAYARR_DOWNLOADS_FOLDER', AddBackslash(Media) + 'usenet'));
+end;
+
+{ The Folders page, before Ready. Text boxes and Browse of its own, rather than Setup's folder page, whose own check of the
+  path comes first and says only "does not exist or is not accessible" (for a mapped drive, or a share). }
 procedure MakeLibraryPage;
 var
   Browse: TNewButton;
   Edit: TPasswordEdit;
+  I: Integer;
 begin
-  LibraryPage := CreateInputQueryPage(wpWelcome, 'Library folder', 'Where your movies and shows go.',
-    'Sonarr and Radarr download into this folder, and Couchdog reads your movies and shows from it. Choose a disk with ' +
-    'plenty of space.');
-  LibraryPage.Add('', False);
-  LibraryPage.Values[0] := SuggestedLibrary;
-  Edit := LibraryPage.Edits[0];
-  Browse := TNewButton.Create(LibraryPage);
-  Browse.Parent := Edit.Parent;
-  Browse.Caption := 'B&rowse...';
-  Browse.Width := ScaleX(75);
-  Browse.Height := WizardForm.NextButton.Height;
-  Browse.Left := Edit.Left + Edit.Width - Browse.Width;
-  Browse.Top := Edit.Top + (Edit.Height - Browse.Height) div 2;
-  Edit.Width := Edit.Width - Browse.Width - ScaleX(10);
-  Browse.OnClick := @BrowseLibrary;
+  OfferFolders;
+  LibraryPage := CreateInputQueryPage(wpWelcome, 'Movies and TV folders', 'Where new movies and shows go.',
+    'The folders can be on different drives. Files already in them stay as they are. If you already have Sonarr or Radarr, they ' +
+    'keep their own folders: these are only for apps Relayarr installs.');
+  LibraryPage.Add('&Movies:', False);
+  LibraryPage.Add('&TV:', False);
+  LibraryPage.Add('&Downloads, until they''re finished (quickest on the same drive as your movies):', False);
+  DownloadsOffered := DownloadsFor(OfferedFolders[0]);
+  for I := 0 to 2 do
+  begin
+    LibraryPage.Values[I] := OfferedFolders[I];
+    Edit := LibraryPage.Edits[I];
+    Browse := TNewButton.Create(LibraryPage);
+    Browse.Parent := Edit.Parent;
+    Browse.Tag := I;
+    Browse.Caption := 'Browse...';
+    Browse.Width := ScaleX(75);
+    Browse.Height := WizardForm.NextButton.Height;
+    Browse.Left := Edit.Left + Edit.Width - Browse.Width;
+    Browse.Top := Edit.Top + (Edit.Height - Browse.Height) div 2;
+    Browse.TabOrder := Edit.TabOrder + 1;
+    Edit.Width := Edit.Width - Browse.Width - ScaleX(10);
+    Browse.OnClick := @BrowseFolder;
+  end;
+  LibraryPage.Edits[0].OnChange := @MoviesChanged;
 end;
 
 { The Installing page's three steps, each ticked once done. }
@@ -758,22 +822,47 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := ((PageID = SignInPage.ID) and (not Started or (Update and not ToMove) or SignsInAutomatically))
-    { A move keeps the library folder and the apps as they are. }
+    { A move keeps the folders and the apps as they are. }
     or ((PageID = LibraryPage.ID) and (ToMove or Moving));
 end;
 
-{ The Library folder page's own Next: the folder checked before Setup's own check of it (which would say only "does
-  not exist or is not accessible"). }
+{ The Folders page's own Next: the folders checked before Setup's own check of them (which would say only "does not exist
+  or is not accessible"). A whole drive gets a folder of its own, said. }
 function LibraryNextClick(Sender: TWizardPage): Boolean;
 var
-  Dir: String;
+  I: Integer;
+  Names: array[0..2] of String;
+  Given, Made, Wrong: String;
 begin
-  Dir := MediaDir;
-  Result := LibraryAllowed(Dir);
-  LibraryPage.Values[0] := Dir;
+  Result := True;
+  if KeepsFolders then
+    Exit;
+  Names[0] := 'Movies';
+  Names[1] := 'TV';
+  Names[2] := 'Relayarr downloads';
+  Wrong := '';
+  Made := '';
+  for I := 0 to 2 do
+  begin
+    Given := RemoveBackslash(Trim(LibraryPage.Values[I]));
+    LibraryPage.Values[I] := Tidied(Given, Names[I]);
+    if (Length(Given) = 2) and (Given[2] = ':') then
+      Made := Made + #13#10 + LibraryPage.Values[I];
+    if Wrong = '' then
+      Wrong := FolderProblem(LibraryPage.Values[I]);
+    if (Wrong = '') and (I < 2) then
+      Wrong := BesideProblem(LibraryPage.Values[I]);
+  end;
+  if Wrong = '' then
+    Wrong := FoldersProblem(MoviesDir, TvDir, DownloadsDir);
+  Result := Wrong = '';
+  if not Result then
+    SuppressibleMsgBox(Wrong, mbError, MB_OK, IDOK)
+  else if Made <> '' then
+    SuppressibleMsgBox('You chose a whole drive, so Relayarr uses a folder on it:' + #13#10 + Made, mbInformation, MB_OK, IDOK);
 end;
 
-{ On leaving the Library folder page: the apps found, on the Ready page (once). }
+{ On leaving the Folders page: the apps found, on the Ready page (once). }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -804,7 +893,7 @@ begin
     SetupCode := Trim(String(Code));
 end;
 
-{ relayarr.env: what was found this time (the last time's left out), and the library folder. No setup code: Relayarr
+{ relayarr.env: what was found this time (the last time's left out), and the folders, where they're new. No setup code: Relayarr
   makes its own (an older relayarr.env's is dropped). }
 procedure WriteEnv;
 var
@@ -820,15 +909,21 @@ begin
   begin
     Key := EnvKey(Lines[I]);
     if (Pos('SONARR_', Key) = 1) or (Pos('RADARR_', Key) = 1) or (Pos('PROWLARR_', Key) = 1) or (Pos('SABNZBD_', Key) = 1) or
-       (Key = 'RELAYARR_SETUP_CODE') or (Key = 'RELAYARR_MEDIA') then
+       (Key = 'RELAYARR_SETUP_CODE') or
+       (not KeepsFolders and ((Key = 'RELAYARR_MOVIES_FOLDER') or (Key = 'RELAYARR_TV_FOLDER') or (Key = 'RELAYARR_DOWNLOADS_FOLDER') or (Key = 'RELAYARR_USENET_FOLDER'))) then
       Continue;
     SetArrayLength(Kept, N + 1);
     Kept[N] := Lines[I];
     N := N + 1;
   end;
-  SetArrayLength(Kept, N + 1);
-  Kept[N] := 'RELAYARR_MEDIA=' + MediaDir;
-  N := N + 1;
+  if not KeepsFolders then
+  begin
+    SetArrayLength(Kept, N + 3);
+    Kept[N] := 'RELAYARR_MOVIES_FOLDER=' + MoviesDir;
+    Kept[N + 1] := 'RELAYARR_TV_FOLDER=' + TvDir;
+    Kept[N + 2] := 'RELAYARR_DOWNLOADS_FOLDER=' + DownloadsDir;
+    N := N + 3;
+  end;
   if LoadStringsFromFile(ExpandConstant('{tmp}\found.env'), Found) then
     for I := 0 to GetArrayLength(Found) - 1 do
     begin
@@ -839,7 +934,7 @@ begin
   { Nobody has run Relayarr yet on a new install, so nobody has made its folder. }
   ForceDirectories(DataDir);
   if not SaveStringsToFile(EnvFile, Kept, False) then
-    SuppressibleMsgBox('Setup couldn''t save the library folder in ' + EnvFile + '. Run Setup again.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('Setup couldn''t save your folders in ' + EnvFile + '. Run Setup again.', mbError, MB_OK, IDOK);
 end;
 
 { An update stops Relayarr first, so its files can be replaced; one that won't stop stops the update before anything
@@ -999,11 +1094,21 @@ begin
   end;
 end;
 
-{ What a new install has of its own: its settings, with the apps found here, and its library folder. }
+{ What a new install has of its own: its settings, with the apps found here, and its folders, with the ones deleted files
+  are kept in beside them (Config.kt). Those of an install that was here are as they were, and may be on a drive that's away. }
 procedure MakeItsOwn;
+var
+  Sid: String;
 begin
   WriteEnv;
-  MakeLibraryFolder(MediaDir, GetSidOfMe);
+  if KeepsFolders then
+    Exit;
+  Sid := GetSidOfMe;
+  MakeLibraryFolder(MoviesDir, Sid);
+  MakeLibraryFolder(TvDir, Sid);
+  MakeLibraryFolder(DownloadsDir, Sid);
+  MakeLibraryFolder(Beside(MoviesDir, 'Relayarr deleted files'), Sid);
+  MakeLibraryFolder(Beside(TvDir, 'Relayarr deleted files'), Sid);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1156,7 +1261,7 @@ begin
     SayWhatItWillDo;
     WizardForm.ReadyMemo.Visible := False;
     if not ToMove then
-      LibraryLabel.Caption := 'Library folder: ' + MediaDir;
+      LibraryLabel.Caption := 'Movies: ' + MoviesDir + #13#10 + 'TV: ' + TvDir + #13#10 + 'Downloads: ' + DownloadsDir;
   end;
   if CurPageID <> wpFinished then
     Exit;

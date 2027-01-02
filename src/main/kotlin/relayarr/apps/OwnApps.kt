@@ -85,9 +85,9 @@ class OwnApps(
     private val trusted: suspend (what: String) -> Unit = {},
     /** Where the apps' builds are fetched (`RELAYARR_APPS_DIR`), when it's a folder shared with other Relayarrs; else `apps/` in [data]. */
     sharedApps: Path? = null,
-    /** On a Mac, what keeps the apps from the person's own copies of them, given the library's folder ([MacApart]). */
-    library: Path? = null,
-    private val apart: MacApart? = MacApart.here(listOfNotNull(data, sharedApps, library)),
+    /** On a Mac, what keeps the apps from the person's own copies of them, given the library's folders ([MacApart]). */
+    library: List<Path> = emptyList(),
+    private val apart: MacApart? = MacApart.here(listOfNotNull(data, sharedApps) + library),
 ) {
     /** The apps Relayarr runs now: changed with [update] (on its page) and started or stopped at once. */
     @Volatile
@@ -166,7 +166,35 @@ class OwnApps(
     fun start() {
         started = true
         if (shared) letGoOwnBuilds()
-        for (app in chosen) supervisor.start(app.key) { launchFor(app) }
+        for (app in chosen - held) supervisor.start(app.key) { launchFor(app) }
+    }
+
+    /** The apps whose drive is away: not running until it's back ([hold], [letGo]). */
+    private val held = java.util.concurrent.ConcurrentHashMap.newKeySet<OwnApp>()
+
+    fun isHeld(app: OwnApp): Boolean = app in held
+
+    /**
+     * Ends [app] at once, and keeps it from starting until [letGo]: its drive is away. Left running, SABnzbd saves to
+     * another drive where the folder can be made there (Linux), and finishes what it was downloading with parts missing;
+     * started without its drive, it forgets its downloads. So what it was downloading begins again ([BEGIN_AGAIN]).
+     */
+    suspend fun hold(app: OwnApp) {
+        if (!held.add(app)) return
+        if (app == OwnApp.SABNZBD) {
+            val folder = data.resolve(app.key)
+            Files.createDirectories(folder)
+            Files.writeString(folder.resolve(BEGIN_AGAIN), "")
+        }
+        if (supervisor.endNow(app.key)) {
+            log.info("Ended {}, as the drive it saves to is away", app.title)
+            running[app] = CompletableDeferred()
+        }
+    }
+
+    /** [app]'s drive is back. */
+    fun letGo(app: OwnApp) {
+        if (held.remove(app) && started && app in chosen) supervisor.start(app.key) { launchFor(app) }
     }
 
     /** With a shared folder, the builds fetched into the data folder's own `apps/` before it (its keys stay). */
@@ -191,7 +219,7 @@ class OwnApps(
             supervisor.stop(app.key)
             running[app] = CompletableDeferred()
         }
-        for (app in chosen - before) supervisor.start(app.key) { launchFor(app) }
+        for (app in chosen - before - held) supervisor.start(app.key) { launchFor(app) }
         // Listening beyond the container, or no longer: it binds as it starts.
         for (app in (chosen intersect before).filter { (it in outside) != (it in outsideBefore) }) supervisor.restart(app.key)
     }
@@ -206,6 +234,9 @@ class OwnApps(
         data object Starting : Status
         data object Running : Status
         data class Restarting(val exitCode: Int) : Status
+
+        /** Not running until the drive it saves to is back ([hold]). */
+        data object Waiting : Status
         /** Its download failed: [said], in whole sentences, with whether it's tried again. */
         data class Failed(val said: String, val forGood: Boolean) : Status
 
@@ -214,6 +245,7 @@ class OwnApps(
     }
 
     fun status(app: OwnApp): Status {
+        if (app in held) return Status.Waiting
         when (val run = supervisor.state(app.key)) {
             is Supervisor.State.Running -> return Status.Running
             is Supervisor.State.Refused -> return Status.Refused(run.why)
@@ -286,7 +318,9 @@ class OwnApps(
             is Supervisor.State.Restarting -> if (fetches.getValue(app).state == AppFetch.State.Ready) {
                 return@mapNotNull stopped(app)
             }
-            Supervisor.State.Stopped -> return@mapNotNull "${app.title} isn't running."
+            // Held, its drive is what's said.
+            Supervisor.State.Stopped -> return@mapNotNull if (app in held) null else "${app.title} isn't running."
+            null -> if (app in held) return@mapNotNull null
             else -> Unit
         }
         // SABnzbd starts once unrar is beside it, so until then, unrar is what's in the way.
@@ -391,16 +425,19 @@ class OwnApps(
             // Its source, on Python: the build's own where it brings one (on Windows, python.org's embeddable Python, as
             // SABnzbd's frozen Windows build exits when started under a service; on a Mac, a standalone one, as macOS has
             // none), else the machine's.
-            val script = if (!Manifest.windows) build.run else appData.resolve("run-sabnzbd.py").also {
-                // It starts the build's own SABnzbd.py, which its Python finds (`._pth`).
-                checkNotNull(OwnApps::class.java.getResourceAsStream("/sabnzbd/run-windows.py")).use { from -> Files.copy(from, it, StandardCopyOption.REPLACE_EXISTING) }
+            val script = appData.resolve("run-sabnzbd.py").also {
+                // It starts the build's own SABnzbd.py, which its Python finds (`._pth` on Windows; given, elsewhere).
+                Files.writeString(it, listOfNotNull("run-windows.py".takeIf { Manifest.windows }, "begin-again.py", "run.py").joinToString("\n") { part ->
+                    checkNotNull(OwnApps::class.java.getResourceAsStream("/sabnzbd/$part")).use { from -> from.readBytes().decodeToString() }
+                })
             }
             val runs = sabnzbdCommand(build.python?.toString() ?: python, script.toString())
             return Launch(
                 runs + listOf("--browser", "0", "--config-file", appData.resolve("sabnzbd.ini").toString(), "--server", "$bind:${app.port}"),
                 appData,
                 // Its install is read-only: no compiled files written into it.
-                sabnzbdEnv() + ("PYTHONDONTWRITEBYTECODE" to "1"),
+                sabnzbdEnv() + ("PYTHONDONTWRITEBYTECODE" to "1") +
+                    mapOf("RELAYARR_BEGIN_AGAIN" to appData.resolve(BEGIN_AGAIN).toString()) + if (Manifest.windows) emptyMap() else mapOf("RELAYARR_RUNS" to build.run.toString()),
                 log,
                 check,
                 askToStop = stopByApi(app),
@@ -496,6 +533,9 @@ class OwnApps(
          * service's name; run on the machine itself (the Windows and Mac installs), on that machine, where it finds the
          * household's apps.
          */
+        /** In SABnzbd's data, while what it was downloading is to begin again as it next starts: `begin-again.py` deletes it. */
+        private const val BEGIN_AGAIN = "begin-again"
+
         fun defaultAddress(inContainer: Boolean): String = if (inContainer) DEFAULT_ADDRESS else "127.0.0.1"
 
         /** Whether something on this machine has [port]: it answers there, or it can't be listened on. */

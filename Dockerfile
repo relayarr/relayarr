@@ -6,8 +6,9 @@ FROM docker.io/library/eclipse-temurin:21-jdk@sha256:a23dfdaf46f0fed2a5332565fe5
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
-# build.gradle.kts reads the Windows runtime's number from here, for each bundle's bundle.info.
+# build.gradle.kts reads the Windows and Mac runtimes' numbers from here, for each bundle's bundle.info.
 COPY windows/relayarr.xml windows/
+COPY mac/io.github.relayarr.relayarr.plist mac/
 RUN ./gradlew --no-daemon --quiet help
 COPY src src
 # A release's version code (the release workflow's); built without one, it's code 0, which any release is newer than.

@@ -186,9 +186,10 @@ How each part works, and what isn't done yet:
 
   `find-apps.ps1` finds the apps already there (Windows services, `config.xml` or
   `sabnzbd.ini` in their usual folders, their ports) and writes `relayarr.env` in the data folder, which Relayarr
-  reads at start (`EnvFile`; the process's own environment wins). The library is the one chosen on Setup's Library folder page
-  (the library folder already in use, else a `Media` folder that exists on a local drive, else `C:\Media`, which Couchdog
-  finds by itself; `RELAYARR_MEDIA` in `relayarr.env`), the apps' folders given as Windows paths. A library folder Setup makes
+  reads at start (`EnvFile`; the process's own environment wins). The folders are those chosen on Setup's Movies and TV folders page
+  (to start with, in a `Media` folder that exists on a local drive, else `C:\Media`, which Couchdog finds by itself;
+  `RELAYARR_MOVIES_FOLDER`, `RELAYARR_TV_FOLDER` and `RELAYARR_DOWNLOADS_FOLDER` in `relayarr.env`, or `RELAYARR_MEDIA` alone in an
+  older install, which stays as it is), given as Windows paths. A folder Setup makes
   gets its own permissions (they change it, the PC's users read it), and Couchdog's service is let change it where there is
   one (`library.iss`). The firewall rule is for Relayarr's `java.exe`, on every network profile, as Windows calls a home
   network Public unless told otherwise. The setup code is Relayarr's own (`setup-code` in the data
@@ -295,8 +296,9 @@ How each part works, and what isn't done yet:
   - `program/`: `Relayarr.app` (relaunch's launcher, its release unchanged, on a Java runtime of Relayarr's own made with
     `jlink` and `jpackage`, signed ad hoc), and the Relayarr it came with in `app/`; `launcher/`, the versions it updated
     itself to;
-  - `relayarr.env`, its settings: written on the first install, never changed by a later one. `RELAYARR_MEDIA` is the
-    library folder chosen then (`~/Media` unless they say, or `RELAYARR_MEDIA` in the command's environment), and the
+  - `relayarr.env`, its settings: written on the first install, never changed by a later one. The folders
+    chosen then are `RELAYARR_MOVIES_FOLDER`, `RELAYARR_TV_FOLDER` and `RELAYARR_DOWNLOADS_FOLDER` (in `~/Media` unless they
+    say, there or in the command's environment; an older install has `RELAYARR_MEDIA` alone), and the
     apps found running on the Mac are in it as on Linux. To change one, edit it and run the install command again;
   - each app's data in `<app>/`, its program in `apps/`, and the log in `logs/service.log`.
 

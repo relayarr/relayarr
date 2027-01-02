@@ -864,6 +864,8 @@ class AdminTest {
             post("/welcome", "username" to "me", "password" to "a long password", "confirm" to "a long password")
             val page = get("/connect").bodyAsText()
             assertTrue("href=\"http://localhost:8787/\"" in page && "<b>Add content sources</b> page" in page && "Choose <b>Add a source</b>" !in page, page)
+            // What an open page asks, to load again once Couchdog has been set up.
+            assertTrue("data-here=\"setting-up\"" in page && "\"here\":\"setting-up\"" in get("/connect/code").bodyAsText(), page)
         }
     }
 

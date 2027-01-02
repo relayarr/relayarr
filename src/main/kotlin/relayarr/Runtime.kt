@@ -2,8 +2,14 @@ package relayarr
 
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import java.lang.management.ManagementFactory
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.launch
@@ -14,16 +20,22 @@ import relayarr.apps.OwnApp
 import relayarr.apps.OwnApps
 import relayarr.arr.AddProfile
 import relayarr.arr.ApiClient
+import relayarr.arr.HealthWords
 import relayarr.arr.NewTitles
 import relayarr.arr.RadarrActions
 import relayarr.arr.RadarrFilms
 import relayarr.arr.SabnzbdControl
 import relayarr.arr.SonarrActions
 import relayarr.arr.SonarrShows
+import relayarr.arr.get
+import relayarr.arr.int
+import relayarr.arr.queueRecords
+import relayarr.arr.str
 import relayarr.downloads.FinishedWatch
 import relayarr.downloads.RadarrDownloads
 import relayarr.downloads.Sabnzbd
 import relayarr.downloads.SonarrDownloads
+import relayarr.downloads.WaitingForDrive
 import relayarr.events.Delivery
 import relayarr.events.EventLog
 import relayarr.events.Events
@@ -32,6 +44,9 @@ import relayarr.events.Seen
 import relayarr.pairing.CouchdogAddresses
 import relayarr.pairing.Forwarding
 import relayarr.pairing.Pairings
+import relayarr.setup.DriveWords
+import relayarr.setup.ImportsHold
+import relayarr.setup.Library
 import relayarr.setup.Setup
 import relayarr.source.EarlierFolders
 import relayarr.source.FolderNotes
@@ -97,6 +112,9 @@ class Runtime(
     var lastFailure: String? = null
         private set
 
+    /** Relayarr's own data folder, which no setting on its page changes. */
+    private lateinit var data: java.nio.file.Path
+
     /** Builds the core for [env] (the environment with the page's settings laid over it), without starting it. */
     suspend fun build(env: Map<String, String>): Core = lock.withLock { buildLocked(env) }
 
@@ -104,33 +122,167 @@ class Runtime(
         val bare = Config(env)
         own.update(bare.run, householdOf(env, bare.run))
         val config = Config(env + ownSettings(env, own))
-        if (config.mac) prepareLibrary(config) else if (own.chosen.isNotEmpty()) prepareOwn(config, own, null)
+        data = config.data
+        prepareLibrary(config)
         core = coreOf(config)
         return core
     }
 
+    /** The folders that can't be used now, and why: their drives away, most often. */
+    private val away: MutableMap<Config.Place.Of, Library.State> = java.util.concurrent.ConcurrentHashMap()
 
-    /** A Mac's library, which may come later ([relayarr.setup.MacLibrary]). */
-    private val library = relayarr.setup.MacLibrary()
+    /** One for all of them, as it remembers them in one file. */
+    private val library by lazy { Library(data) }
 
-    /** Why the library's folder can't be used now, or null. Only a Mac's: elsewhere Relayarr stops without it. */
-    val libraryProblem: String? get() = library.problem?.takeIf { own.chosen.isNotEmpty() }
+    private val waiting by lazy { WaitingForDrive(data) }
 
-    private fun prepareLibrary(config: Config) {
-        if (own.chosen.isNotEmpty()) library.prepare(config.media, listOf(config.tvFolder, config.moviesFolder, config.usenetFolder, config.recycleFolder).map { java.nio.file.Path.of(it) }) { prepareOwn(config, own, null) }
+    /** The folders Relayarr's own apps use. */
+    private fun placesOf(config: Config): List<Config.Place> = config.places.filter { own.runs(appOf(it.of)) }
+
+    private fun appOf(of: Config.Place.Of) = when (of) {
+        Config.Place.Of.MOVIES -> OwnApp.RADARR
+        Config.Place.Of.SHOWS -> OwnApp.SONARR
+        Config.Place.Of.DOWNLOADS -> OwnApp.SABNZBD
     }
 
-    /** Looks again now and then whether a Mac's library can be used, and sets the apps up again once it can. */
+    private fun words(config: Config) = DriveWords(
+        when {
+            config.windows -> DriveWords.On.WINDOWS
+            config.mac -> DriveWords.On.MAC
+            config.startsAgain -> DriveWords.On.RESTARTED
+            else -> DriveWords.On.CONTAINER
+        },
+    )
+
+    /** What [source] ("films", "shows") can't use now, its titles' folder before its downloads'; of both sources for null. */
+    private fun gone(source: String?): List<DriveWords.Gone> {
+        if (away.isEmpty()) return emptyList()
+        val config = core.config
+        return placesOf(config).filter { source == null || it.of.source == null || it.of.source == source }.mapNotNull { place ->
+            val folder = when (place.of) {
+                Config.Place.Of.MOVIES -> config.moviesFolder
+                Config.Place.Of.SHOWS -> config.tvFolder
+                Config.Place.Of.DOWNLOADS -> config.usenetFolder
+            }
+            away[place.of]?.let { DriveWords.Gone(place.of, config.paths.toSpace(folder), it) }
+        }
+    }
+
+    /** Why a folder can't be used now, for [source], or for Relayarr's page (null). */
+    fun libraryProblems(source: String? = null): List<String> = words(core.config).of(gone(source)) + listOfNotNull(downloadsNearlyFull())
+
+    /** What [source]'s app says of the same trouble in its own words, left out while [libraryProblems] says it. */
+    fun saidAlready(source: String): Set<String> = gone(source).flatMap { HealthWords.whileAway(appOf(it.of).title, if (source == "films") "Radarr" else "Sonarr") }.toSet()
+
+    /** The downloads' drive nearly full, where it's another than new movies and shows go on: those their apps tell of. */
+    private fun downloadsNearlyFull(): String? {
+        val config = core.config
+        if (!own.runs(OwnApp.SABNZBD) || Config.Place.Of.DOWNLOADS in away) return null
+        return runCatching {
+            val (downloads, titles) = placesOf(config).partition { it.of == Config.Place.Of.DOWNLOADS }
+            val store = java.nio.file.Files.getFileStore(downloads.single().folder)
+            if (titles.any { it.of !in away && java.nio.file.Files.getFileStore(it.folder) == store }) return null
+            HealthWords.driveNearlyFull(config.paths.toSpace(config.usenetFolder), relayarr.protocol.Disk(store.usableSpace, store.totalSpace))
+        }.getOrNull()
+    }
+
+    /** The folders to offer to make again: missing, with nothing to say their drive is. */
+    fun makeable(): List<Config.Place.Of> = gone(null).filter { it.away && !it.driveGone }.map { it.of }
+
+    /** [title] of [source] was asked for: what to say when it waits for a drive, or null. */
+    fun asked(source: String, title: Int): String? {
+        val gone = gone(source).firstOrNull() ?: return null
+        waiting.asked(source, title)
+        return words(core.config).asked(gone)
+    }
+
+    /** Makes the folders that were never made, and holds SABnzbd while the one it saves to is away. */
+    private suspend fun prepareLibrary(config: Config) = coroutineScope { placesOf(config).forEach { launch { look(config, it) } } }
+
+    /** Looks at [place]: whether it's back. */
+    private suspend fun look(config: Config, place: Config.Place): Boolean {
+        val now = library.look(place.folder) { prepareOwn(config, own, null, listOf(place)) }
+        val before = if (now == Library.State.There) away.remove(place.of) else away.put(place.of, now)
+        if (before != now) when (now) {
+            is Library.State.Unusable -> log.warn("{} can't be used ({}): trying again until it can", place.folder, now.why)
+            is Library.State.Away -> log.warn("{} isn't there, as its drive may be disconnected: waiting for it", place.folder)
+            Library.State.There -> if (before != null) log.info("{} is there again", place.folder)
+        }
+        if (place.of == Config.Place.Of.DOWNLOADS) if (now == Library.State.There) own.letGo(OwnApp.SABNZBD) else own.hold(OwnApp.SABNZBD)
+        return now == Library.State.There && before != null
+    }
+
+    /**
+     * Sees whether each folder is still there, every [LOOK_EVERY]: often enough that SABnzbd is ended before it finishes with
+     * what its drive took away. The apps are set up again once one is back.
+     */
     suspend fun watchLibrary() {
         while (true) {
-            delay(LIBRARY_EVERY)
-            if (own.chosen.isEmpty()) continue
-            val before = libraryProblem
+            delay(LOOK_EVERY)
             val config = core.config
-            if (before == null && java.nio.file.Files.isDirectory(config.media)) continue
-            prepareLibrary(config)
-            if (before != null && libraryProblem == null) retry()
+            quietly {
+                val back = coroutineScope {
+                    placesOf(config).map { async(Dispatchers.IO) { (away[it.of] != null || !library.isStillThere(it.folder)) && look(config, it) } }.awaitAll()
+                }
+                if (back.any { it }) retry()
+            }
         }
+    }
+
+    /** While a folder is away: its app imports nothing, whoever waits for a title is told, and a container starts again to look for it. */
+    suspend fun whileAway() {
+        while (true) {
+            val core = core
+            for ((of, client) in listOf(Config.Place.Of.MOVIES to core.radarr, Config.Place.Of.SHOWS to core.sonarr)) {
+                val app = appOf(of)
+                if (client == null || !own.runs(app)) continue
+                quietly { ImportsHold(client, core.config.data.resolve("imports-held-${app.key}")).keep(away[of] is Library.State.Away) }
+                quietly { tellWaiting(core, of.source!!, client) }
+            }
+            // A container goes on seeing a drive that's been pulled out, until something is written there. SABnzbd pauses then.
+            if (Config.Place.Of.DOWNLOADS !in away && downloading(core)) quietly { look(core.config, core.config.places.single { it.of == Config.Place.Of.DOWNLOADS }) }
+            if (away.isNotEmpty() && core.config.startsAgain && ManagementFactory.getRuntimeMXBean().uptime.milliseconds > START_AGAIN_EVERY) {
+                if (!downloading(core)) {
+                    log.info("Starting again, as a container sees that a drive is back only then")
+                    kotlin.system.exitProcess(STARTS_AGAIN)
+                }
+            }
+            delay(WHILE_AWAY_EVERY)
+        }
+    }
+
+    /** Whether SABnzbd is in the middle of something, its own folder being there. */
+    private suspend fun downloading(core: Core): Boolean {
+        val config = core.config.sabnzbd?.takeIf { own.runs(OwnApp.SABNZBD) && !own.isHeld(OwnApp.SABNZBD) } ?: return false
+        return Sabnzbd(ApiClient(http, "SABnzbd", config.url, ""), config.apiKey).jobs().busy
+    }
+
+    private suspend fun tellWaiting(core: Core, source: String, client: ApiClient) {
+        val gone = gone(source).firstOrNull() ?: return waiting.back(source)
+        val films = source == "films"
+        val queued = queueRecords { page, size -> client.get("/api/v3/queue", "page" to page, "pageSize" to size) }
+            .mapNotNull { it[if (films) "movieId" else "seriesId"].int() }.toSet()
+        for (title in waiting.due(source, queued)) {
+            val name = runCatching { client.get("/api/v3/${if (films) "movie" else "series"}/$title")["title"].str() }.getOrNull() ?: continue // deleted since
+            core.events.stuck(source, title, emptyList(), null, words(core.config).short(gone), name)
+        }
+    }
+
+    private suspend fun quietly(work: suspend () -> Unit) = try {
+        work()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // An app that isn't answering yet, most often: tried again soon.
+        log.debug("Couldn't see to a folder that's away: {}", e.toString())
+    }
+
+    /** Someone says the folder of [of] is gone for good, or was emptied: it's made again. */
+    suspend fun makeAgain(of: Config.Place.Of) {
+        val config = core.config
+        val place = placesOf(config).firstOrNull { it.of == of && of in makeable() } ?: return
+        library.makeAgain(place.folder)
+        if (look(config, place)) retry()
     }
 
     /** Starts the core built last. */
@@ -185,7 +337,7 @@ class Runtime(
         val now = buildList {
             // The two SABnzbd writes in, never the folder they're in, which may be the household's.
             if (own.runs(OwnApp.SABNZBD)) for (name in listOf("incomplete", "complete")) add(config.join(config.usenetFolder, name))
-            for ((app, bin) in listOf(OwnApp.SONARR to "tv", OwnApp.RADARR to "movies")) if (own.runs(app)) add(config.join(config.recycleFolder, bin))
+            for ((app, bin) in listOf(OwnApp.SONARR to config.tvRecycle, OwnApp.RADARR to config.moviesRecycle)) if (own.runs(app)) add(bin)
         }
         return EarlierFolders(config.data).with(now.map(config.paths::toSpace))
     }
@@ -201,11 +353,12 @@ class Runtime(
         }
         val change = when {
             !ours -> "To change the folders ${app.title} uses, open ${app.title}'s Settings, then Media Management."
+            inContainer && config.tvFolder.startsWith("/tv/") -> "To change Relayarr's folders, change them in MEDIA_DIR or TV_DIR, and in RELAYARR_PATHS, in Relayarr's .env file. $COMPOSE_UP"
             inContainer && config.paths.isEmpty -> "Relayarr's folder is ${config.appMedia} to it, which Couchdog may see somewhere else. $map To use another folder, change MEDIA_DIR there too."
             // Both lines: the installer leaves them as they are when it's run again.
             inContainer -> "To change Relayarr's folder, change it in both MEDIA_DIR and RELAYARR_PATHS in Relayarr's .env file. $COMPOSE_UP"
-            config.windows -> "To change Relayarr's folder, run Relayarr's Setup again."
-            else -> "Relayarr's README says how to change its library folder."
+            config.windows -> "To change Relayarr's folders, run Relayarr's Setup again."
+            else -> "Relayarr's README says how to change its folders."
         }
         // The app sees this computer's own folders: Relayarr's beside it, or the household's answering on this computer.
         val beside = !inContainer && config.pathsIgnored == null &&
@@ -231,11 +384,11 @@ class Runtime(
             radarr?.let { AddProfile(it, "/api/v3/movie", owns = own.runs(OwnApp.RADARR), config.radarrProfile) },
         )
         val pairings = pairings()
-        // The folder chosen counts in the apps Relayarr installed: the household's own keep their first root folder.
-        fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String) =
-            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }, without = { pairings.without(source, it) }, lost = { pairings.lost(source, it) }, follows = { pairings.follows })
-        val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows") }
-        val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films") }
+        // The folder chosen counts in the apps Relayarr installed: the household's own use one of theirs.
+        fun newTitles(client: ApiClient, app: OwnApp, folder: String, source: String, picked: String?) =
+            NewTitles(client, config.paths, folder.takeIf { own.runs(app) }, without = { pairings.without(source, it) }, lost = { pairings.lost(source, it) }, follows = { pairings.follows }, picked = picked)
+        val newShows = sonarr?.let { newTitles(it, OwnApp.SONARR, config.tvFolder, "shows", config.sonarrFolder) }
+        val newFilms = radarr?.let { newTitles(it, OwnApp.RADARR, config.moviesFolder, "films", config.radarrFolder) }
         val skip = skipped(config)
         val sources = buildList<Source> {
             sonarr?.let { add(SonarrShows(it, config.paths, downloads = SonarrDownloads(it, sab), actions = SonarrActions(it, control, owns = own.runs(OwnApp.SONARR), addProfile = profiles.shows!!, newTitles = newShows!!), newTitles = newShows, own = own.runs(OwnApp.SONARR), folderNotes = folderNotes(config, OwnApp.SONARR, it.baseUrl, skip))) }
@@ -273,5 +426,13 @@ private val RECHECK_EVERY = 10.minutes
 /** How often an app that isn't answering yet is asked again for what its pairing is to remember ([Pairings.noteApps]). */
 private val NOTE_EVERY = 30.seconds
 
-/** How often a Mac's library folder is looked for while it can't be used. */
-private val LIBRARY_EVERY = 30.seconds
+/** How often each folder is looked at: SABnzbd ended 5 seconds after its drive goes loses nothing. */
+private val LOOK_EVERY = 2.seconds
+
+private val WHILE_AWAY_EVERY = 10.seconds
+
+/** How long a container runs, at least, before it's started again to look for a drive. */
+private val START_AGAIN_EVERY = 5.minutes
+
+/** Its exit code then: not one of a program that failed. */
+private const val STARTS_AGAIN = 75
