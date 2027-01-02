@@ -151,12 +151,15 @@ function Set-Held([int]$Port, [string]$What = 'add') {
 # Gives what Setup ended with.
 function Invoke-Asking([string]$Words, [string]$Answer, [scriptblock]$Then) {
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    if (-not ('Relayarr.Window' -as [type])) {
+        Add-Type -Namespace Relayarr -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
+    }
     $log = "$env:TEMP\asking-$([guid]::NewGuid()).log"
     $running = Start-Process $Setup -ArgumentList '/SILENT', '/NORESTART', "/LOG=$log" -PassThru
     $null = $running.Handle
     $automation = [Windows.Automation.AutomationElement]
-    $button = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $automation::NameProperty, $Answer),
-        (New-Object Windows.Automation.PropertyCondition $automation::ControlTypeProperty, ([Windows.Automation.ControlType]::Button))
+    # By its name alone: Inno draws its own buttons, which aren't buttons to automation, nor pressed by it.
+    $button = New-Object Windows.Automation.PropertyCondition $automation::NameProperty, $Answer
     $script:press = $null
     try {
         Wait-Until "Setup asks, with $Answer" 180 {
@@ -174,7 +177,9 @@ function Invoke-Asking([string]$Words, [string]$Answer, [scriptblock]$Then) {
         Write-Host "  $said"
         Check "it says $Words" ($said -match $Words) | Out-Host
         if ($Then) { & $Then | Out-Host }
-        $press.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $pattern = $null
+        if ($press.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+        else { [Relayarr.Window]::PostMessage([IntPtr]$press.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null } # BM_CLICK
         if (-not $running.WaitForExit(240000)) { throw 'FAILED: Setup ends once answered, after 240 s' }
     } catch { Get-Content $log -Tail 60 -ErrorAction SilentlyContinue | Out-Host; throw }
     $running.ExitCode
@@ -211,7 +216,7 @@ function Test-EachPort([scriptblock]$Before) {
     Set-Held 8790
     try {
         Assert-Ends 1 'Port 8790 is taken \(3\)'
-        Check 'the same said when asked' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs. *Restart this PC' 'Not now') -eq 1)
+        Check 'the same said when asked' ((Invoke-Asking 'Windows is holding port 8790, which Relayarr needs\.\s*Restart this PC' 'Not now') -eq 1)
     } finally { Set-Held 8790 'delete' }
     Start-ScheduledTask "Relayarr-$sid"
     Assert-RunsAsMe
