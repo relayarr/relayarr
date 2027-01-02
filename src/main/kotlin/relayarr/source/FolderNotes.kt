@@ -10,6 +10,8 @@ class FolderNotes(
     val skip: List<String> = emptyList(),
     /** Where someone changes its folders, in a sentence. */
     val change: String? = null,
+    /** How Relayarr is told where Couchdog sees its folders, in sentences. */
+    val map: String? = null,
     /**
      * Whether a folder, as written in Couchdog's space, may be another one where Couchdog runs: its app is in a container,
      * or on another computer, and no mapping says where it is there. Asked with whether Couchdog is on this computer.

@@ -106,6 +106,14 @@ class Pairings(
         .filter { pairing -> pairing.sources.any { it.key == source && it.roots.none { root -> PathMap.isIn(folder, root) } } }
         .map { if (state.pairings.size == 1) "Couchdog" else "the Couchdog at ${it.address}" }
 
+    /**
+     * The folders a Couchdog was connected with for [source], while nothing shows it's the same app: whose it was isn't
+     * known ([noteApps]), and none of them is among its [roots] now. Connecting again would be refused. In Couchdog's space.
+     */
+    fun lost(source: String, roots: List<String>): List<String> = state.pairings.flatMap { it.sources }
+        .filter { it.key == source && it.own == null && it.had.none { had -> roots.any { root -> PathMap.same(had, root) } } }
+        .flatMap { it.had }.distinct()
+
     /** The code to show now, made afresh once the last has expired. */
     suspend fun currentCode(): Pair<String, Instant> = lock.withLock {
         freshen()
@@ -192,14 +200,23 @@ class Pairings(
         val missing = folders.mapValues { (_, its) -> its.filter { folder -> plays.none { PathMap.isIn(folder, it) } } }.filterValues { it.isNotEmpty() }
         if (missing.isEmpty()) return
         val names = missing.values.flatten().distinct()
-        val all = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        fun listed(names: List<String>) = if (names.size < 2) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
+        val all = listed(names)
+        // One Couchdog may see somewhere else is never one to add: Relayarr has to be told where first.
+        val elsewhere = missing.flatMap { (source, its) -> its.filter { source.folderNotes.unmapped(it, here) } }.distinct()
+        val add = names - elsewhere.toSet()
         val keeps = missing.keys.joinToString(" and ") { it.name } + (if (missing.size == 1) " keeps its" else " keep their") + " titles in $all"
         throw Refusal.pathMismatch(
             if (mappingIgnored) {
                 "$keeps, which Couchdog doesn't play from, and the folder mapping set for Relayarr couldn't be read, so " +
                     "${if (names.size == 1) "that" else "those"} may not be where Couchdog sees them. See Relayarr's page, fix it, then pair again."
             } else {
-                "$keeps, which Couchdog doesn't play from (${plays.joinToString()}). Add $all under Plays from in This Couchdog, then pair again."
+                listOfNotNull(
+                    "$keeps, which Couchdog doesn't play from (${plays.joinToString()}).",
+                    "Couchdog may see ${listed(elsewhere)} somewhere else.".takeIf { elsewhere.isNotEmpty() },
+                    missing.filter { (source, its) -> its.any(elsewhere::contains) }.keys.mapNotNull { it.folderNotes.map }.distinct().joinToString(" ").ifEmpty { null },
+                    if (add.isEmpty()) "Then pair again." else "Add ${listed(add)} under Plays from in This Couchdog, then pair again.",
+                ).joinToString(" ")
             },
             foldersSaid(missing, plays, here),
         )

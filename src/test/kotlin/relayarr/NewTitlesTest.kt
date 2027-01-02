@@ -23,6 +23,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class NewTitlesTest {
     private val old = "C:\\Media\\movies"
@@ -115,6 +116,14 @@ class NewTitlesTest {
             "T${both.drop(1)} won't show new movies. They go to D:\\Movies, which they weren't connected with. $connect",
             NewTitles(radarr(new), PathMap(), new, without).waiting()!!.said("movies"),
         )
+    }
+
+    @Test
+    fun `with nothing left to show it's the same app, the old folder comes back before Couchdog is disconnected`() = runTest {
+        val said = NewTitles(radarr(new), PathMap(), new, playing(old), lost = { if (it == listOf(new)) listOf(old) else emptyList() }).waiting()!!.said("movies")
+        assertTrue("first add C:\\Media\\movies to Radarr again" in said && "Disconnect" !in said, said)
+        val back = NewTitles(radarr(old, new), PathMap(), new, playing(old), lost = { emptyList() }).waiting()!!.said("movies")
+        assertTrue("choose Disconnect" in back, back)
     }
 
     @Test

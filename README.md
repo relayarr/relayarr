@@ -66,6 +66,9 @@ Relayarr runs itself see your library as `/data`) and Couchdog isn't in a contai
 tell Couchdog where that is on this machine. A mapping you set by hand is left alone. For a setup done by hand,
 `RELAYARR_PATHS` is the override for that (see below).
 
+To change the library folder, change it in both `MEDIA_DIR` and `RELAYARR_PATHS` in `.env`, then run `docker compose up -d`
+(or `podman compose up -d`) in that folder. Nothing is moved.
+
 Then, in the browser:
 
 1. **Create your sign-in**, from the link the installer prints: it carries a one-time setup code, so no one else on
