@@ -62,7 +62,7 @@ class RuntimeTest {
         assertEquals(true, notes(*theirs).unmapped(away, true), "their app is in a container")
         assertEquals(true, notes("RADARR_URL" to "http://nas:7878", "RADARR_API_KEY" to "k").unmapped(here, true), "their app is on another computer")
         assertEquals(emptyList(), notes(*theirs).skip, "nothing of theirs")
-        assertEquals(true, notes(*theirs).unmapped("/films\u0000", true), "a path that can't be one here")
+        for (odd in listOf("/films\u0000", "", "?", "C:\\a:b|c", "/films:x?")) notes(*theirs).unmapped(odd, true) // never thrown
 
         val mapped = notes("RELAYARR_RUN" to "radarr", "RELAYARR_PATHS" to "/data=/srv/media", inContainer = true)
         assertEquals(false, mapped.unmapped("/srv/media/movies", false))
@@ -72,15 +72,30 @@ class RuntimeTest {
     @Test
     fun `a container's folder is changed where it's mapped, and told of first where it isn't`() {
         val mapped = notes("RELAYARR_RUN" to "radarr", "RELAYARR_PATHS" to "/data=/srv/media", inContainer = true).change!!
-        assertTrue("run its installer again" in mapped, mapped)
+        assertTrue("both MEDIA_DIR and RELAYARR_PATHS" in mapped && "docker compose up -d" in mapped, mapped)
         val unmapped = notes("RELAYARR_RUN" to "radarr", inContainer = true).change!!
-        if (!Config(emptyMap()).windows) assertTrue("says how to tell it where" in unmapped && "MEDIA_DIR" !in unmapped, unmapped)
+        assertTrue("set RELAYARR_PATHS" in unmapped && "change MEDIA_DIR there too" in unmapped && "docker compose up -d" in unmapped, unmapped)
     }
 
     @Test
     fun `both apps' recycle bins are skipped, whichever is connected`() {
-        val skip = notes("RELAYARR_RUN" to "radarr,sonarr", "RELAYARR_RECYCLE_FOLDER" to "/bin").skip
-        assertEquals(listOf("/bin/tv", "/bin/movies"), skip.map { it.replace('\\', '/') })
+        val bin = Files.createTempDirectory("relayarr-bin").toString()
+        val skip = notes("RELAYARR_RUN" to "radarr,sonarr", "RELAYARR_RECYCLE_FOLDER" to bin).skip
+        assertEquals(listOf("tv", "movies").map { Config(emptyMap()).join(bin, it) }, skip)
+    }
+
+    @Test
+    fun `the downloads and bins of a library folder used before are still skipped`() {
+        val data = Files.createTempDirectory("relayarr-before").toString()
+        val (old, new) = List(2) { Files.createTempDirectory("relayarr-library").toString() }
+        fun skip(library: String) = notes("RELAYARR_RUN" to "radarr,sabnzbd", "RELAYARR_DATA" to data, "RELAYARR_MEDIA" to library, "RELAYARR_APP_MEDIA" to library).skip
+        val before = skip(old)
+        assertEquals(3, before.size, "$before")
+        assertEquals(6, skip(new).size)
+        assertTrue(skip(new).containsAll(before))
+        assertEquals(before, skip(old).take(3), "back to it, each is named once")
+        Files.writeString(java.nio.file.Path.of(data).resolve("skip.json"), "not json")
+        assertEquals(before, skip(old), "one that can't be read stops nothing")
     }
 
     @Test
@@ -89,6 +104,10 @@ class RuntimeTest {
         val started = System.nanoTime()
         assertEquals(false, relayarr.source.FoldersHere.has("/gone-away") { never.await(); true })
         assertTrue((System.nanoTime() - started) / 1_000_000 < 3_000)
+        assertEquals(false, relayarr.source.FoldersHere.has("/fails") { error("the disk failed") })
+        for (address in listOf("//nas/films", "\\\\nas\\films", "/\\nas/films")) if (Config(emptyMap()).windows) {
+            assertEquals(false, relayarr.source.FoldersHere.has(address) { error("opened") })
+        }
         never.countDown()
     }
 

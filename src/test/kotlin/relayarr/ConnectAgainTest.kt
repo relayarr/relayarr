@@ -115,6 +115,13 @@ class ConnectAgainTest {
         val home = browser.get("/") { header("Cookie", cookie) }.bodyAsText()
         assertTrue("won&#39;t show new movies" in home || "won't show new movies" in home, home)
         assertTrue("choose Disconnect on this page, and connect Couchdog again" in home, home)
+        assertEquals(emptyList(), pairings.lost("films", listOf(new)), "known to be Relayarr's own")
+        // Connected before that was kept: the folder it had is all that shows it's the same app.
+        val store = StateStore(Files.createTempDirectory("relayarr-older"))
+        store.save(StateStore(dir).load().let { s -> s.copy(pairings = s.pairings.map { p -> p.copy(sources = p.sources.map { it.copy(own = null) }) }) })
+        val older = Pairings(store, { runtime.core.sources }, addresses = TestAddresses)
+        assertEquals(listOf(old), older.lost("films", listOf(new)))
+        assertEquals(emptyList(), older.lost("films", listOf(old, new)))
 
         // What a Couchdog that reads it is told, for the same folder: to add it, and what to skip.
         val folders = Json.parseToJsonElement(browser.get("/couchdog/v1/sources/films-2/health") { bearerAuth(first) }.bodyAsText()).jsonObject.getValue("folders")
